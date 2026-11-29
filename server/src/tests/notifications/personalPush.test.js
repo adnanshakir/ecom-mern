@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 import { createNotificationTestMocks, useFakeClock } from "./_helpers.js";
 
+const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 await import("../../config/config.js");
 delete process.env.FIREBASE_SERVICE_ACCOUNT_B64;
 delete process.env.ENABLE_PUSH_STUB;
@@ -12,7 +13,6 @@ const { sendToCustomer, sendPersonalBatch, applyCooldown, filterAllowed, sendToT
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
 const { default: DeviceToken } = await import("../../models/DeviceToken.js");
 const { default: NotificationLog } = await import("../../models/NotificationLog.js");
-const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 
 beforeAll(async () => {
   await connectTestDB();
@@ -80,7 +80,9 @@ describe("sendToCustomer()", () => {
     ).rejects.toThrow("Customer push notification partially or fully failed: Bad payload");
 
     expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(1);
-    expect(mockCtrl.state.multicastCalls[0].tokens).toEqual(["tok-ok", "tok-unreg", "tok-bad-arg"]);
+    expect(mockCtrl.state.multicastCalls[0].tokens.slice().sort()).toEqual(
+      ["tok-bad-arg", "tok-ok", "tok-unreg"].sort()
+    );
 
     const remaining = (await DeviceToken.find().lean()).map((d) => d.token).sort();
     expect(remaining).toEqual(["tok-bad-arg", "tok-ok", "tok-other"]);
@@ -101,14 +103,19 @@ describe("sendToCustomer()", () => {
         return {
           successCount: 1,
           failureCount: 2,
-          responses: [
-            { success: true, messageId: "m1" },
-            {
+          responses: payload.tokens.map((t) => {
+            if (t === "tok-ok") return { success: true, messageId: "m1" };
+            if (t === "tok-retry-pass") {
+              return {
+                success: false,
+                error: { code: "messaging/server-unavailable", message: "Unavailable" },
+              };
+            }
+            return {
               success: false,
-              error: { code: "messaging/server-unavailable", message: "Unavailable" },
-            },
-            { success: false, error: { code: "messaging/quota-exceeded", message: "Quota" } },
-          ],
+              error: { code: "messaging/quota-exceeded", message: "Quota" },
+            };
+          }),
         };
       }
       return {
@@ -129,12 +136,12 @@ describe("sendToCustomer()", () => {
       "Quota again"
     );
     expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(2);
-    expect(mockCtrl.state.multicastCalls[0].tokens).toEqual([
-      "tok-ok",
-      "tok-retry-pass",
-      "tok-retry-fail",
-    ]);
-    expect(mockCtrl.state.multicastCalls[1].tokens).toEqual(["tok-retry-pass", "tok-retry-fail"]);
+    expect(mockCtrl.state.multicastCalls[0].tokens.slice().sort()).toEqual(
+      ["tok-ok", "tok-retry-fail", "tok-retry-pass"].sort()
+    );
+    expect(mockCtrl.state.multicastCalls[1].tokens.slice().sort()).toEqual(
+      ["tok-retry-fail", "tok-retry-pass"].sort()
+    );
   });
 
   it("surfaces non-retryable failures without retrying", async () => {
@@ -165,32 +172,46 @@ describe("sendToCustomer()", () => {
     ]);
 
     let call = 0;
-    mockCtrl.setMulticastHandler(async () => {
+    mockCtrl.setMulticastHandler(async (payload) => {
       call++;
       if (call === 1) {
         return {
           successCount: 0,
-          failureCount: 2,
-          responses: [
-            { success: false, error: { code: "messaging/server-unavailable", message: "Retry 1" } },
-            { success: false, error: { code: "messaging/unavailable", message: "Retry 2" } },
-          ],
+          failureCount: payload.tokens.length,
+          responses: payload.tokens.map((t) =>
+            t === "tok-r-throw"
+              ? {
+                  success: false,
+                  error: { code: "messaging/server-unavailable", message: "Retry 1" },
+                }
+              : { success: false, error: { code: "messaging/unavailable", message: "Retry 2" } }
+          ),
         };
       }
       return {
         successCount: 0,
-        failureCount: 2,
-        responses: [
-          { success: false, error: { code: "messaging/internal-error", message: "Still failing" } },
-          {
-            success: false,
-            error: { code: "messaging/registration-token-not-registered", message: "Gone" },
-          },
-        ],
+        failureCount: payload.tokens.length,
+        responses: payload.tokens.map((t) =>
+          t === "tok-r-throw"
+            ? {
+                success: false,
+                error: { code: "messaging/internal-error", message: "Still failing" },
+              }
+            : {
+                success: false,
+                error: { code: "messaging/registration-token-not-registered", message: "Gone" },
+              }
+        ),
       };
     });
 
     await expect(sendToCustomer(c1._id, { title: "Retry" })).rejects.toThrow("Still failing");
+    expect(mockCtrl.state.multicastCalls[0].tokens.slice().sort()).toEqual(
+      ["tok-r-throw", "tok-r-unreg"].sort()
+    );
+    expect(mockCtrl.state.multicastCalls[1].tokens.slice().sort()).toEqual(
+      ["tok-r-throw", "tok-r-unreg"].sort()
+    );
     expect(await DeviceToken.countDocuments({ token: "tok-r-unreg" })).toBe(0);
     expect(await DeviceToken.countDocuments({ token: "tok-r-throw" })).toBe(1);
 
@@ -239,13 +260,32 @@ describe("sendToCustomer()", () => {
       sendPersonalBatch([{ customerId: c1._id, title: "LogFail" }], { key: "k" })
     ).rejects.toThrow("Log insert failed");
 
-    mockCtrl.setSendEachHandler(async () => {
+    let batchCall = 0;
+    mockCtrl.setSendEachHandler(async (batch) => {
+      batchCall++;
+      if (batchCall === 1) {
+        return {
+          responses: batch.map((_, idx) => ({ success: idx === 0 })),
+        };
+      }
       throw new Error("SendEach boom");
     });
-    jest.spyOn(NotificationLog, "insertMany").mockRejectedValueOnce(new Error("Cleanup fail"));
+    const insertFailSpy = jest
+      .spyOn(NotificationLog, "insertMany")
+      .mockRejectedValueOnce(new Error("Cleanup fail"));
+    insertFailSpy.mockClear();
+    const c2 = await CustomerProfile.create({ authUserId: "u-r-ex-2", isActive: true });
+    await DeviceToken.create({ customer: c2._id, token: "tok-c2-chunk2" });
     await expect(
-      sendPersonalBatch([{ customerId: c1._id, title: "BothFail" }], { key: "k" })
+      sendPersonalBatch(
+        [
+          ...Array.from({ length: 500 }, () => ({ customerId: c1._id, title: "BothFail1" })),
+          { customerId: c2._id, title: "BothFail2" },
+        ],
+        { key: "k" }
+      )
     ).rejects.toThrow("SendEach boom");
+    expect(insertFailSpy).toHaveBeenCalledTimes(1);
   });
 });
 

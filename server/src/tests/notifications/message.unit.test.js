@@ -16,6 +16,8 @@ const {
   isRetryableFcmError,
   isInvalidOrUnregisteredTokenError,
   pushStubEnabled,
+  pushEnabled,
+  initFirebase,
 } = await import("../../services/notificationService.js");
 const { default: Category } = await import("../../models/admin/category.model.js");
 const { default: Brand } = await import("../../models/admin/brand.model.js");
@@ -356,5 +358,93 @@ describe("Stub flag (pushStubEnabled)", () => {
 
     delete process.env.ENABLE_PUSH_STUB;
     expect(pushStubEnabled()).toBe(false);
+  });
+});
+
+describe("Firebase credential initialization (initFirebase)", () => {
+  const origB64 = process.env.FIREBASE_SERVICE_ACCOUNT_B64;
+
+  afterEach(() => {
+    if (origB64 === undefined) {
+      delete process.env.FIREBASE_SERVICE_ACCOUNT_B64;
+    } else {
+      process.env.FIREBASE_SERVICE_ACCOUNT_B64 = origB64;
+    }
+  });
+
+  it("logs error and leaves push disabled when FIREBASE_SERVICE_ACCOUNT_B64 is missing", () => {
+    mockCtrl.setConfigured(false);
+    delete process.env.FIREBASE_SERVICE_ACCOUNT_B64;
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+
+    initFirebase();
+
+    expect(errSpy).toHaveBeenCalledWith(
+      "[firebase] NOT configured: FIREBASE_SERVICE_ACCOUNT_B64 is missing"
+    );
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(mockCtrl.mocks.initializeAppMock).not.toHaveBeenCalled();
+    expect(pushEnabled()).toBe(false);
+  });
+
+  it("logs init failed and leaves push disabled for invalid base64", () => {
+    mockCtrl.setConfigured(false);
+    process.env.FIREBASE_SERVICE_ACCOUNT_B64 = "!!!not-base64!!!";
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    initFirebase();
+
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    expect(errSpy.mock.calls[0][0]).toBe("[firebase] init failed:");
+    expect(typeof errSpy.mock.calls[0][1]).toBe("string");
+    expect(mockCtrl.mocks.initializeAppMock).not.toHaveBeenCalled();
+    expect(pushEnabled()).toBe(false);
+  });
+
+  it("logs init failed and leaves push disabled for valid base64 with invalid JSON", () => {
+    mockCtrl.setConfigured(false);
+    process.env.FIREBASE_SERVICE_ACCOUNT_B64 = Buffer.from("{not-valid-json").toString("base64");
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+
+    initFirebase();
+
+    expect(errSpy).toHaveBeenCalledTimes(1);
+    expect(errSpy.mock.calls[0][0]).toBe("[firebase] init failed:");
+    expect(errSpy.mock.calls[0][1]).toMatch(/JSON|Expected/i);
+    expect(mockCtrl.mocks.initializeAppMock).not.toHaveBeenCalled();
+    expect(pushEnabled()).toBe(false);
+  });
+
+  it("initializes exactly once for valid credentials and does not re-initialize on second call", () => {
+    mockCtrl.setConfigured(false);
+    const serviceAccount = {
+      type: "service_account",
+      project_id: "fibio-test",
+      client_email: "firebase@fibio-test.iam.gserviceaccount.com",
+      private_key: "-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----\n",
+    };
+    process.env.FIREBASE_SERVICE_ACCOUNT_B64 = Buffer.from(JSON.stringify(serviceAccount)).toString(
+      "base64"
+    );
+    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+
+    initFirebase();
+    expect(mockCtrl.mocks.certMock).toHaveBeenCalledTimes(1);
+    expect(mockCtrl.mocks.certMock).toHaveBeenCalledWith(serviceAccount);
+    expect(mockCtrl.mocks.initializeAppMock).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledWith("[firebase] initialized");
+    expect(errSpy).not.toHaveBeenCalled();
+    expect(pushEnabled()).toBe(true);
+
+    // Second call must be a no-op
+    initFirebase();
+    expect(mockCtrl.mocks.certMock).toHaveBeenCalledTimes(1);
+    expect(mockCtrl.mocks.initializeAppMock).toHaveBeenCalledTimes(1);
+    expect(logSpy).toHaveBeenCalledTimes(1);
+    expect(errSpy).not.toHaveBeenCalled();
+    expect(pushEnabled()).toBe(true);
   });
 });

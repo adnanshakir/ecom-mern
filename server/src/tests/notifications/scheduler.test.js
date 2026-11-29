@@ -1,6 +1,7 @@
 import { jest } from "@jest/globals";
 import { createNotificationTestMocks, useFakeClock } from "./_helpers.js";
 
+const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 await import("../../config/config.js");
 delete process.env.FIREBASE_SERVICE_ACCOUNT_B64;
 delete process.env.ENABLE_PUSH_STUB;
@@ -18,7 +19,6 @@ const { default: Brand } = await import("../../models/admin/brand.model.js");
 const { default: Product } = await import("../../models/admin/product.model.js");
 const { default: ProductVariant } = await import("../../models/admin/productVariant.model.js");
 const { seedNotificationTemplates } = await import("../../seed/notificationTemplates.js");
-const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 
 beforeAll(async () => {
   await connectTestDB();
@@ -133,6 +133,7 @@ describe("Notification scheduler", () => {
       channel: "web",
       tickerDurationHours: 6,
       status: "sending",
+      dispatchLock: true,
       claimExpiresAt: new Date(nowMs - 1000),
     });
     const unexpired = await Notification.create({
@@ -163,8 +164,9 @@ describe("Notification scheduler", () => {
     const s3 = await Notification.findById(bothUnknown._id).lean();
     expect(s3.status).toBe("failed");
 
-    const s4 = await Notification.findById(webExpired._id).lean();
+    const s4 = await Notification.findById(webExpired._id).select("+dispatchLock").lean();
     expect(s4.status).toBe("sent");
+    expect(s4.dispatchLock).toBe(false);
     expect(s4.tickerEndsAt.toISOString()).toBe(new Date(nowMs + 6 * 3600 * 1000).toISOString());
 
     const s5 = await Notification.findById(unexpired._id).lean();
@@ -278,5 +280,178 @@ describe("Notification scheduler", () => {
       throw new Error("Scheduler DB glitch");
     });
     await expect(dispatchTick()).resolves.toBeUndefined();
+  });
+
+  it("aborts an expired worker before sendToTopic and preserves recovered state, while allowing completion before expiry", async () => {
+    const cat = await Category.create({ name: "RaceCat", slug: "race-cat" });
+    const brand = await Brand.create({ name: "RaceBrand", slug: "race-brand" });
+    const prod = await Product.create({
+      name: "Race Product",
+      slug: "race-prod",
+      category: cat._id,
+      brand: brand._id,
+      status: "active",
+      images: [{ url: "https://ik.imagekit.io/test/race-prod.jpg" }],
+    });
+
+    startNotificationScheduler();
+    const dispatchTick = mockCtrl.state.cronJobs[0].cb;
+
+    // 1. Slow lookup outlives 5m claim timeout -> second tick marks failed; slow worker must not send or overwrite
+    useFakeClock("2026-11-27T10:00:00.000Z");
+    const expiredRace = await Notification.create({
+      title: "Race Expired",
+      channel: "app",
+      link: "/product/race-prod",
+      autoImage: true,
+      status: "scheduled",
+      scheduledAt: new Date("2026-11-27T09:59:00.000Z"),
+    });
+
+    let enteredExpired;
+    const expiredStarted = new Promise((r) => {
+      enteredExpired = r;
+    });
+    let releaseExpired;
+    const expiredGate = new Promise((r) => {
+      releaseExpired = r;
+    });
+    jest.spyOn(Product, "findOne").mockImplementationOnce(() => ({
+      select: () => ({
+        lean: async () => {
+          enteredExpired();
+          await expiredGate;
+          return { _id: prod._id, images: [{ url: "https://ik.imagekit.io/test/race-prod.jpg" }] };
+        },
+      }),
+    }));
+
+    const tick1 = dispatchTick();
+    await expiredStarted;
+
+    // Advance past 5-minute claim expiry and run recovery tick while worker 1 is still blocked
+    jest.setSystemTime(new Date("2026-11-27T10:06:00.000Z"));
+    await dispatchTick();
+
+    const recovered = await Notification.findById(expiredRace._id)
+      .select("+dispatchLock +claimId")
+      .lean();
+    expect(recovered.status).toBe("failed");
+    expect(recovered.dispatchLock).toBe(false);
+    expect(recovered.claimId).toBeUndefined();
+
+    releaseExpired();
+    await tick1;
+
+    expect(mockCtrl.mocks.sendMock).toHaveBeenCalledTimes(0);
+    const afterRelease = await Notification.findById(expiredRace._id).lean();
+    expect(afterRelease.status).toBe("failed");
+    expect(afterRelease.result.error).toContain("Claim expired");
+
+    // 2. Control: lookup finishes before 5m claim timeout -> overlapping tick leaves it alone, worker completes send
+    useFakeClock("2026-11-27T11:00:00.000Z");
+    const okRace = await Notification.create({
+      title: "Race Timely",
+      channel: "app",
+      link: "/product/race-prod",
+      autoImage: true,
+      status: "scheduled",
+      scheduledAt: new Date("2026-11-27T10:59:00.000Z"),
+    });
+
+    let enteredOk;
+    const okStarted = new Promise((r) => {
+      enteredOk = r;
+    });
+    let releaseOk;
+    const okGate = new Promise((r) => {
+      releaseOk = r;
+    });
+    jest.spyOn(Product, "findOne").mockImplementationOnce(() => ({
+      select: () => ({
+        lean: async () => {
+          enteredOk();
+          await okGate;
+          return { _id: prod._id, images: [{ url: "https://ik.imagekit.io/test/race-prod.jpg" }] };
+        },
+      }),
+    }));
+
+    const tickOk = dispatchTick();
+    await okStarted;
+
+    jest.setSystemTime(new Date("2026-11-27T11:02:00.000Z"));
+    await dispatchTick();
+    expect((await Notification.findById(okRace._id).lean()).status).toBe("sending");
+
+    releaseOk();
+    await tickOk;
+
+    expect(mockCtrl.mocks.sendMock).toHaveBeenCalledTimes(1);
+    expect(mockCtrl.state.sendCalls[0].notification.imageUrl).toBe(
+      "https://ik.imagekit.io/test/race-prod.jpg?tr=w-800,h-400,fo-auto,q-70"
+    );
+    const finalOk = await Notification.findById(okRace._id).select("+dispatchLock +claimId").lean();
+    expect(finalOk.status).toBe("sent");
+    expect(finalOk.dispatchLock).toBe(false);
+    expect(finalOk.claimId).toBeUndefined();
+  });
+
+  it("recovers notifications stuck in sending with a stale dispatchLock=true and expired claim instead of staying stuck", async () => {
+    const nowIso = "2026-11-27T12:00:00.000Z";
+    useFakeClock(nowIso);
+    const nowMs = Date.now();
+    startNotificationScheduler();
+    const dispatchTick = mockCtrl.state.cronJobs[0].cb;
+
+    const stuckApp = await Notification.create({
+      title: "Stuck App",
+      channel: "app",
+      status: "sending",
+      dispatchLock: true,
+      claimId: "stale-claim-app",
+      claimExpiresAt: new Date(nowMs - 5000),
+    });
+    const stuckSent = await Notification.create({
+      title: "Stuck Already Sent",
+      channel: "both",
+      status: "sending",
+      sentAt: new Date(nowMs - 6 * 60 * 1000),
+      dispatchLock: true,
+      claimId: "stale-claim-sent",
+      claimExpiresAt: new Date(nowMs - 5000),
+    });
+    const stuckWeb = await Notification.create({
+      title: "Stuck Web",
+      channel: "web",
+      tickerDurationHours: 4,
+      status: "sending",
+      dispatchLock: true,
+      claimId: "stale-claim-web",
+      claimExpiresAt: new Date(nowMs - 5000),
+    });
+
+    await dispatchTick();
+
+    const rApp = await Notification.findById(stuckApp._id).select("+dispatchLock +claimId").lean();
+    expect(rApp.status).toBe("failed");
+    expect(rApp.dispatchLock).toBe(false);
+    expect(rApp.claimId).toBeUndefined();
+    expect(rApp.claimExpiresAt).toBeUndefined();
+
+    const rSent = await Notification.findById(stuckSent._id)
+      .select("+dispatchLock +claimId")
+      .lean();
+    expect(rSent.status).toBe("sent");
+    expect(rSent.dispatchLock).toBe(false);
+    expect(rSent.claimId).toBeUndefined();
+    expect(rSent.claimExpiresAt).toBeUndefined();
+
+    const rWeb = await Notification.findById(stuckWeb._id).select("+dispatchLock +claimId").lean();
+    expect(rWeb.status).toBe("sent");
+    expect(rWeb.dispatchLock).toBe(false);
+    expect(rWeb.claimId).toBeUndefined();
+    expect(rWeb.claimExpiresAt).toBeUndefined();
+    expect(rWeb.tickerEndsAt.toISOString()).toBe(new Date(nowMs + 4 * 3600 * 1000).toISOString());
   });
 });

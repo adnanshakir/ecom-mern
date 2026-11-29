@@ -30,13 +30,17 @@ export async function notifyRestock(product) {
 
   let rawImage = product.images?.[0]?.url || "";
   if (!rawImage) {
-    const variants = await ProductVariant.find({
-      product: product._id,
-      isActive: { $ne: false },
-    })
-      .select("images")
-      .lean();
-    rawImage = variants.find((v) => v.images?.[0]?.url)?.images?.[0]?.url || "";
+    try {
+      const variants = await ProductVariant.find({
+        product: product._id,
+        isActive: { $ne: false },
+      })
+        .select("images")
+        .lean();
+      rawImage = variants.find((v) => v.images?.[0]?.url)?.images?.[0]?.url || "";
+    } catch {
+      rawImage = "";
+    }
   }
 
   const wishlists = await Wishlist.find({ products: product._id }).select("customer").lean();

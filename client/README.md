@@ -491,7 +491,13 @@ Zod schemas used with React Hook Form across all forms:
 
 ### 1. Installation
 
+Install root developer tooling (Husky and Prettier) at the repository root first, then install the client dependencies:
+
 ```bash
+# From the repository root (installs Husky git hooks & Prettier)
+pnpm install
+
+# Install frontend dependencies
 cd client
 pnpm install
 ```
@@ -528,16 +534,16 @@ pnpm start
 ### 5. Linting & Formatting
 
 ```bash
-# Run ESLint
+# Run ESLint (from client/)
 pnpm lint
 
-# Auto-fix ESLint issues
+# Auto-fix ESLint issues (from client/)
 pnpm lint:fix
 
-# Format with Prettier
+# Format all files with Prettier (from the repository root)
 pnpm format
 
-# Check formatting without writing
+# Check formatting without writing (from the repository root)
 pnpm format:check
 ```
 

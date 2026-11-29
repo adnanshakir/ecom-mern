@@ -493,14 +493,20 @@ describe("Automatic Notification Triggers", () => {
       await NotificationTemplate.updateOne({ key: "price_drop" }, { enabled: false });
       await notifyPriceDropsBulk(drops);
       expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(1);
+    });
 
-      // Additional branch coverage for triggers: getProductMinEffectivePrice, variant-image restock, no-variant wishlist, duplicate bulk drop fallback
+    it("computes getProductMinEffectivePrice accurately", () => {
       expect(getProductMinEffectivePrice([])).toBe(0);
       expect(getProductMinEffectivePrice([{ price: 500, salePrice: 400 }, { price: 300 }])).toBe(
         300
       );
+    });
 
-      // Restock on product with no product images -> falls back to variant image
+    it("falls back to variant image on restock and continues without image if variant lookup fails", async () => {
+      await NotificationTemplate.updateOne({ key: "restock" }, { enabled: true });
+      const cust = await CustomerProfile.create({ authUserId: "rw-var", isActive: true });
+      await DeviceToken.create({ customer: cust._id, token: "tok-rw-var" });
+
       const pVarImg = await Product.create({
         name: "VarImg Prod",
         slug: "varimg-prod",
@@ -516,14 +522,44 @@ describe("Automatic Notification Triggers", () => {
         stock: 5,
         images: [{ url: "https://ik.imagekit.io/test/vi.jpg" }],
       });
-      await Wishlist.create({ customer: cSingle._id, products: [pVarImg._id] });
-      await notifyRestock(pVarImg);
-      expect(
-        mockCtrl.state.multicastCalls[mockCtrl.state.multicastCalls.length - 1].notification
-          .imageUrl
-      ).toBe("https://ik.imagekit.io/test/vi.jpg?tr=w-800,h-400,fo-auto,q-70");
+      await Wishlist.create({ customer: cust._id, products: [pVarImg._id] });
 
-      // Price drop when product has 0 variants and variantId passed (wishlist skipped) & inactive customer skipped
+      await notifyRestock(pVarImg);
+      expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(1);
+      expect(mockCtrl.state.multicastCalls[0].tokens).toEqual(["tok-rw-var"]);
+      expect(mockCtrl.state.multicastCalls[0].notification.imageUrl).toBe(
+        "https://ik.imagekit.io/test/vi.jpg?tr=w-800,h-400,fo-auto,q-70"
+      );
+
+      // Variant lookup failure inside notifyRestock still sends restock push without image
+      jest.spyOn(ProductVariant, "find").mockImplementationOnce(() => {
+        throw new Error("Variant DB unavailable");
+      });
+      await notifyRestock(pVarImg);
+      expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(2);
+      expect(mockCtrl.state.multicastCalls[1].tokens).toEqual(["tok-rw-var"]);
+      expect(mockCtrl.state.multicastCalls[1].notification.imageUrl).toBeUndefined();
+
+      // Restock with no product image and no variants still sends without image
+      const pNoVar = await Product.create({
+        name: "NoVar Restock",
+        slug: "novar-restock",
+        category: cat._id,
+        brand: brand._id,
+        status: "active",
+      });
+      await Wishlist.updateOne({ customer: cust._id }, { $addToSet: { products: pNoVar._id } });
+      await notifyRestock(pNoVar);
+      expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(3);
+      expect(mockCtrl.state.multicastCalls[2].notification.imageUrl).toBeUndefined();
+    });
+
+    it("sends no single price drop when a product has zero variants", async () => {
+      await NotificationTemplate.updateOne({ key: "price_drop" }, { enabled: true });
+
+      const cActive = await CustomerProfile.create({ authUserId: "nv-act", isActive: true });
+      await DeviceToken.create({ customer: cActive._id, token: "tok-nv-act" });
+
       const pNoVar = await Product.create({
         name: "NoVar Prod",
         slug: "novar-prod",
@@ -531,53 +567,51 @@ describe("Automatic Notification Triggers", () => {
         brand: brand._id,
         status: "active",
       });
-      await Wishlist.updateOne(
-        { customer: cSingle._id },
-        { $addToSet: { products: pNoVar._id } },
-        { upsert: true }
-      );
+      await Wishlist.create({ customer: cActive._id, products: [pNoVar._id] });
       await notifyPriceDrop(pNoVar, 1000, 500, new mongoose.Types.ObjectId());
+      expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(0);
+    });
 
-      const pBlocked = await CustomerProfile.create({ authUserId: "blk-pd", isActive: false });
-      await Wishlist.create({ customer: pBlocked._id, products: [prods[0]._id] });
+    it("skips inactive customers and notifies only active wishlist owners on single price drop", async () => {
       await NotificationTemplate.updateOne({ key: "price_drop" }, { enabled: true });
-      await notifyPriceDrop(prods[0], 1000, 800);
 
-      // Bulk drop with duplicate product keeping max dropPct and fallback image from variant
-      await notifyPriceDropsBulk([
-        {
-          productId: pVarImg._id,
-          name: pVarImg.name,
-          slug: pVarImg.slug,
-          image: "",
-          oldPrice: 500,
-          newPrice: 450,
-        },
-        {
-          productId: pVarImg._id,
-          name: pVarImg.name,
-          slug: pVarImg.slug,
-          image: "",
-          oldPrice: 500,
-          newPrice: 300,
-        },
-      ]);
-      // Bulk drop on product with 0 variants
-      await notifyPriceDropsBulk([
-        {
-          productId: pNoVar._id,
-          name: pNoVar.name,
-          slug: pNoVar.slug,
-          image: "",
-          oldPrice: 500,
-          newPrice: 300,
-        },
-      ]);
+      const cActive = await CustomerProfile.create({ authUserId: "fb-act", isActive: true });
+      const cBlocked = await CustomerProfile.create({ authUserId: "fb-blk", isActive: false });
+      await DeviceToken.create({ customer: cActive._id, token: "tok-fb-act" });
+      await DeviceToken.create({ customer: cBlocked._id, token: "tok-fb-blk" });
 
-      // Restock with no product image AND no variant images
-      await notifyRestock(pNoVar);
+      const pActiveDrop = await Product.create({
+        name: "Active Drop Prod",
+        slug: "active-drop-prod",
+        category: cat._id,
+        brand: brand._id,
+        status: "active",
+        images: [{ url: "https://ik.imagekit.io/test/act-drop.jpg" }],
+      });
+      await ProductVariant.create({
+        product: pActiveDrop._id,
+        sku: "ADP-1",
+        price: 800,
+        stock: 5,
+      });
+      await Wishlist.create({ customer: cActive._id, products: [pActiveDrop._id] });
+      await Wishlist.create({ customer: cBlocked._id, products: [pActiveDrop._id] });
 
-      // Price drop on product with no product image, target variant has no image, sibling variant has image
+      await notifyPriceDrop(pActiveDrop, 1000, 800);
+      expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(1);
+      expect(mockCtrl.state.sendEachCalls[0]).toHaveLength(1);
+      expect(mockCtrl.state.sendEachCalls[0][0].token).toBe("tok-fb-act");
+      expect(mockCtrl.state.sendEachCalls[0][0].notification.imageUrl).toBe(
+        "https://ik.imagekit.io/test/act-drop.jpg?tr=w-800,h-400,fo-auto,q-70"
+      );
+    });
+
+    it("falls back to sibling variant image when target variant and product have no images", async () => {
+      await NotificationTemplate.updateOne({ key: "price_drop" }, { enabled: true });
+
+      const cSib = await CustomerProfile.create({ authUserId: "sib-act", isActive: true });
+      await DeviceToken.create({ customer: cSib._id, token: "tok-sib-act" });
+
       const pSib = await Product.create({
         name: "SibImg Prod",
         slug: "sibimg-prod",
@@ -599,12 +633,76 @@ describe("Automatic Notification Triggers", () => {
         stock: 5,
         images: [{ url: "https://ik.imagekit.io/test/sib-v2.jpg" }],
       });
-      const cSib = await CustomerProfile.create({ authUserId: "sib-c", isActive: true });
-      await DeviceToken.create({ customer: cSib._id, token: "tok-sib" });
-      await Cart.create({ customer: cSib._id, items: [{ variant: vSibNoImg._id, quantity: 1 }] });
-      await notifyPriceDrop(pSib, 1000, 800, vSibNoImg._id);
+      await Cart.create({
+        customer: cSib._id,
+        items: [{ variant: vSibNoImg._id, quantity: 1 }],
+      });
 
-      // Price drop when only an inactive customer has the item (activeMap.size === 0)
+      await notifyPriceDrop(pSib, 1000, 800, vSibNoImg._id);
+      expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(1);
+      expect(mockCtrl.state.sendEachCalls[0]).toHaveLength(1);
+      expect(mockCtrl.state.sendEachCalls[0][0].token).toBe("tok-sib-act");
+      expect(mockCtrl.state.sendEachCalls[0][0].notification.imageUrl).toBe(
+        "https://ik.imagekit.io/test/sib-v2.jpg?tr=w-800,h-400,fo-auto,q-70"
+      );
+    });
+
+    it("deduplicates bulk drops by max discount and falls back to variant image", async () => {
+      await NotificationTemplate.updateOne({ key: "price_drop" }, { enabled: true });
+
+      const cBulk = await CustomerProfile.create({ authUserId: "blk-dup", isActive: true });
+      await DeviceToken.create({ customer: cBulk._id, token: "tok-blk-dup" });
+
+      const pVarImg = await Product.create({
+        name: "Bulk VarImg",
+        slug: "bulk-varimg",
+        category: cat._id,
+        brand: brand._id,
+        status: "active",
+        images: [],
+      });
+      await ProductVariant.create({
+        product: pVarImg._id,
+        sku: "BVI-1",
+        price: 500,
+        stock: 5,
+        images: [{ url: "https://ik.imagekit.io/test/bvi.jpg" }],
+      });
+      await Wishlist.create({ customer: cBulk._id, products: [pVarImg._id] });
+
+      await notifyPriceDropsBulk([
+        {
+          productId: pVarImg._id,
+          name: pVarImg.name,
+          slug: pVarImg.slug,
+          image: "",
+          oldPrice: 500,
+          newPrice: 450,
+        },
+        {
+          productId: pVarImg._id,
+          name: pVarImg.name,
+          slug: pVarImg.slug,
+          image: "",
+          oldPrice: 500,
+          newPrice: 300,
+        },
+      ]);
+      expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(1);
+      expect(mockCtrl.state.sendEachCalls[0]).toHaveLength(1);
+      expect(mockCtrl.state.sendEachCalls[0][0].token).toBe("tok-blk-dup");
+      expect(mockCtrl.state.sendEachCalls[0][0].notification.title).toBe(
+        "📉 Price drop: Bulk VarImg"
+      );
+      expect(mockCtrl.state.sendEachCalls[0][0].notification.body).toContain("300");
+      expect(mockCtrl.state.sendEachCalls[0][0].notification.imageUrl).toBe(
+        "https://ik.imagekit.io/test/bvi.jpg?tr=w-800,h-400,fo-auto,q-70"
+      );
+    });
+
+    it("sends no bulk price drop when targets have only inactive owners or zero owners", async () => {
+      await NotificationTemplate.updateOne({ key: "price_drop" }, { enabled: true });
+
       const cOnlyInact = await CustomerProfile.create({
         authUserId: "only-inact",
         isActive: false,
@@ -626,7 +724,14 @@ describe("Automatic Notification Triggers", () => {
         customer: cOnlyInact._id,
         items: [{ variant: vInactOnly._id, quantity: 1 }],
       });
-      await notifyPriceDrop(pInactOnly, 1000, 800, vInactOnly._id);
+      const pNoOwners = await Product.create({
+        name: "NoOwners",
+        slug: "no-owners",
+        category: cat._id,
+        brand: brand._id,
+        status: "active",
+      });
+
       await notifyPriceDropsBulk([
         {
           productId: pInactOnly._id,
@@ -637,14 +742,6 @@ describe("Automatic Notification Triggers", () => {
           newPrice: 700,
         },
       ]);
-      // Bulk drop with no customers in cart/wishlist
-      const pNoOwners = await Product.create({
-        name: "NoOwners",
-        slug: "no-owners",
-        category: cat._id,
-        brand: brand._id,
-        status: "active",
-      });
       await notifyPriceDropsBulk([
         {
           productId: pNoOwners._id,
@@ -655,6 +752,7 @@ describe("Automatic Notification Triggers", () => {
           newPrice: 700,
         },
       ]);
+      expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(0);
     });
   });
 
@@ -708,6 +806,82 @@ describe("Automatic Notification Triggers", () => {
       // Second run immediately sends nothing (72h cooldown)
       await runCartReminders();
       expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts distinct products rather than cart lines for the 'and N more' suffix", async () => {
+      useFakeClock("2026-11-27T12:00:00.000Z");
+      await NotificationTemplate.updateOne({ key: "cart_reminder" }, { enabled: true });
+
+      const p1 = await Product.create({
+        name: "Linen Shirt",
+        slug: "linen-shirt",
+        category: cat._id,
+        brand: brand._id,
+        status: "active",
+      });
+      const p2 = await Product.create({
+        name: "Wool Scarf",
+        slug: "wool-scarf",
+        category: cat._id,
+        brand: brand._id,
+        status: "active",
+      });
+      const v1a = await ProductVariant.create({
+        product: p1._id,
+        sku: "LS-S",
+        price: 500,
+        stock: 5,
+      });
+      const v1b = await ProductVariant.create({
+        product: p1._id,
+        sku: "LS-M",
+        price: 500,
+        stock: 5,
+      });
+      const v2 = await ProductVariant.create({
+        product: p2._id,
+        sku: "WS-1",
+        price: 400,
+        stock: 5,
+      });
+
+      const ageMs = 30 * 3600 * 1000;
+      const cSameProd = await CustomerProfile.create({
+        authUserId: "cr-same-prod",
+        isActive: true,
+      });
+      const cTwoProd = await CustomerProfile.create({ authUserId: "cr-two-prod", isActive: true });
+      await DeviceToken.create({ customer: cSameProd._id, token: "tok-same-prod" });
+      await DeviceToken.create({ customer: cTwoProd._id, token: "tok-two-prod" });
+
+      const cart1 = await Cart.create({
+        customer: cSameProd._id,
+        items: [
+          { variant: v1a._id, quantity: 1 },
+          { variant: v1b._id, quantity: 1 },
+        ],
+      });
+      const cart2 = await Cart.create({
+        customer: cTwoProd._id,
+        items: [
+          { variant: v1a._id, quantity: 1 },
+          { variant: v2._id, quantity: 1 },
+        ],
+      });
+      await Cart.collection.updateMany(
+        { _id: { $in: [cart1._id, cart2._id] } },
+        { $set: { updatedAt: new Date(Date.now() - ageMs) } }
+      );
+
+      await runCartReminders();
+      expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(1);
+      const byTok = new Map(mockCtrl.state.sendEachCalls[0].map((m) => [m.token, m]));
+      expect(byTok.get("tok-same-prod").notification.body).toBe(
+        "Linen Shirt is waiting in your cart."
+      );
+      expect(byTok.get("tok-two-prod").notification.body).toMatch(
+        /^(Linen Shirt|Wool Scarf) and 1 more is waiting in your cart\.$/
+      );
     });
   });
 });

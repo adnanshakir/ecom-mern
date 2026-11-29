@@ -17,9 +17,11 @@ const VALID_TYPES = [
   "custom",
 ];
 const VALID_CHANNELS = ["web", "app", "both"];
+const FINISHED_STATUSES = ["sent", "failed", "cancelled"];
 const VALID_SEGMENTS = [
   "cart",
   "wishlist",
+  "cart_or_wishlist",
   "category",
   "inactive_30d",
   "never_ordered",
@@ -227,9 +229,10 @@ export const listNotifications = async (req, res) => {
     const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100);
     const skip = (Math.max(Number(page) || 1, 1) - 1) * safeLimit;
 
-    const [rows, total] = await Promise.all([
+    const [rows, total, finishedCount] = await Promise.all([
       Notification.find(filter).sort({ createdAt: -1 }).skip(skip).limit(safeLimit).lean(),
       Notification.countDocuments(filter),
+      Notification.countDocuments({ status: { $in: FINISHED_STATUSES } }),
     ]);
 
     const now = new Date();
@@ -245,9 +248,52 @@ export const listNotifications = async (req, res) => {
     res.json({
       notifications: items,
       total,
+      finishedCount,
       page: Number(page) || 1,
       pages: Math.ceil(total / safeLimit) || 1,
     });
+  } catch (e) {
+    res.status(500).json({ message: e.message });
+  }
+};
+
+export const deleteNotification = async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid notification id" });
+    }
+    const deleted = await Notification.findOneAndDelete({
+      _id: req.params.id,
+      status: { $in: FINISHED_STATUSES },
+    });
+    if (deleted) {
+      return res.json({ message: "Notification deleted" });
+    }
+    const existing = await Notification.findById(req.params.id).select("status").lean();
+    if (!existing) {
+      return res.status(404).json({ message: "Notification not found" });
+    }
+    if (existing.status === "scheduled") {
+      return res.status(400).json({ message: "Cancel it first" });
+    }
+    if (existing.status === "sending") {
+      return res.status(400).json({ message: "Still sending" });
+    }
+    return res.status(400).json({ message: "Notification cannot be deleted" });
+  } catch (e) {
+    res.status(500).json({ message: e.message });
+  }
+};
+
+export const bulkDeleteNotifications = async (req, res) => {
+  try {
+    if (req.query.scope !== "finished") {
+      return res.status(400).json({ message: "Invalid scope" });
+    }
+    const result = await Notification.deleteMany({
+      status: { $in: FINISHED_STATUSES },
+    });
+    res.json({ deleted: result.deletedCount || 0 });
   } catch (e) {
     res.status(500).json({ message: e.message });
   }
@@ -363,6 +409,8 @@ export default {
   cancelNotification,
   endTicker,
   listNotifications,
+  deleteNotification,
+  bulkDeleteNotifications,
   listTemplates,
   createTemplate,
   updateTemplate,

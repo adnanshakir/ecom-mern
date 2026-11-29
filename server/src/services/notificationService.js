@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { cert, initializeApp, getApps } from "firebase-admin/app";
 import { getMessaging } from "firebase-admin/messaging";
 import cron from "node-cron";
@@ -24,20 +25,24 @@ export const filterAllowed = (customerIds) => {
   return a.length ? customerIds.filter((id) => a.includes(String(id))) : customerIds;
 };
 
-if (!getApps().length) {
-  const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_B64;
-  if (!b64) {
-    console.error("[firebase] NOT configured: FIREBASE_SERVICE_ACCOUNT_B64 is missing");
-  } else {
-    try {
-      const json = Buffer.from(b64.trim(), "base64").toString("utf8");
-      initializeApp({ credential: cert(JSON.parse(json)) });
-      console.log("[firebase] initialized");
-    } catch (e) {
-      console.error("[firebase] init failed:", e.message);
+function initFirebase() {
+  if (!getApps().length) {
+    const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_B64;
+    if (!b64) {
+      console.error("[firebase] NOT configured: FIREBASE_SERVICE_ACCOUNT_B64 is missing");
+    } else {
+      try {
+        const json = Buffer.from(b64.trim(), "base64").toString("utf8");
+        initializeApp({ credential: cert(JSON.parse(json)) });
+        console.log("[firebase] initialized");
+      } catch (e) {
+        console.error("[firebase] init failed:", e.message);
+      }
     }
   }
 }
+
+initFirebase();
 
 const pushEnabled = () => getApps().length > 0;
 const pushStubEnabled = () =>
@@ -458,6 +463,7 @@ async function sendTemplateToCustomer(key, customerId, vars = {}) {
 
 // Send a Notification document now (app push and/or start web ticker, or segmented personal batch)
 async function dispatch(n, preResolvedPeople = null) {
+  const claimId = crypto.randomUUID();
   const target = await Notification.findOneAndUpdate(
     {
       _id: n._id,
@@ -468,6 +474,7 @@ async function dispatch(n, preResolvedPeople = null) {
       $set: {
         status: "sending",
         dispatchLock: true,
+        claimId,
         claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS),
       },
     },
@@ -477,6 +484,12 @@ async function dispatch(n, preResolvedPeople = null) {
     return (await Notification.findById(n._id)) || n;
   }
 
+  const ownsClaim = async () =>
+    Boolean(await Notification.exists({ _id: target._id, status: "sending", claimId }));
+
+  let finalSet = null;
+  let recordedStats;
+  let saved = null;
   try {
     const customImage = (target.imageUrl || "").trim();
     const autoImg =
@@ -484,12 +497,19 @@ async function dispatch(n, preResolvedPeople = null) {
         ? await resolveAutoImage(target.link)
         : "";
 
+    if (!(await ownsClaim())) {
+      return (await Notification.findById(target._id)) || target;
+    }
+
     if (target.audience?.type === "segment") {
       const people =
         preResolvedPeople ||
         (await resolveAudience(target.audience.segment, {
           categoryId: target.audience.categoryId,
         }));
+      if (!(await ownsClaim())) {
+        return (await Notification.findById(target._id)) || target;
+      }
       const items = people.map((p) => {
         const vars = {
           name: p.name || "there",
@@ -512,46 +532,59 @@ async function dispatch(n, preResolvedPeople = null) {
           imageUrl: chosenImage,
         };
       });
-      if (!customImage && autoImg && !target.personalImage) {
-        target.imageUrl = autoImg;
-      }
-      const stats = await sendPersonalBatch(items, { key: "campaign", marketing: true });
-      target.stats = stats;
-      if (stats.withDevice === 0) {
+      const resolvedImageUrl =
+        !customImage && autoImg && !target.personalImage ? autoImg : target.imageUrl;
+      recordedStats = await sendPersonalBatch(items, { key: "campaign", marketing: true });
+      if (recordedStats.withDevice === 0) {
         throw new Error("No customers in this audience have the app installed");
       }
-      target.sentAt = new Date();
-      target.status = "sent";
-      target.claimExpiresAt = undefined;
-      target.dispatchLock = false;
-      target.result = { ok: true };
+      finalSet = {
+        imageUrl: resolvedImageUrl,
+        stats: recordedStats,
+        sentAt: new Date(),
+        status: "sent",
+        dispatchLock: false,
+        result: { ok: true },
+      };
     } else {
-      if (!customImage && autoImg) {
-        target.imageUrl = autoImg;
-      }
-      if (target.channel === "app" || target.channel === "both") await sendToTopic(target);
-      target.sentAt = new Date();
-      if (target.channel === "web" || target.channel === "both") {
-        target.tickerEndsAt = new Date(
-          Date.now() + (target.tickerDurationHours || 24) * 3600 * 1000
-        );
-      }
-      target.status = "sent";
-      target.claimExpiresAt = undefined;
-      target.dispatchLock = false;
-      target.result = { ok: true };
+      const resolvedImageUrl = !customImage && autoImg ? autoImg : target.imageUrl;
+      const toSend = {
+        ...(target.toObject ? target.toObject() : target),
+        imageUrl: resolvedImageUrl,
+      };
+      if (target.channel === "app" || target.channel === "both") await sendToTopic(toSend);
+      finalSet = {
+        imageUrl: resolvedImageUrl,
+        sentAt: new Date(),
+        status: "sent",
+        dispatchLock: false,
+        result: { ok: true },
+        ...(target.channel === "web" || target.channel === "both"
+          ? {
+              tickerEndsAt: new Date(Date.now() + (target.tickerDurationHours || 24) * 3600 * 1000),
+            }
+          : {}),
+      };
     }
   } catch (e) {
-    target.status = "failed";
-    target.claimExpiresAt = undefined;
-    target.dispatchLock = false;
-    target.result = {
-      ok: false,
-      error: String(e?.message || "Unknown error").slice(0, 300),
+    finalSet = {
+      ...(recordedStats ? { stats: recordedStats } : {}),
+      status: "failed",
+      dispatchLock: false,
+      result: {
+        ok: false,
+        error: String(e?.message || "Unknown error").slice(0, 300),
+      },
     };
+  } finally {
+    const releaseSet = finalSet ? { ...finalSet, dispatchLock: false } : { dispatchLock: false };
+    saved = await Notification.findOneAndUpdate(
+      { _id: target._id, status: "sending", claimId },
+      { $set: releaseSet, $unset: { claimExpiresAt: 1, claimId: 1 } },
+      { returnDocument: "after" }
+    );
   }
-  await target.save();
-  return target;
+  return saved || (await Notification.findById(target._id)) || target;
 }
 
 const istHour = () => {
@@ -620,7 +653,7 @@ function startNotificationScheduler() {
         const claimExpiresAt = new Date(Date.now() + CLAIM_TIMEOUT_MS);
         const claimedExpired = await Notification.findOneAndUpdate(
           { _id: exp._id, status: "sending", claimExpiresAt: { $lte: now } },
-          { claimExpiresAt, dispatchLock: false },
+          { $set: { claimExpiresAt, dispatchLock: false }, $unset: { claimId: 1 } },
           { returnDocument: "after" }
         );
         if (!claimedExpired) continue;
@@ -629,6 +662,7 @@ function startNotificationScheduler() {
         if (claimedExpired.sentAt) {
           claimedExpired.status = "sent";
           claimedExpired.claimExpiresAt = undefined;
+          claimedExpired.claimId = undefined;
           claimedExpired.dispatchLock = false;
           claimedExpired.result = claimedExpired.result || { ok: true };
           await claimedExpired.save();
@@ -638,6 +672,7 @@ function startNotificationScheduler() {
         if (claimedExpired.channel === "app" || claimedExpired.channel === "both") {
           claimedExpired.status = "failed";
           claimedExpired.claimExpiresAt = undefined;
+          claimedExpired.claimId = undefined;
           claimedExpired.dispatchLock = false;
           claimedExpired.result = {
             ok: false,
@@ -679,6 +714,7 @@ export {
   istHour,
   pushEnabled,
   pushStubEnabled,
+  initFirebase,
   sendToTopic,
   sendToCustomer,
   sendTemplateToCustomer,
@@ -695,6 +731,7 @@ export default {
   istHour,
   pushEnabled,
   pushStubEnabled,
+  initFirebase,
   pushImage,
   resolveAutoImage,
   resolveOrderItemImage,

@@ -13,14 +13,16 @@ import {
 } from "@/components/ui/select";
 import { Pencil, ChevronUp, ChevronDown, Search, X, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { varLabel, varPlaceholder, SCREEN_LABELS } from "@/lib/notificationTpl";
+import { varLabel, varPlaceholder, varInputProps, SCREEN_LABELS } from "@/lib/notificationTpl";
 
 export function SendStep2Message({
   template,
   varNames,
   editText,
   vars,
+  varErrors,
   handleVarChange,
+  handleVarBlur,
   startEditText,
   finalTitle,
   finalBody,
@@ -30,6 +32,7 @@ export function SendStep2Message({
   setBodyTpl,
   isTitleTooLong,
   isBodyTooLong,
+  placeholdersRemaining,
   showMore,
   setShowMore,
   imageMode,
@@ -37,6 +40,7 @@ export function SendStep2Message({
   imageUrl,
   setImageUrl,
   isImageUrlInvalid,
+  isCustomLinkInvalid,
   hideImageControl,
   openScreen,
   setOpenScreen,
@@ -79,20 +83,33 @@ export function SendStep2Message({
             Template Variables
           </h3>
           <div className="grid gap-3 sm:grid-cols-2">
-            {varNames.map((v) => (
-              <div key={v} className="space-y-1.5">
-                <Label htmlFor={`var-${v}`} className="text-xs font-medium">
-                  {varLabel(v)}
-                </Label>
-                <Input
-                  id={`var-${v}`}
-                  placeholder={varPlaceholder(v)}
-                  value={vars[v] || ""}
-                  onChange={(e) => handleVarChange(v, e.target.value)}
-                  className="h-9"
-                />
-              </div>
-            ))}
+            {varNames.map((v) => {
+              const meta = varInputProps(v);
+              const err = varErrors?.[v];
+              return (
+                <div key={v} className="space-y-1.5">
+                  <Label htmlFor={`var-${v}`} className="text-xs font-medium">
+                    {varLabel(v)}
+                  </Label>
+                  <Input
+                    id={`var-${v}`}
+                    inputMode={meta.inputMode}
+                    maxLength={meta.maxLength}
+                    placeholder={varPlaceholder(v)}
+                    value={vars[v] || ""}
+                    onChange={(e) => handleVarChange(v, e.target.value)}
+                    onBlur={() => handleVarBlur?.(v)}
+                    aria-invalid={Boolean(err)}
+                    className={cn("h-9", err && "border-destructive")}
+                  />
+                  {err ? (
+                    <p className="text-xs text-destructive">{err}</p>
+                  ) : meta.hint ? (
+                    <p className="text-[11px] text-muted-foreground">{meta.hint}</p>
+                  ) : null}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -120,6 +137,16 @@ export function SendStep2Message({
             </p>
             {finalBody && <p className="text-xs text-muted-foreground">{finalBody}</p>}
           </div>
+          {isTitleTooLong && (
+            <p className="text-xs text-destructive">
+              Title cannot exceed 65 characters ({finalTitle.length}/65).
+            </p>
+          )}
+          {isBodyTooLong && (
+            <p className="text-xs text-destructive">
+              Body cannot exceed 240 characters ({finalBody.length}/240).
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-4 rounded-lg border bg-card p-4">
@@ -172,6 +199,11 @@ export function SendStep2Message({
             />
             <p className="text-[11px] text-muted-foreground">Title only is fine.</p>
           </div>
+          {placeholdersRemaining && (
+            <p className="text-xs text-destructive">
+              Fill or remove any manual {"{{placeholders}}"} before continuing.
+            </p>
+          )}
         </div>
       )}
 
@@ -379,8 +411,13 @@ export function SendStep2Message({
                     placeholder="/deals or https://..."
                     value={customLink}
                     onChange={(e) => setCustomLink(e.target.value)}
-                    className="h-8 text-xs"
+                    className={cn("h-8 text-xs", isCustomLinkInvalid && "border-destructive")}
                   />
+                  {isCustomLinkInvalid && (
+                    <p className="text-xs text-destructive">
+                      Enter a path starting with / or a full https:// URL
+                    </p>
+                  )}
                 </div>
               )}
             </div>

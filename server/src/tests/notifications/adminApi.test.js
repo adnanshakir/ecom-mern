@@ -8,6 +8,7 @@ import {
   useFakeClock,
 } from "./_helpers.js";
 
+const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 await import("../../config/config.js");
 delete process.env.FIREBASE_SERVICE_ACCOUNT_B64;
 delete process.env.ENABLE_PUSH_STUB;
@@ -19,6 +20,7 @@ const { default: app } = await import("../../app.js");
 const { seedNotificationTemplates } = await import("../../seed/notificationTemplates.js");
 const { default: User } = await import("../../models/admin/user.model.js");
 const { default: Notification } = await import("../../models/Notification.js");
+const { default: NotificationLog } = await import("../../models/NotificationLog.js");
 const { default: NotificationTemplate } = await import("../../models/NotificationTemplate.js");
 const { default: Category } = await import("../../models/admin/category.model.js");
 const { default: Brand } = await import("../../models/admin/brand.model.js");
@@ -27,7 +29,6 @@ const { default: ProductVariant } = await import("../../models/admin/productVari
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
 const { default: Cart } = await import("../../models/customer/cart.model.js");
 const { default: DeviceToken } = await import("../../models/DeviceToken.js");
-const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 
 let adminUser;
 let adminToken;
@@ -79,6 +80,8 @@ describe("Admin Notification & Template API", () => {
         ["post", "/api/admin/notifications/resolve-image"],
         ["patch", `/api/admin/notifications/${notif._id}/cancel`],
         ["patch", `/api/admin/notifications/${notif._id}/end-ticker`],
+        ["delete", `/api/admin/notifications/${notif._id}`],
+        ["delete", "/api/admin/notifications?scope=finished"],
         ["get", "/api/admin/notification-templates"],
         ["post", "/api/admin/notification-templates"],
         ["patch", `/api/admin/notification-templates/${tpl._id}`],
@@ -86,20 +89,17 @@ describe("Admin Notification & Template API", () => {
       ];
 
       for (const [method, url] of routes) {
-        const noAuth = await request(app)[method](url);
+        const client = request(app);
+        const noAuth = await client[method](url);
         expect(noAuth.status).toBe(401);
 
-        const expRes = await request(app)
-          [method](url)
-          .set("Authorization", `Bearer ${expiredToken}`);
+        const expRes = await client[method](url).set("Authorization", `Bearer ${expiredToken}`);
         expect(expRes.status).toBe(401);
 
-        const custRes = await request(app)[method](url).set("Authorization", `Bearer ${custToken}`);
+        const custRes = await client[method](url).set("Authorization", `Bearer ${custToken}`);
         expect(custRes.status).toBe(401);
 
-        const staffRes = await request(app)
-          [method](url)
-          .set("Authorization", `Bearer ${staffToken}`);
+        const staffRes = await client[method](url).set("Authorization", `Bearer ${staffToken}`);
         expect(staffRes.status).toBe(403);
       }
       expect(mockCtrl.mocks.sendMock).toHaveBeenCalledTimes(0);
@@ -222,6 +222,10 @@ describe("Admin Notification & Template API", () => {
 
     it("rejects schedule less than 60s ahead and invalid dates, accepts >= 60s ahead", async () => {
       useFakeClock("2026-11-27T10:00:00.000Z");
+      ({ token: adminToken } = await createAdminUser(User, app, {
+        role: "admin",
+        email: "admin-sched@test.com",
+      }));
 
       const tooSoon = await request(app)
         .post("/api/admin/notifications")
@@ -323,6 +327,10 @@ describe("Admin Notification & Template API", () => {
   describe("cancel, end-ticker, and list", () => {
     it("cancels only scheduled notifications, refuses sent, and end-ticker sets tickerEndsAt to now", async () => {
       useFakeClock("2026-11-27T10:00:00.000Z");
+      ({ token: adminToken } = await createAdminUser(User, app, {
+        role: "admin",
+        email: "admin-cancel@test.com",
+      }));
 
       const sched = await Notification.create({
         title: "Sched",
@@ -360,12 +368,17 @@ describe("Admin Notification & Template API", () => {
 
     it("supports pagination boundaries, status filter, and computes isTickerLive accurately", async () => {
       useFakeClock("2026-11-27T12:00:00.000Z");
+      ({ token: adminToken } = await createAdminUser(User, app, {
+        role: "admin",
+        email: "admin-page@test.com",
+      }));
       const now = Date.now();
 
       await Notification.create({
         title: "Live Both",
         channel: "both",
         status: "sent",
+        createdAt: new Date(now - 1000),
         sentAt: new Date(now - 1000),
         tickerEndsAt: new Date(now + 10000),
       });
@@ -373,6 +386,7 @@ describe("Admin Notification & Template API", () => {
         title: "Expired Web",
         channel: "web",
         status: "sent",
+        createdAt: new Date(now - 2000),
         sentAt: new Date(now - 2000),
         tickerEndsAt: new Date(now - 1000),
       });
@@ -380,6 +394,7 @@ describe("Admin Notification & Template API", () => {
         title: "App Only",
         channel: "app",
         status: "sent",
+        createdAt: new Date(now - 3000),
         sentAt: new Date(now - 3000),
         tickerEndsAt: new Date(now + 10000),
       });
@@ -387,6 +402,7 @@ describe("Admin Notification & Template API", () => {
         title: "Failed",
         channel: "web",
         status: "failed",
+        createdAt: new Date(now - 500),
       });
 
       const page1 = await request(app)
@@ -395,15 +411,14 @@ describe("Admin Notification & Template API", () => {
       expect(page1.status).toBe(200);
       expect(page1.body.total).toBe(3);
       expect(page1.body.pages).toBe(2);
-      expect(page1.body.notifications).toHaveLength(2);
+      expect(page1.body.notifications.map((n) => n.title)).toEqual(["Live Both", "Expired Web"]);
 
-      const byTitle = new Map(page1.body.notifications.map((n) => [n.title, n]));
-      // Order depends on createdAt desc; check all 3 across page1 + page2
+      const byTitle = new Map();
       const page2 = await request(app)
         .get("/api/admin/notifications?page=2&limit=2&status=sent")
         .set("Authorization", `Bearer ${adminToken}`);
       expect(page2.status).toBe(200);
-      expect(page2.body.notifications).toHaveLength(1);
+      expect(page2.body.notifications.map((n) => n.title)).toEqual(["App Only"]);
 
       const allSent = [...page1.body.notifications, ...page2.body.notifications];
       for (const n of allSent) byTitle.set(n.title, n);
@@ -579,12 +594,14 @@ describe("Admin Notification & Template API", () => {
         .get("/api/admin/notification-templates?auto=true")
         .set("Authorization", `Bearer ${adminToken}`);
       expect(autoList.status).toBe(200);
+      expect(autoList.body.templates.some((t) => t.key === "cart_reminder")).toBe(true);
       expect(autoList.body.templates.every((t) => t.auto === true)).toBe(true);
 
       const manualList = await request(app)
         .get("/api/admin/notification-templates?auto=false")
         .set("Authorization", `Bearer ${adminToken}`);
       expect(manualList.status).toBe(200);
+      expect(manualList.body.templates.some((t) => t.key === "sale")).toBe(true);
       expect(manualList.body.templates.every((t) => t.auto === false)).toBe(true);
 
       // Template create/update/delete validation & 404s
@@ -779,6 +796,212 @@ describe("Admin Notification & Template API", () => {
         (
           await request(app)
             .delete("/api/admin/notification-templates/507f1f77bcf86cd799439011")
+            .set("Authorization", `Bearer ${adminToken}`)
+        ).status
+      ).toBe(500);
+    });
+  });
+
+  describe("deleteNotification and bulkDeleteNotifications", () => {
+    it("deletes finished statuses only (sent, failed, cancelled), refuses scheduled/sending with 400, handles 404/400, preserves NotificationLog, and removes live ticker item", async () => {
+      useFakeClock("2026-11-27T12:00:00.000Z");
+      ({ token: adminToken } = await createAdminUser(User, app, {
+        role: "admin",
+        email: "admin-del1@test.com",
+      }));
+      ({ token: staffToken } = await createAdminUser(User, app, {
+        role: "staff",
+        email: "staff-del1@test.com",
+        name: "StaffDel",
+      }));
+
+      const cust = await CustomerProfile.create({ authUserId: "log-keep-1", isActive: true });
+      await NotificationLog.create({
+        customer: cust._id,
+        key: "campaign",
+        marketing: true,
+        sentAt: new Date(),
+      });
+      expect(await NotificationLog.countDocuments()).toBe(1);
+
+      const nSentLive = await Notification.create({
+        title: "Live Ticker",
+        body: "Today only",
+        channel: "web",
+        status: "sent",
+        sentAt: new Date(),
+        tickerEndsAt: new Date(Date.now() + 3600 * 1000),
+      });
+      const nFailed = await Notification.create({
+        title: "Failed One",
+        channel: "app",
+        status: "failed",
+      });
+      const nCancelled = await Notification.create({
+        title: "Cancelled One",
+        channel: "web",
+        status: "cancelled",
+      });
+      const nScheduled = await Notification.create({
+        title: "Scheduled One",
+        channel: "app",
+        status: "scheduled",
+        scheduledAt: new Date(Date.now() + 3600 * 1000),
+      });
+      const nSending = await Notification.create({
+        title: "Sending One",
+        channel: "app",
+        status: "sending",
+      });
+
+      // Public ticker initially shows nSentLive
+      const pubBefore = await request(app).get("/api/public/ticker");
+      expect(pubBefore.status).toBe(200);
+      expect(pubBefore.body.items).toHaveLength(1);
+      expect(pubBefore.body.items[0].text).toBe("Live Ticker — Today only");
+
+      // List returns finishedCount = 3
+      const listBefore = await request(app)
+        .get("/api/admin/notifications")
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(listBefore.status).toBe(200);
+      expect(listBefore.body.finishedCount).toBe(3);
+
+      // Staff role gets 403
+      const staffDel = await request(app)
+        .delete(`/api/admin/notifications/${nSentLive._id}`)
+        .set("Authorization", `Bearer ${staffToken}`);
+      expect(staffDel.status).toBe(403);
+
+      // Scheduled and sending refused with 400 and exact messages
+      const delSched = await request(app)
+        .delete(`/api/admin/notifications/${nScheduled._id}`)
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(delSched.status).toBe(400);
+      expect(delSched.body.message).toBe("Cancel it first");
+      expect(await Notification.findById(nScheduled._id)).not.toBeNull();
+
+      const delSending = await request(app)
+        .delete(`/api/admin/notifications/${nSending._id}`)
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(delSending.status).toBe(400);
+      expect(delSending.body.message).toBe("Still sending");
+      expect(await Notification.findById(nSending._id)).not.toBeNull();
+
+      // Invalid ObjectId -> 400; Unknown valid ObjectId -> 404
+      const badId = await request(app)
+        .delete("/api/admin/notifications/not-an-object-id")
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(badId.status).toBe(400);
+
+      const notFound = await request(app)
+        .delete("/api/admin/notifications/507f1f77bcf86cd799439011")
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(notFound.status).toBe(404);
+
+      // Allowed deletes: sent, failed, cancelled
+      for (const doc of [nSentLive, nFailed, nCancelled]) {
+        const res = await request(app)
+          .delete(`/api/admin/notifications/${doc._id}`)
+          .set("Authorization", `Bearer ${adminToken}`);
+        expect(res.status).toBe(200);
+        expect(await Notification.findById(doc._id)).toBeNull();
+      }
+
+      // Live ticker item no longer returned on public ticker
+      const pubAfter = await request(app).get("/api/public/ticker");
+      expect(pubAfter.status).toBe(200);
+      expect(pubAfter.body.items).toHaveLength(0);
+
+      // NotificationLog rows untouched
+      expect(await NotificationLog.countDocuments()).toBe(1);
+    });
+
+    it("bulk deletes finished notifications only, validates scope, leaves scheduled/sending untouched, preserves NotificationLog, and clears live ticker", async () => {
+      useFakeClock("2026-11-27T12:00:00.000Z");
+      ({ token: adminToken } = await createAdminUser(User, app, {
+        role: "admin",
+        email: "admin-del2@test.com",
+      }));
+      ({ token: staffToken } = await createAdminUser(User, app, {
+        role: "staff",
+        email: "staff-del2@test.com",
+        name: "StaffDel2",
+      }));
+
+      const cust = await CustomerProfile.create({ authUserId: "log-keep-2", isActive: true });
+      await NotificationLog.insertMany([
+        { customer: cust._id, key: "cart_reminder", marketing: true, sentAt: new Date() },
+        { customer: cust._id, key: "campaign", marketing: true, sentAt: new Date() },
+      ]);
+
+      await Notification.create([
+        {
+          title: "Sent Live",
+          channel: "both",
+          status: "sent",
+          sentAt: new Date(),
+          tickerEndsAt: new Date(Date.now() + 3600 * 1000),
+        },
+        { title: "Failed", channel: "app", status: "failed" },
+        { title: "Cancelled", channel: "web", status: "cancelled" },
+        {
+          title: "Scheduled",
+          channel: "app",
+          status: "scheduled",
+          scheduledAt: new Date(Date.now() + 3600 * 1000),
+        },
+        { title: "Sending", channel: "app", status: "sending" },
+      ]);
+
+      // Role without access gets 403
+      const staffBulk = await request(app)
+        .delete("/api/admin/notifications?scope=finished")
+        .set("Authorization", `Bearer ${staffToken}`);
+      expect(staffBulk.status).toBe(403);
+
+      // Invalid/missing scope -> 400, nothing deleted
+      for (const qs of ["", "?scope=all", "?scope=scheduled"]) {
+        const bad = await request(app)
+          .delete(`/api/admin/notifications${qs}`)
+          .set("Authorization", `Bearer ${adminToken}`);
+        expect(bad.status).toBe(400);
+      }
+      expect(await Notification.countDocuments()).toBe(5);
+
+      // Valid bulk delete
+      const ok = await request(app)
+        .delete("/api/admin/notifications?scope=finished")
+        .set("Authorization", `Bearer ${adminToken}`);
+      expect(ok.status).toBe(200);
+      expect(ok.body).toEqual({ deleted: 3 });
+
+      expect(
+        await Notification.countDocuments({ status: { $in: ["sent", "failed", "cancelled"] } })
+      ).toBe(0);
+      expect(await Notification.countDocuments({ status: "scheduled" })).toBe(1);
+      expect(await Notification.countDocuments({ status: "sending" })).toBe(1);
+      expect(await NotificationLog.countDocuments()).toBe(2);
+
+      const pubAfter = await request(app).get("/api/public/ticker");
+      expect(pubAfter.status).toBe(200);
+      expect(pubAfter.body.items).toHaveLength(0);
+
+      // 500 catches
+      jest.spyOn(Notification, "findOneAndDelete").mockRejectedValueOnce(new Error("Del DB err"));
+      expect(
+        (
+          await request(app)
+            .delete("/api/admin/notifications/507f1f77bcf86cd799439011")
+            .set("Authorization", `Bearer ${adminToken}`)
+        ).status
+      ).toBe(500);
+
+      jest.spyOn(Notification, "deleteMany").mockRejectedValueOnce(new Error("Bulk DB err"));
+      expect(
+        (
+          await request(app)
+            .delete("/api/admin/notifications?scope=finished")
             .set("Authorization", `Bearer ${adminToken}`)
         ).status
       ).toBe(500);

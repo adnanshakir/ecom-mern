@@ -1,18 +1,27 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import api from "@/lib/customerApi";
 
 const SPEED = 60; // pixels per second
+let dismissedThisLoad = false; // module scope, outside the component
 
 export default function TickerBar() {
+  const pathname = usePathname();
+  if (pathname !== "/") return null;
+  return <HomeTickerBar />;
+}
+
+function HomeTickerBar() {
   const [items, setItems] = useState([]);
-  const [closed, setClosed] = useState(false); // memory only: bar returns on reload
+  const [closed, setClosed] = useState(dismissedThisLoad); // memory only: bar returns on reload
   const [setWidth, setSetWidth] = useState(0);
   const [vw, setVw] = useState(typeof window !== "undefined" ? window.innerWidth : 1280);
   const measureRef = useRef(null);
   const containerRef = useRef(null);
 
   useEffect(() => {
+    if (closed) return;
     let alive = true;
     const load = () =>
       api
@@ -25,7 +34,7 @@ export default function TickerBar() {
       alive = false;
       clearInterval(id);
     };
-  }, []);
+  }, [closed]);
 
   const sig = items.map((i) => i._id).join(",");
 
@@ -119,7 +128,10 @@ export default function TickerBar() {
       <button
         type="button"
         aria-label="Dismiss"
-        onClick={() => setClosed(true)}
+        onClick={() => {
+          dismissedThisLoad = true;
+          setClosed(true);
+        }}
         className="absolute right-0 top-0 z-10 flex h-9 w-9 items-center justify-center bg-black text-white/80 hover:text-white"
       >
         ✕

@@ -25,6 +25,7 @@ const { default: Product } = await import("../../models/admin/product.model.js")
 const { default: ProductVariant } = await import("../../models/admin/productVariant.model.js");
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
 const { default: Cart } = await import("../../models/customer/cart.model.js");
+const { default: Wishlist } = await import("../../models/customer/wishlist.model.js");
 const { default: DeviceToken } = await import("../../models/DeviceToken.js");
 const { default: Notification } = await import("../../models/Notification.js");
 const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
@@ -336,5 +337,87 @@ describe("Full end-to-end notification flows", () => {
     } finally {
       process.off("unhandledRejection", onUnhandled);
     }
+  });
+
+  it("end-to-end cart_or_wishlist campaign delivers once per device even when customer is in both lists", async () => {
+    const p1 = await Product.create({
+      name: "Canvas Tote",
+      slug: "canvas-tote",
+      category: cat._id,
+      brand: brand._id,
+      status: "active",
+      images: [{ url: "https://ik.imagekit.io/test/tote.jpg" }],
+    });
+    const v1 = await ProductVariant.create({ product: p1._id, sku: "CT-1", price: 400, stock: 5 });
+
+    const p2 = await Product.create({
+      name: "Leather Belt",
+      slug: "leather-belt",
+      category: cat._id,
+      brand: brand._id,
+      status: "active",
+      images: [{ url: "https://ik.imagekit.io/test/belt.jpg" }],
+    });
+
+    const cBoth = await CustomerProfile.create({ authUserId: "cw-e2e-both", isActive: true });
+    const cWish = await CustomerProfile.create({ authUserId: "cw-e2e-wish", isActive: true });
+    const cNoApp = await CustomerProfile.create({ authUserId: "cw-e2e-noapp", isActive: true });
+
+    await DeviceToken.insertMany([
+      { customer: cBoth._id, token: "tok-cw-both-1" },
+      { customer: cBoth._id, token: "tok-cw-both-2" },
+      { customer: cWish._id, token: "tok-cw-wish-1" },
+    ]);
+
+    const cart = await Cart.create({
+      customer: cBoth._id,
+      items: [{ variant: v1._id, quantity: 1 }],
+    });
+    const wl = await Wishlist.create({ customer: cBoth._id, products: [p2._id] });
+    await Cart.collection.updateOne(
+      { _id: cart._id },
+      { $set: { updatedAt: new Date("2026-11-26T00:00:00Z") } }
+    );
+    await Wishlist.collection.updateOne(
+      { _id: wl._id },
+      { $set: { updatedAt: new Date("2026-11-20T00:00:00Z") } }
+    );
+    await Wishlist.create({ customer: cWish._id, products: [p2._id] });
+    await Cart.create({ customer: cNoApp._id, items: [{ variant: v1._id, quantity: 1 }] });
+
+    const countRes = await request(app)
+      .post("/api/admin/notifications/audience-count")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ segment: "cart_or_wishlist" });
+    expect(countRes.status).toBe(200);
+    expect(countRes.body).toEqual({ total: 3, withApp: 2 });
+
+    const res = await request(app)
+      .post("/api/admin/notifications")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        title: "Still thinking of {{product}}?",
+        body: "{{count}} item waiting",
+        audience: { type: "segment", segment: "cart_or_wishlist" },
+        personalImage: true,
+        sendNow: true,
+      });
+
+    expect(res.status).toBe(201);
+    expect(res.body.notification.status).toBe("sent");
+    expect(res.body.notification.stats).toEqual({
+      targeted: 3,
+      withDevice: 2,
+      delivered: 3,
+      failed: 0,
+    });
+
+    const sentMsgs = mockCtrl.state.sendEachCalls[0];
+    expect(sentMsgs).toHaveLength(3);
+    const byToken = new Map(sentMsgs.map((m) => [m.token, m]));
+    expect(byToken.get("tok-cw-both-1").notification.title).toBe("Still thinking of Canvas Tote?");
+    expect(byToken.get("tok-cw-both-1").notification.body).toBe("2 item waiting");
+    expect(byToken.get("tok-cw-both-2").notification.title).toBe("Still thinking of Canvas Tote?");
+    expect(byToken.get("tok-cw-wish-1").notification.title).toBe("Still thinking of Leather Belt?");
   });
 });

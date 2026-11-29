@@ -386,4 +386,95 @@ describe("dispatch() and sendToTopic()", () => {
       "https://ik.imagekit.io/test/polo-seg.jpg?tr=w-800,h-400,fo-auto,q-70"
     );
   });
+
+  it("clears dispatchLock and claim fields on every exit path (success, Firebase failure, thrown error in segment sending, and early return)", async () => {
+    // 1. Success path (broadcast app)
+    const nOk = await Notification.create({
+      title: "Lock Success",
+      channel: "app",
+      status: "scheduled",
+    });
+    await dispatch(nOk);
+    const dbOk = await Notification.findById(nOk._id).select("+dispatchLock +claimId").lean();
+    expect(dbOk.status).toBe("sent");
+    expect(dbOk.dispatchLock).toBe(false);
+    expect(dbOk.claimId).toBeUndefined();
+    expect(dbOk.claimExpiresAt).toBeUndefined();
+
+    // 2. Firebase failure path
+    mockCtrl.setSendHandler(async () => {
+      throw new Error("FCM down");
+    });
+    const nFbFail = await Notification.create({
+      title: "Lock FB Fail",
+      channel: "app",
+      status: "scheduled",
+    });
+    await dispatch(nFbFail);
+    const dbFbFail = await Notification.findById(nFbFail._id)
+      .select("+dispatchLock +claimId")
+      .lean();
+    expect(dbFbFail.status).toBe("failed");
+    expect(dbFbFail.dispatchLock).toBe(false);
+    expect(dbFbFail.claimId).toBeUndefined();
+    expect(dbFbFail.claimExpiresAt).toBeUndefined();
+
+    // 3. Thrown error inside segment sending (sendEach throws)
+    const cat = await Category.create({ name: "LC", slug: "lc" });
+    const brand = await Brand.create({ name: "LB", slug: "lb" });
+    const prod = await Product.create({
+      name: "Lock Prod",
+      slug: "lock-prod",
+      category: cat._id,
+      brand: brand._id,
+      status: "active",
+    });
+    const variant = await ProductVariant.create({
+      product: prod._id,
+      sku: "LP-1",
+      price: 100,
+      stock: 5,
+    });
+    const cust = await CustomerProfile.create({ authUserId: "lock-u1", isActive: true });
+    await Cart.create({ customer: cust._id, items: [{ variant: variant._id, quantity: 1 }] });
+    await DeviceToken.create({ customer: cust._id, token: "tok-lock-1" });
+
+    mockCtrl.setSendEachHandler(async () => {
+      throw new Error("Segment send crashed");
+    });
+    const nSegErr = await Notification.create({
+      title: "Lock Seg Err",
+      channel: "app",
+      audience: { type: "segment", segment: "cart" },
+      status: "scheduled",
+    });
+    await dispatch(nSegErr);
+    const dbSegErr = await Notification.findById(nSegErr._id)
+      .select("+dispatchLock +claimId")
+      .lean();
+    expect(dbSegErr.status).toBe("failed");
+    expect(dbSegErr.result.error).toBe("Segment send crashed");
+    expect(dbSegErr.dispatchLock).toBe(false);
+    expect(dbSegErr.claimId).toBeUndefined();
+    expect(dbSegErr.claimExpiresAt).toBeUndefined();
+
+    // 4. Early return when ownsClaim() returns false (e.g. claim lost during resolveAutoImage)
+    const nEarly = await Notification.create({
+      title: "Lock Early",
+      channel: "app",
+      link: "/product/lock-prod",
+      autoImage: true,
+      status: "scheduled",
+    });
+    const origExists = Notification.exists.bind(Notification);
+    jest.spyOn(Notification, "exists").mockImplementationOnce(async () => false);
+    await dispatch(nEarly);
+    jest.restoreAllMocks();
+    // Since claimId still belonged to this worker when ownsClaim mocked false, finally cleared dispatchLock!
+    const dbEarly = await Notification.findById(nEarly._id).select("+dispatchLock +claimId").lean();
+    expect(dbEarly.dispatchLock).toBe(false);
+    expect(dbEarly.claimId).toBeUndefined();
+    expect(dbEarly.claimExpiresAt).toBeUndefined();
+    expect(typeof origExists).toBe("function");
+  });
 });

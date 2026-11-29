@@ -587,9 +587,12 @@ pnpm test
 ```bash
 # Clone repository
 git clone https://github.com/your-repo/fibio-backend.git
+# Install root tooling (Husky git hooks & Prettier) from the repository root
+pnpm install
+
 cd fibio-backend/server
 
-# Install dependencies
+# Install server dependencies
 pnpm install
 ```
 
@@ -656,11 +659,13 @@ Tests run against an isolated in-memory MongoDB instance — no external databas
 
 ### 7. Code Quality
 
+Run Prettier from the repository root (where the root `package.json` defines `format` and `format:check`):
+
 ```bash
-# Format all files with Prettier
+# Format all files with Prettier (from the repository root)
 pnpm format
 
-# Check formatting without writing
+# Check formatting without writing (from the repository root)
 pnpm format:check
 ```
 

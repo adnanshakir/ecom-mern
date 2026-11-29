@@ -2,6 +2,7 @@ import { jest } from "@jest/globals";
 import mongoose from "mongoose";
 import { createNotificationTestMocks, useFakeClock } from "./_helpers.js";
 
+const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 await import("../../config/config.js");
 delete process.env.FIREBASE_SERVICE_ACCOUNT_B64;
 delete process.env.ENABLE_PUSH_STUB;
@@ -18,7 +19,6 @@ const { default: Cart } = await import("../../models/customer/cart.model.js");
 const { default: Wishlist } = await import("../../models/customer/wishlist.model.js");
 const { default: Order } = await import("../../models/customer/order.model.js");
 const { default: DeviceToken } = await import("../../models/DeviceToken.js");
-const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 
 beforeAll(async () => {
   await connectTestDB();
@@ -346,7 +346,14 @@ describe("notificationAudience", () => {
 
   it("handles empty DB, invalid categoryId, wishlist variant image fallback, address fullName fallback, and cart+wishlist category precedence", async () => {
     // Empty DB coverage for all segments
-    for (const seg of ["cart", "wishlist", "inactive_30d", "never_ordered", "bought_before"]) {
+    for (const seg of [
+      "cart",
+      "wishlist",
+      "cart_or_wishlist",
+      "inactive_30d",
+      "never_ordered",
+      "bought_before",
+    ]) {
       expect(await resolveAudience(seg)).toEqual([]);
     }
     expect(await resolveAudience("category", { categoryId: "not-an-object-id" })).toEqual([]);
@@ -517,5 +524,157 @@ describe("notificationAudience", () => {
     });
     const inact = await resolveAudience("inactive_30d");
     expect(inact.some((x) => String(x.customerId) === String(oldProfRecentUser._id))).toBe(false);
+  });
+
+  it("resolves cart_or_wishlist segment: cart-only, wishlist-only, both (once, latest line, distinct count), neither, same product in both, excluded users, and countAudience", async () => {
+    const cat = await Category.create({ name: "CWCat", slug: "cw-cat" });
+    const brand = await Brand.create({ name: "CWBrand", slug: "cw-brand" });
+
+    const prodCart = await Product.create({
+      name: "Cart Shirt",
+      slug: "cart-shirt",
+      category: cat._id,
+      brand: brand._id,
+      status: "active",
+      images: [{ url: "https://ik.imagekit.io/test/cart-shirt.jpg" }],
+    });
+    const varCart = await ProductVariant.create({
+      product: prodCart._id,
+      sku: "CS-1",
+      price: 500,
+      stock: 10,
+      images: [{ url: "https://ik.imagekit.io/test/cart-shirt-v.jpg" }],
+    });
+
+    const prodWish = await Product.create({
+      name: "Wish Jacket",
+      slug: "wish-jacket",
+      category: cat._id,
+      brand: brand._id,
+      status: "active",
+      images: [{ url: "https://ik.imagekit.io/test/wish-jacket.jpg" }],
+    });
+    const varWish = await ProductVariant.create({
+      product: prodWish._id,
+      sku: "WJ-1",
+      price: 1200,
+      salePrice: 999,
+      stock: 10,
+    });
+
+    const db = mongoose.connection.db;
+    await db.collection("customerUser").insertMany([
+      { id: "cw-u-cart", name: "CartOnly" },
+      { id: "cw-u-wish", name: "WishOnly" },
+      { id: "cw-u-both", name: "InBoth" },
+      { id: "cw-u-same", name: "SameProd" },
+      { id: "cw-u-neither", name: "Neither" },
+      { id: "cw-u-deleted", name: "DeletedUser", isDeleted: true },
+      { id: "cw-u-banned", name: "BannedUser", banned: true },
+    ]);
+
+    const cCartOnly = await CustomerProfile.create({ authUserId: "cw-u-cart", isActive: true });
+    const cWishOnly = await CustomerProfile.create({ authUserId: "cw-u-wish", isActive: true });
+    const cBoth = await CustomerProfile.create({ authUserId: "cw-u-both", isActive: true });
+    const cSame = await CustomerProfile.create({ authUserId: "cw-u-same", isActive: true });
+    const cNeither = await CustomerProfile.create({ authUserId: "cw-u-neither", isActive: true });
+    const cDeleted = await CustomerProfile.create({ authUserId: "cw-u-deleted", isActive: true });
+    const cBanned = await CustomerProfile.create({ authUserId: "cw-u-banned", isActive: true });
+
+    // Cart only
+    await Cart.create({ customer: cCartOnly._id, items: [{ variant: varCart._id, quantity: 1 }] });
+    // Wishlist only
+    await Wishlist.create({ customer: cWishOnly._id, products: [prodWish._id] });
+    // In both with different products; wishlist is newer so wishlist line wins
+    const bothCart = await Cart.create({
+      customer: cBoth._id,
+      items: [{ variant: varCart._id, quantity: 1 }],
+    });
+    const bothWish = await Wishlist.create({ customer: cBoth._id, products: [prodWish._id] });
+    await Cart.collection.updateOne(
+      { _id: bothCart._id },
+      { $set: { updatedAt: new Date("2026-11-20T00:00:00Z") } }
+    );
+    await Wishlist.collection.updateOne(
+      { _id: bothWish._id },
+      { $set: { updatedAt: new Date("2026-11-25T00:00:00Z") } }
+    );
+    // Same product (prodCart) in both cart and wishlist -> count must be 1, cart is newer so cart wins
+    const sameCart = await Cart.create({
+      customer: cSame._id,
+      items: [{ variant: varCart._id, quantity: 2 }],
+    });
+    const sameWish = await Wishlist.create({ customer: cSame._id, products: [prodCart._id] });
+    await Cart.collection.updateOne(
+      { _id: sameCart._id },
+      { $set: { updatedAt: new Date("2026-11-26T00:00:00Z") } }
+    );
+    await Wishlist.collection.updateOne(
+      { _id: sameWish._id },
+      { $set: { updatedAt: new Date("2026-11-21T00:00:00Z") } }
+    );
+    // Neither (empty cart + empty wishlist)
+    await Cart.create({ customer: cNeither._id, items: [] });
+    await Wishlist.create({ customer: cNeither._id, products: [] });
+    // Deleted and banned users
+    await Cart.create({ customer: cDeleted._id, items: [{ variant: varCart._id, quantity: 1 }] });
+    await Wishlist.create({ customer: cBanned._id, products: [prodWish._id] });
+
+    const aud = await resolveAudience("cart_or_wishlist");
+    const ids = aud.map((a) => String(a.customerId)).sort();
+    expect(ids).toEqual(
+      [String(cCartOnly._id), String(cWishOnly._id), String(cBoth._id), String(cSame._id)].sort()
+    );
+    expect(aud).toHaveLength(4);
+
+    const byId = new Map(aud.map((a) => [String(a.customerId), a]));
+    expect(byId.get(String(cCartOnly._id))).toMatchObject({
+      name: "CartOnly",
+      count: 1,
+      product: {
+        name: "Cart Shirt",
+        slug: "cart-shirt",
+        image: "https://ik.imagekit.io/test/cart-shirt-v.jpg",
+        price: 500,
+      },
+    });
+    expect(byId.get(String(cWishOnly._id))).toMatchObject({
+      name: "WishOnly",
+      count: 1,
+      product: {
+        name: "Wish Jacket",
+        slug: "wish-jacket",
+        image: "https://ik.imagekit.io/test/wish-jacket.jpg",
+        price: 999,
+      },
+    });
+    expect(byId.get(String(cBoth._id))).toMatchObject({
+      name: "InBoth",
+      count: 2,
+      product: {
+        name: "Wish Jacket",
+        slug: "wish-jacket",
+        image: "https://ik.imagekit.io/test/wish-jacket.jpg",
+        price: 999,
+      },
+    });
+    expect(byId.get(String(cSame._id))).toMatchObject({
+      name: "SameProd",
+      count: 1,
+      product: {
+        name: "Cart Shirt",
+        slug: "cart-shirt",
+        image: "https://ik.imagekit.io/test/cart-shirt-v.jpg",
+        price: 500,
+      },
+    });
+
+    // countAudience total vs withApp (cBoth has 2 tokens, cCartOnly has 1 token)
+    await DeviceToken.insertMany([
+      { customer: cCartOnly._id, token: "cw-tok-1" },
+      { customer: cBoth._id, token: "cw-tok-2a" },
+      { customer: cBoth._id, token: "cw-tok-2b" },
+    ]);
+    expect(await countAudience("cart_or_wishlist")).toEqual({ total: 4, withApp: 2 });
   });
 });

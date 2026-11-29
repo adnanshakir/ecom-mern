@@ -24,6 +24,7 @@ const notificationSchema = new mongoose.Schema(
     imageUrl: { type: String, trim: true, default: "" }, // optional, https only
     autoImage: { type: Boolean, default: true },
     dispatchLock: { type: Boolean, default: false, select: false },
+    claimId: { type: String, select: false },
     status: {
       type: String,
       enum: ["scheduled", "sending", "sent", "failed", "cancelled"],

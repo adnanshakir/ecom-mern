@@ -2,6 +2,7 @@ import { jest } from "@jest/globals";
 import request from "supertest";
 import { createNotificationTestMocks, createCustomerSession, useFakeClock } from "./_helpers.js";
 
+const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 await import("../../config/config.js");
 delete process.env.FIREBASE_SERVICE_ACCOUNT_B64;
 delete process.env.ENABLE_PUSH_STUB;
@@ -13,7 +14,6 @@ const { createCustomerAuth } = await import("../../config/customerAuth.js");
 const { default: Notification } = await import("../../models/Notification.js");
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
 const { default: DeviceToken } = await import("../../models/DeviceToken.js");
-const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 
 beforeAll(async () => {
   await connectTestDB();

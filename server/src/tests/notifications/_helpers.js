@@ -135,6 +135,7 @@ export function useFakeClock(isoOrMs) {
       "setInterval",
       "clearInterval",
       "queueMicrotask",
+      "hrtime",
     ],
   });
   jest.setSystemTime(new Date(isoOrMs));

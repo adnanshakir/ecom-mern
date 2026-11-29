@@ -15,7 +15,9 @@ export function SendTab({ notif }) {
     manualTemplates,
     pickTemplate,
     vars,
+    varErrors,
     handleVarChange,
+    handleVarBlur,
     titleTpl,
     setTitleTpl,
     bodyTpl,
@@ -82,6 +84,9 @@ export function SendTab({ notif }) {
     isTitleTooLong,
     isBodyTooLong,
     isImageUrlInvalid,
+    isCustomLinkInvalid,
+    placeholdersRemaining,
+    isScheduleInvalid,
     canNext2,
     canSubmitSend,
     sendLoading,
@@ -145,7 +150,9 @@ export function SendTab({ notif }) {
             varNames={varNames}
             editText={editText}
             vars={vars}
+            varErrors={varErrors}
             handleVarChange={handleVarChange}
+            handleVarBlur={handleVarBlur}
             startEditText={startEditText}
             finalTitle={finalTitle}
             finalBody={finalBody}
@@ -155,6 +162,7 @@ export function SendTab({ notif }) {
             setBodyTpl={setBodyTpl}
             isTitleTooLong={isTitleTooLong}
             isBodyTooLong={isBodyTooLong}
+            placeholdersRemaining={placeholdersRemaining}
             showMore={showMore}
             setShowMore={setShowMore}
             imageMode={imageMode}
@@ -162,6 +170,7 @@ export function SendTab({ notif }) {
             imageUrl={imageUrl}
             setImageUrl={setImageUrl}
             isImageUrlInvalid={isImageUrlInvalid}
+            isCustomLinkInvalid={isCustomLinkInvalid}
             hideImageControl={hideImageControl}
             openScreen={openScreen}
             setOpenScreen={setOpenScreen}
@@ -215,6 +224,7 @@ export function SendTab({ notif }) {
             minScheduledAt={minScheduledAt}
             scheduledAt={scheduledAt}
             setScheduledAt={setScheduledAt}
+            isScheduleInvalid={isScheduleInvalid}
             setStep={setStep}
             sendLoading={sendLoading}
             submitSend={submitSend}
