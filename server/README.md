@@ -580,19 +580,21 @@ pnpm test
 ### 1. Requirements
 
 - **Node.js**: `v18.0.0` or higher
+- **pnpm**: `v12.x` (enable via `corepack enable` or install globally with `npm install -g pnpm` so `pnpm install` and workspace scripts are available)
 - **MongoDB**: `v6.0+` (Local instance or MongoDB Atlas)
 
 ### 2. Installation
 
 ```bash
-# Clone repository
+# Clone repository and enter the repository root
 git clone https://github.com/your-repo/fibio-backend.git
+cd fibio-backend
+
 # Install root tooling (Husky git hooks & Prettier) from the repository root
 pnpm install
 
-cd fibio-backend/server
-
 # Install server dependencies
+cd server
 pnpm install
 ```
 

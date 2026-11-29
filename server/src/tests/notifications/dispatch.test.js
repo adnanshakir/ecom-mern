@@ -1,4 +1,5 @@
 import { jest } from "@jest/globals";
+import crypto from "node:crypto";
 import { createNotificationTestMocks, useFakeClock, waitFor } from "./_helpers.js";
 
 await import("../../config/config.js");
@@ -458,7 +459,7 @@ describe("dispatch() and sendToTopic()", () => {
     expect(dbSegErr.claimId).toBeUndefined();
     expect(dbSegErr.claimExpiresAt).toBeUndefined();
 
-    // 4. Early return when ownsClaim() returns false (e.g. claim lost during resolveAutoImage)
+    // 4. Early return when claim ownership is lost during resolveAutoImage
     const nEarly = await Notification.create({
       title: "Lock Early",
       channel: "app",
@@ -466,15 +467,29 @@ describe("dispatch() and sendToTopic()", () => {
       autoImage: true,
       status: "scheduled",
     });
-    const origExists = Notification.exists.bind(Notification);
-    jest.spyOn(Notification, "exists").mockImplementationOnce(async () => false);
+    const sendCallsBefore = mockCtrl.mocks.sendMock.mock.calls.length;
+    const replacementClaimId = crypto.randomUUID();
+    const replacementExpiry = new Date(Date.now() + 10 * 60 * 1000);
+    jest.spyOn(Notification, "exists").mockImplementationOnce(async () => {
+      await Notification.updateOne(
+        { _id: nEarly._id },
+        {
+          $set: {
+            claimId: replacementClaimId,
+            dispatchLock: true,
+            claimExpiresAt: replacementExpiry,
+          },
+        }
+      );
+      return false;
+    });
     await dispatch(nEarly);
     jest.restoreAllMocks();
-    // Since claimId still belonged to this worker when ownsClaim mocked false, finally cleared dispatchLock!
+    expect(mockCtrl.mocks.sendMock).toHaveBeenCalledTimes(sendCallsBefore);
     const dbEarly = await Notification.findById(nEarly._id).select("+dispatchLock +claimId").lean();
-    expect(dbEarly.dispatchLock).toBe(false);
-    expect(dbEarly.claimId).toBeUndefined();
-    expect(dbEarly.claimExpiresAt).toBeUndefined();
-    expect(typeof origExists).toBe("function");
+    expect(dbEarly.status).toBe("sending");
+    expect(dbEarly.dispatchLock).toBe(true);
+    expect(dbEarly.claimId).toBe(replacementClaimId);
+    expect(dbEarly.claimExpiresAt.toISOString()).toBe(replacementExpiry.toISOString());
   });
 });

@@ -487,6 +487,7 @@ Zod schemas used with React Hook Form across all forms:
 ### Prerequisites
 
 - **Node.js**: `v18.0.0` or higher
+- **pnpm**: `v12.x` (enable via `corepack enable` or install globally with `npm install -g pnpm` so `pnpm install` and workspace scripts are available)
 - **Backend API**: Running instance of the `server/` (default `http://localhost:5000`)
 
 ### 1. Installation

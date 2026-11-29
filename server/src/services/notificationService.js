@@ -13,6 +13,7 @@ import { resolveAudience, resolveCartIdleCustomers } from "./notificationAudienc
 
 const CLAIM_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const MARKETING_CAP_HOURS = 24;
+const activeSendingClaims = new Set();
 
 const allowlist = () =>
   (process.env.PUSH_ALLOWLIST_CUSTOMER_IDS || "")
@@ -276,7 +277,7 @@ export async function applyCooldown(items, { key, cooldownHours, marketing = tru
 }
 
 // Sends a different message to each customer's devices
-export async function sendPersonalBatch(items, { key, marketing = true }) {
+export async function sendPersonalBatch(items, { key, marketing = true, claimLease = null }) {
   const allowedIds = new Set(filterAllowed(items.map((i) => String(i.customerId))).map(String));
   const allowedItems = items.filter((i) => allowedIds.has(String(i.customerId)));
   const skipped = items.length - allowedItems.length;
@@ -300,6 +301,11 @@ export async function sendPersonalBatch(items, { key, marketing = true }) {
   const tokenDocs = await DeviceToken.find({
     customer: { $in: allowedItems.map((i) => i.customerId) },
   }).lean();
+
+  if (claimLease && !(await claimLease.acquireForSend())) {
+    return { targeted: allowedItems.length, withDevice: 0, delivered: 0, failed: 0, aborted: true };
+  }
+
   const byCustomer = new Map();
   for (const d of tokenDocs) {
     const k = String(d.customer);
@@ -318,11 +324,16 @@ export async function sendPersonalBatch(items, { key, marketing = true }) {
 
   let delivered = 0,
     failed = 0;
+  let aborted = false;
   const bad = [];
   const reached = new Set();
   let sendError = null;
   try {
     for (let i = 0; i < messages.length; i += 500) {
+      if (i > 0 && claimLease && !(await claimLease.renewForChunk())) {
+        aborted = true;
+        break;
+      }
       const res = await getMessaging().sendEach(messages.slice(i, i + 500));
       res.responses.forEach((r, j) => {
         if (r.success) {
@@ -354,7 +365,13 @@ export async function sendPersonalBatch(items, { key, marketing = true }) {
   }
 
   if (sendError) throw sendError;
-  return { targeted: allowedItems.length, withDevice: new Set(owners).size, delivered, failed };
+  return {
+    targeted: allowedItems.length,
+    withDevice: new Set(owners).size,
+    delivered,
+    failed,
+    ...(aborted ? { aborted: true } : {}),
+  };
 }
 
 // Broadcast to every app install (apps subscribe to topic "all")
@@ -487,6 +504,29 @@ async function dispatch(n, preResolvedPeople = null) {
   const ownsClaim = async () =>
     Boolean(await Notification.exists({ _id: target._id, status: "sending", claimId }));
 
+  const renewClaim = async (requireUnexpired = false) => {
+    const filter = {
+      _id: target._id,
+      status: "sending",
+      claimId,
+      ...(requireUnexpired ? { claimExpiresAt: { $gt: new Date() } } : {}),
+    };
+    const renewed = await Notification.findOneAndUpdate(
+      filter,
+      { $set: { claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS) } },
+      { returnDocument: "after" }
+    );
+    return Boolean(renewed);
+  };
+
+  let heartbeat = null;
+  const stopHeartbeat = () => {
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+  };
+
   let finalSet = null;
   let recordedStats;
   let saved = null;
@@ -534,7 +574,34 @@ async function dispatch(n, preResolvedPeople = null) {
       });
       const resolvedImageUrl =
         !customImage && autoImg && !target.personalImage ? autoImg : target.imageUrl;
-      recordedStats = await sendPersonalBatch(items, { key: "campaign", marketing: true });
+      const claimLease = {
+        acquireForSend: async () => {
+          if (!(await renewClaim(true))) return false;
+          activeSendingClaims.add(claimId);
+          if (!heartbeat) {
+            heartbeat = setInterval(
+              () => {
+                Notification.updateOne(
+                  { _id: target._id, status: "sending", claimId },
+                  { $set: { claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS) } }
+                ).catch(() => {});
+              },
+              Math.floor(CLAIM_TIMEOUT_MS / 2)
+            );
+            heartbeat.unref?.();
+          }
+          return true;
+        },
+        renewForChunk: () => renewClaim(false),
+      };
+      recordedStats = await sendPersonalBatch(items, {
+        key: "campaign",
+        marketing: true,
+        claimLease,
+      });
+      if (recordedStats.aborted) {
+        return (await Notification.findById(target._id)) || target;
+      }
       if (recordedStats.withDevice === 0) {
         throw new Error("No customers in this audience have the app installed");
       }
@@ -577,12 +644,17 @@ async function dispatch(n, preResolvedPeople = null) {
       },
     };
   } finally {
-    const releaseSet = finalSet ? { ...finalSet, dispatchLock: false } : { dispatchLock: false };
-    saved = await Notification.findOneAndUpdate(
-      { _id: target._id, status: "sending", claimId },
-      { $set: releaseSet, $unset: { claimExpiresAt: 1, claimId: 1 } },
-      { returnDocument: "after" }
-    );
+    stopHeartbeat();
+    try {
+      const releaseSet = finalSet ? { ...finalSet, dispatchLock: false } : { dispatchLock: false };
+      saved = await Notification.findOneAndUpdate(
+        { _id: target._id, status: "sending", claimId },
+        { $set: releaseSet, $unset: { claimExpiresAt: 1, claimId: 1 } },
+        { returnDocument: "after" }
+      );
+    } finally {
+      activeSendingClaims.delete(claimId);
+    }
   }
   return saved || (await Notification.findById(target._id)) || target;
 }
@@ -647,12 +719,26 @@ function startNotificationScheduler() {
       const expiredSending = await Notification.find({
         status: "sending",
         claimExpiresAt: { $lte: now },
-      }).limit(20);
+      })
+        .select("+claimId")
+        .limit(20);
 
       for (const exp of expiredSending) {
+        if (exp.claimId && activeSendingClaims.has(exp.claimId)) {
+          await Notification.updateOne(
+            { _id: exp._id, status: "sending", claimId: exp.claimId },
+            { $set: { claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS) } }
+          );
+          continue;
+        }
         const claimExpiresAt = new Date(Date.now() + CLAIM_TIMEOUT_MS);
         const claimedExpired = await Notification.findOneAndUpdate(
-          { _id: exp._id, status: "sending", claimExpiresAt: { $lte: now } },
+          {
+            _id: exp._id,
+            status: "sending",
+            claimExpiresAt: { $lte: now },
+            ...(exp.claimId ? { claimId: exp.claimId } : {}),
+          },
           { $set: { claimExpiresAt, dispatchLock: false }, $unset: { claimId: 1 } },
           { returnDocument: "after" }
         );

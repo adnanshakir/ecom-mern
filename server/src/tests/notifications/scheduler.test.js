@@ -454,4 +454,173 @@ describe("Notification scheduler", () => {
     expect(rWeb.claimExpiresAt).toBeUndefined();
     expect(rWeb.tickerEndsAt.toISOString()).toBe(new Date(nowMs + 4 * 3600 * 1000).toISOString());
   });
+
+  it("aborts segment dispatch without calling sendEach if recovery expires claim while DeviceToken.find is pending", async () => {
+    const cat = await Category.create({ name: "SegRaceCat", slug: "seg-race-cat" });
+    const brand = await Brand.create({ name: "SegRaceBrand", slug: "seg-race-brand" });
+    const prod = await Product.create({
+      name: "Seg Race Prod",
+      slug: "seg-race-prod",
+      category: cat._id,
+      brand: brand._id,
+      status: "active",
+    });
+    const variant = await ProductVariant.create({
+      product: prod._id,
+      sku: "SR-1",
+      price: 500,
+      stock: 5,
+    });
+    const cust = await CustomerProfile.create({ authUserId: "seg-race-u1", isActive: true });
+    await Cart.create({ customer: cust._id, items: [{ variant: variant._id, quantity: 1 }] });
+    const tokDoc = await DeviceToken.create({ customer: cust._id, token: "tok-seg-race-1" });
+
+    startNotificationScheduler();
+    const dispatchTick = mockCtrl.state.cronJobs[0].cb;
+
+    useFakeClock("2026-11-27T10:00:00.000Z");
+    const notif = await Notification.create({
+      title: "Segment Token Race",
+      channel: "app",
+      audience: { type: "segment", segment: "cart" },
+      status: "scheduled",
+      scheduledAt: new Date("2026-11-27T09:59:00.000Z"),
+    });
+
+    let enteredLookup;
+    const lookupStarted = new Promise((r) => {
+      enteredLookup = r;
+    });
+    let releaseLookup;
+    const lookupGate = new Promise((r) => {
+      releaseLookup = r;
+    });
+    jest.spyOn(DeviceToken, "find").mockImplementationOnce(() => ({
+      lean: async () => {
+        enteredLookup();
+        await lookupGate;
+        return [tokDoc.toObject()];
+      },
+    }));
+
+    const tick1 = dispatchTick();
+    await lookupStarted;
+
+    // Advance past 5m claim expiry and run recovery while DeviceToken.find is still pending
+    jest.setSystemTime(new Date("2026-11-27T10:06:00.000Z"));
+    await dispatchTick();
+
+    const recovered = await Notification.findById(notif._id)
+      .select("+dispatchLock +claimId")
+      .lean();
+    expect(recovered.status).toBe("failed");
+    expect(recovered.dispatchLock).toBe(false);
+    expect(recovered.claimId).toBeUndefined();
+
+    releaseLookup();
+    await tick1;
+
+    expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(0);
+    const afterRelease = await Notification.findById(notif._id)
+      .select("+dispatchLock +claimId")
+      .lean();
+    expect(afterRelease.status).toBe("failed");
+    expect(afterRelease.dispatchLock).toBe(false);
+    expect(afterRelease.result.error).toContain("Claim expired");
+  });
+
+  it("protects an actively delivering long segmented batch from expiry recovery and persists sent with stats", async () => {
+    const cat = await Category.create({ name: "LongSegCat", slug: "long-seg-cat" });
+    const brand = await Brand.create({ name: "LongSegBrand", slug: "long-seg-brand" });
+    const prod = await Product.create({
+      name: "Long Seg Prod",
+      slug: "long-seg-prod",
+      category: cat._id,
+      brand: brand._id,
+      status: "active",
+    });
+    const variant = await ProductVariant.create({
+      product: prod._id,
+      sku: "LS-1",
+      price: 500,
+      stock: 5000,
+    });
+
+    const customers = await CustomerProfile.insertMany(
+      Array.from({ length: 501 }, (_, i) => ({ authUserId: `long-seg-${i}`, isActive: true }))
+    );
+    await Cart.insertMany(
+      customers.map((c) => ({ customer: c._id, items: [{ variant: variant._id, quantity: 1 }] }))
+    );
+    await DeviceToken.insertMany(
+      customers.map((c, i) => ({ customer: c._id, token: `tok-long-${i}` }))
+    );
+
+    startNotificationScheduler();
+    const dispatchTick = mockCtrl.state.cronJobs[0].cb;
+
+    useFakeClock("2026-11-27T10:00:00.000Z");
+    const notif = await Notification.create({
+      title: "Long Segment Batch",
+      channel: "app",
+      audience: { type: "segment", segment: "cart" },
+      status: "scheduled",
+      scheduledAt: new Date("2026-11-27T09:59:00.000Z"),
+    });
+
+    let enteredFirstChunk;
+    const firstChunkStarted = new Promise((r) => {
+      enteredFirstChunk = r;
+    });
+    let releaseFirstChunk;
+    const firstChunkGate = new Promise((r) => {
+      releaseFirstChunk = r;
+    });
+    let chunkCall = 0;
+    mockCtrl.setSendEachHandler(async (msgs) => {
+      chunkCall++;
+      if (chunkCall === 1) {
+        enteredFirstChunk();
+        await firstChunkGate;
+      }
+      return {
+        successCount: msgs.length,
+        failureCount: 0,
+        responses: msgs.map((_, idx) => ({ success: true, messageId: `msg-${chunkCall}-${idx}` })),
+      };
+    });
+
+    const tick1 = dispatchTick();
+    await firstChunkStarted;
+
+    // Advance past original 5m claim window while chunk 1 is still delivering and run recovery tick
+    jest.setSystemTime(new Date("2026-11-27T10:06:00.000Z"));
+    await dispatchTick();
+
+    const midDelivery = await Notification.findById(notif._id)
+      .select("+dispatchLock +claimId")
+      .lean();
+    expect(midDelivery.status).toBe("sending");
+    expect(midDelivery.dispatchLock).toBe(true);
+    expect(midDelivery.claimId).toBeTruthy();
+    expect(midDelivery.claimExpiresAt.getTime()).toBeGreaterThan(Date.now());
+
+    releaseFirstChunk();
+    await tick1;
+
+    expect(mockCtrl.mocks.sendEachMock).toHaveBeenCalledTimes(2);
+    const completed = await Notification.findById(notif._id)
+      .select("+dispatchLock +claimId")
+      .lean();
+    expect(completed.status).toBe("sent");
+    expect(completed.stats).toEqual({
+      targeted: 501,
+      withDevice: 501,
+      delivered: 501,
+      failed: 0,
+    });
+    expect(completed.dispatchLock).toBe(false);
+    expect(completed.claimId).toBeUndefined();
+    expect(completed.claimExpiresAt).toBeUndefined();
+  });
 });
