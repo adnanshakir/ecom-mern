@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { cert, initializeApp, getApps } from "firebase-admin/app";
 import { getMessaging } from "firebase-admin/messaging";
 import cron from "node-cron";
@@ -5,10 +6,14 @@ import Notification from "../models/Notification.js";
 import NotificationTemplate from "../models/NotificationTemplate.js";
 import NotificationLog from "../models/NotificationLog.js";
 import DeviceToken from "../models/DeviceToken.js";
+import Product from "../models/admin/product.model.js";
+import ProductVariant from "../models/admin/productVariant.model.js";
+import Category from "../models/admin/category.model.js";
 import { resolveAudience, resolveCartIdleCustomers } from "./notificationAudience.js";
 
 const CLAIM_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const MARKETING_CAP_HOURS = 24;
+const activeSendingClaims = new Set();
 
 const allowlist = () =>
   (process.env.PUSH_ALLOWLIST_CUSTOMER_IDS || "")
@@ -21,37 +26,195 @@ export const filterAllowed = (customerIds) => {
   return a.length ? customerIds.filter((id) => a.includes(String(id))) : customerIds;
 };
 
-if (!getApps().length) {
-  const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_B64;
-  if (!b64) {
-    console.error("[firebase] NOT configured: FIREBASE_SERVICE_ACCOUNT_B64 is missing");
-  } else {
-    try {
-      const json = Buffer.from(b64.trim(), "base64").toString("utf8");
-      initializeApp({ credential: cert(JSON.parse(json)) });
-      console.log("[firebase] initialized");
-    } catch (e) {
-      console.error("[firebase] init failed:", e.message);
+function initFirebase() {
+  if (!getApps().length) {
+    const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_B64;
+    if (!b64) {
+      console.error("[firebase] NOT configured: FIREBASE_SERVICE_ACCOUNT_B64 is missing");
+    } else {
+      try {
+        const json = Buffer.from(b64.trim(), "base64").toString("utf8");
+        initializeApp({ credential: cert(JSON.parse(json)) });
+        console.log("[firebase] initialized");
+      } catch (e) {
+        console.error("[firebase] init failed:", e.message);
+      }
     }
   }
 }
+
+initFirebase();
 
 const pushEnabled = () => getApps().length > 0;
 const pushStubEnabled = () =>
   process.env.NODE_ENV !== "production" && process.env.ENABLE_PUSH_STUB === "true";
 
-// ImageKit resize so push images stay small
-export const pushImage = (url) =>
-  url ? `${url}${url.includes("?") ? "&" : "?"}tr=w-800,h-400,fo-auto,q-70` : "";
+const isHttpsUrl = (u) => typeof u === "string" && /^https:\/\//i.test(u.trim());
+
+// ImageKit resize so push images stay small; non-ImageKit https URLs pass through unchanged
+export const pushImage = (url) => {
+  if (typeof url !== "string") return "";
+  const trimmed = url.trim();
+  if (!trimmed || !/^https:\/\//i.test(trimmed)) return "";
+  const endpoint = (process.env.IMAGEKIT_URL_ENDPOINT || "").trim().replace(/\/+$/, "");
+  if (endpoint && trimmed.startsWith(endpoint)) {
+    return `${trimmed}${trimmed.includes("?") ? "&" : "?"}tr=w-800,h-400,fo-auto,q-70`;
+  }
+  return trimmed;
+};
+
+// Returns an https image URL for /product/<slug> or /category/<slug>, or "" (never throws)
+export async function resolveAutoImage(link) {
+  try {
+    if (typeof link !== "string") return "";
+    const pathOnly = link.trim().split(/[?#]/)[0].replace(/\/+$/, "");
+    if (!pathOnly) return "";
+
+    const prodMatch = /^\/product\/([^/]+)$/i.exec(pathOnly);
+    if (prodMatch) {
+      const slug = decodeURIComponent(prodMatch[1]).toLowerCase();
+      const product = await Product.findOne({ slug, status: "active" }).select("_id images").lean();
+      if (!product) return "";
+      const prodImg = (product.images || []).find((img) => isHttpsUrl(img?.url))?.url;
+      if (prodImg) return prodImg.trim();
+
+      const variants = await ProductVariant.find({
+        product: product._id,
+        isActive: { $ne: false },
+      })
+        .select("images")
+        .lean();
+      for (const v of variants) {
+        const varImg = (v.images || []).find((img) => isHttpsUrl(img?.url))?.url;
+        if (varImg) return varImg.trim();
+      }
+      return "";
+    }
+
+    const catMatch = /^\/category\/([^/]+)$/i.exec(pathOnly);
+    if (catMatch) {
+      const slug = decodeURIComponent(catMatch[1]).toLowerCase();
+      const category = await Category.findOne({ slug, isActive: { $ne: false } })
+        .select("_id image")
+        .lean();
+      if (!category) return "";
+      if (isHttpsUrl(category.image?.url)) return category.image.url.trim();
+
+      const allCategories = await Category.find({ isActive: { $ne: false } })
+        .select("_id parent")
+        .lean();
+      const categoryIds = [category._id];
+      const seen = new Set([String(category._id)]);
+      const queue = [String(category._id)];
+      while (queue.length > 0) {
+        const pid = queue.shift();
+        for (const c of allCategories) {
+          if (c.parent && String(c.parent) === pid && !seen.has(String(c._id))) {
+            seen.add(String(c._id));
+            categoryIds.push(c._id);
+            queue.push(String(c._id));
+          }
+        }
+      }
+
+      const products = await Product.find({
+        category: { $in: categoryIds },
+        status: "active",
+      })
+        .select("_id images")
+        .lean();
+      if (!products.length) return "";
+
+      const productIds = products.map((p) => p._id);
+      const variants = await ProductVariant.find({
+        product: { $in: productIds },
+        isActive: { $ne: false },
+      })
+        .select("product stock images")
+        .lean();
+
+      const stockByProduct = new Map();
+      const variantImgByProduct = new Map();
+      for (const v of variants) {
+        const pid = String(v.product);
+        stockByProduct.set(pid, (stockByProduct.get(pid) || 0) + (v.stock || 0));
+        if (!variantImgByProduct.has(pid)) {
+          const vImg = (v.images || []).find((img) => isHttpsUrl(img?.url))?.url;
+          if (vImg) variantImgByProduct.set(pid, vImg.trim());
+        }
+      }
+
+      let bestImg = "";
+      let bestStock = -1;
+      for (const p of products) {
+        const pid = String(p._id);
+        const img =
+          (p.images || []).find((i) => isHttpsUrl(i?.url))?.url?.trim() ||
+          variantImgByProduct.get(pid) ||
+          "";
+        if (!img) continue;
+        const totalStock = stockByProduct.get(pid) ?? 0;
+        if (totalStock > bestStock) {
+          bestStock = totalStock;
+          bestImg = img;
+        }
+      }
+      return bestImg;
+    }
+
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+// Resolves an https image URL for the first item in an order (never throws)
+export async function resolveOrderItemImage(order) {
+  try {
+    const firstItem = order?.items?.[0];
+    if (!firstItem) return "";
+    if (isHttpsUrl(firstItem.image)) return firstItem.image.trim();
+
+    let productId = firstItem.product;
+    if (firstItem.variantId) {
+      const variant = await ProductVariant.findById(firstItem.variantId)
+        .select("images product")
+        .lean();
+      const varImg = (variant?.images || []).find((i) => isHttpsUrl(i?.url))?.url;
+      if (varImg) return varImg.trim();
+      if (!productId && variant?.product) productId = variant.product;
+    }
+    if (productId) {
+      const product = await Product.findById(productId).select("_id images").lean();
+      if (product) {
+        const prodImg = (product.images || []).find((i) => isHttpsUrl(i?.url))?.url;
+        if (prodImg) return prodImg.trim();
+        const variants = await ProductVariant.find({
+          product: product._id,
+          isActive: { $ne: false },
+        })
+          .select("images")
+          .lean();
+        for (const v of variants) {
+          const vImg = (v.images || []).find((i) => isHttpsUrl(i?.url))?.url;
+          if (vImg) return vImg.trim();
+        }
+      }
+    }
+    return "";
+  } catch {
+    return "";
+  }
+}
 
 const fill = (tpl, vars = {}) =>
   (tpl || "").replace(/\{\{(\w+)\}\}/g, (_, k) => (vars[k] !== undefined ? String(vars[k]) : ""));
 
 const buildMessage = ({ title, body, link, imageUrl }) => {
-  const img = imageUrl && /^https:\/\//.test(imageUrl) ? imageUrl : undefined;
+  const img = imageUrl && /^https:\/\//i.test(imageUrl) ? imageUrl : undefined;
   return {
     notification: { title, ...(body ? { body } : {}), ...(img ? { imageUrl: img } : {}) },
-    data: { link: link || "", imageUrl: img || "" }, // all values must be strings
+    data: { link: link != null ? String(link) : "", imageUrl: img || "" }, // all values must be strings
     android: {
       priority: "high",
       notification: {
@@ -114,7 +277,7 @@ export async function applyCooldown(items, { key, cooldownHours, marketing = tru
 }
 
 // Sends a different message to each customer's devices
-export async function sendPersonalBatch(items, { key, marketing = true }) {
+export async function sendPersonalBatch(items, { key, marketing = true, claimLease = null }) {
   const allowedIds = new Set(filterAllowed(items.map((i) => String(i.customerId))).map(String));
   const allowedItems = items.filter((i) => allowedIds.has(String(i.customerId)));
   const skipped = items.length - allowedItems.length;
@@ -138,6 +301,11 @@ export async function sendPersonalBatch(items, { key, marketing = true }) {
   const tokenDocs = await DeviceToken.find({
     customer: { $in: allowedItems.map((i) => i.customerId) },
   }).lean();
+
+  if (claimLease && !(await claimLease.acquireForSend())) {
+    return { targeted: allowedItems.length, withDevice: 0, delivered: 0, failed: 0, aborted: true };
+  }
+
   const byCustomer = new Map();
   for (const d of tokenDocs) {
     const k = String(d.customer);
@@ -156,11 +324,16 @@ export async function sendPersonalBatch(items, { key, marketing = true }) {
 
   let delivered = 0,
     failed = 0;
+  let aborted = false;
   const bad = [];
   const reached = new Set();
   let sendError = null;
   try {
     for (let i = 0; i < messages.length; i += 500) {
+      if (i > 0 && claimLease && !(await claimLease.renewForChunk())) {
+        aborted = true;
+        break;
+      }
       const res = await getMessaging().sendEach(messages.slice(i, i + 500));
       res.responses.forEach((r, j) => {
         if (r.success) {
@@ -192,7 +365,13 @@ export async function sendPersonalBatch(items, { key, marketing = true }) {
   }
 
   if (sendError) throw sendError;
-  return { targeted: allowedItems.length, withDevice: new Set(owners).size, delivered, failed };
+  return {
+    targeted: allowedItems.length,
+    withDevice: new Set(owners).size,
+    delivered,
+    failed,
+    ...(aborted ? { aborted: true } : {}),
+  };
 }
 
 // Broadcast to every app install (apps subscribe to topic "all")
@@ -204,7 +383,11 @@ async function sendToTopic(n) {
     }
     throw new Error("Push notifications disabled: Firebase is not configured");
   }
-  await getMessaging().send({ topic: "all", ...buildMessage(n) });
+  const plain = n.toObject ? n.toObject() : n;
+  await getMessaging().send({
+    topic: "all",
+    ...buildMessage({ ...plain, imageUrl: pushImage(plain.imageUrl) }),
+  });
   return { ok: true };
 }
 
@@ -291,57 +474,189 @@ async function sendTemplateToCustomer(key, customerId, vars = {}) {
     title: fill(t.titleTpl, vars),
     body: fill(t.bodyTpl, vars),
     link: vars.link || "",
+    imageUrl: vars.imageUrl ? pushImage(vars.imageUrl) : "",
   });
 }
 
 // Send a Notification document now (app push and/or start web ticker, or segmented personal batch)
 async function dispatch(n, preResolvedPeople = null) {
+  const claimId = crypto.randomUUID();
+  const target = await Notification.findOneAndUpdate(
+    {
+      _id: n._id,
+      status: { $in: ["scheduled", "sending"] },
+      dispatchLock: { $ne: true },
+    },
+    {
+      $set: {
+        status: "sending",
+        dispatchLock: true,
+        claimId,
+        claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS),
+      },
+    },
+    { returnDocument: "after" }
+  );
+  if (!target) {
+    return (await Notification.findById(n._id)) || n;
+  }
+
+  const ownsClaim = async () =>
+    Boolean(await Notification.exists({ _id: target._id, status: "sending", claimId }));
+
+  const renewClaim = async (requireUnexpired = false) => {
+    const filter = {
+      _id: target._id,
+      status: "sending",
+      claimId,
+      ...(requireUnexpired ? { claimExpiresAt: { $gt: new Date() } } : {}),
+    };
+    const renewed = await Notification.findOneAndUpdate(
+      filter,
+      { $set: { claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS) } },
+      { returnDocument: "after" }
+    );
+    return Boolean(renewed);
+  };
+
+  let heartbeat = null;
+  const stopHeartbeat = () => {
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = null;
+    }
+  };
+
+  let finalSet = null;
+  let recordedStats;
+  let saved = null;
   try {
-    if (n.audience?.type === "segment") {
+    const customImage = (target.imageUrl || "").trim();
+    const autoImg =
+      !customImage && target.autoImage !== false && target.link
+        ? await resolveAutoImage(target.link)
+        : "";
+
+    if (!(await ownsClaim())) {
+      return (await Notification.findById(target._id)) || target;
+    }
+
+    if (target.audience?.type === "segment") {
       const people =
         preResolvedPeople ||
-        (await resolveAudience(n.audience.segment, { categoryId: n.audience.categoryId }));
+        (await resolveAudience(target.audience.segment, {
+          categoryId: target.audience.categoryId,
+        }));
+      if (!(await ownsClaim())) {
+        return (await Notification.findById(target._id)) || target;
+      }
       const items = people.map((p) => {
         const vars = {
           name: p.name || "there",
           product: p.product?.name || "",
           count: p.count ?? 0,
         };
-        const usePersonalImg = Boolean(n.personalImage && p.product?.image);
+        let chosenImage = "";
+        if (customImage) {
+          chosenImage = pushImage(customImage);
+        } else if (target.personalImage && p.product?.image) {
+          chosenImage = pushImage(p.product.image);
+        } else if (autoImg) {
+          chosenImage = pushImage(autoImg);
+        }
         return {
           customerId: p.customerId,
-          title: fill(n.title, vars),
-          body: fill(n.body, vars),
-          link: n.link || (p.product?.slug ? `/product/${p.product.slug}` : ""),
-          imageUrl: usePersonalImg ? pushImage(p.product.image) : n.imageUrl || "",
+          title: fill(target.title, vars),
+          body: fill(target.body, vars),
+          link: target.link || (p.product?.slug ? `/product/${p.product.slug}` : ""),
+          imageUrl: chosenImage,
         };
       });
-      const stats = await sendPersonalBatch(items, { key: "campaign", marketing: true });
-      n.stats = stats;
-      if (stats.withDevice === 0) {
+      const resolvedImageUrl =
+        !customImage && autoImg && !target.personalImage ? autoImg : target.imageUrl;
+      const claimLease = {
+        acquireForSend: async () => {
+          if (!(await renewClaim(true))) return false;
+          activeSendingClaims.add(claimId);
+          if (!heartbeat) {
+            heartbeat = setInterval(
+              () => {
+                Notification.updateOne(
+                  { _id: target._id, status: "sending", claimId },
+                  { $set: { claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS) } }
+                ).catch(() => {});
+              },
+              Math.floor(CLAIM_TIMEOUT_MS / 2)
+            );
+            heartbeat.unref?.();
+          }
+          return true;
+        },
+        renewForChunk: () => renewClaim(false),
+      };
+      recordedStats = await sendPersonalBatch(items, {
+        key: "campaign",
+        marketing: true,
+        claimLease,
+      });
+      if (recordedStats.aborted) {
+        return (await Notification.findById(target._id)) || target;
+      }
+      if (recordedStats.withDevice === 0) {
         throw new Error("No customers in this audience have the app installed");
       }
-      n.sentAt = new Date();
-      n.status = "sent";
-      n.claimExpiresAt = undefined;
-      n.result = { ok: true };
+      finalSet = {
+        imageUrl: resolvedImageUrl,
+        stats: recordedStats,
+        sentAt: new Date(),
+        status: "sent",
+        dispatchLock: false,
+        result: { ok: true },
+      };
     } else {
-      if (n.channel === "app" || n.channel === "both") await sendToTopic(n);
-      n.sentAt = new Date();
-      if (n.channel === "web" || n.channel === "both") {
-        n.tickerEndsAt = new Date(Date.now() + (n.tickerDurationHours || 24) * 3600 * 1000);
-      }
-      n.status = "sent";
-      n.claimExpiresAt = undefined;
-      n.result = { ok: true };
+      const resolvedImageUrl = !customImage && autoImg ? autoImg : target.imageUrl;
+      const toSend = {
+        ...(target.toObject ? target.toObject() : target),
+        imageUrl: resolvedImageUrl,
+      };
+      if (target.channel === "app" || target.channel === "both") await sendToTopic(toSend);
+      finalSet = {
+        imageUrl: resolvedImageUrl,
+        sentAt: new Date(),
+        status: "sent",
+        dispatchLock: false,
+        result: { ok: true },
+        ...(target.channel === "web" || target.channel === "both"
+          ? {
+              tickerEndsAt: new Date(Date.now() + (target.tickerDurationHours || 24) * 3600 * 1000),
+            }
+          : {}),
+      };
     }
   } catch (e) {
-    n.status = "failed";
-    n.claimExpiresAt = undefined;
-    n.result = { ok: false, error: e.message };
+    finalSet = {
+      ...(recordedStats ? { stats: recordedStats } : {}),
+      status: "failed",
+      dispatchLock: false,
+      result: {
+        ok: false,
+        error: String(e?.message || "Unknown error").slice(0, 300),
+      },
+    };
+  } finally {
+    stopHeartbeat();
+    try {
+      const releaseSet = finalSet ? { ...finalSet, dispatchLock: false } : { dispatchLock: false };
+      saved = await Notification.findOneAndUpdate(
+        { _id: target._id, status: "sending", claimId },
+        { $set: releaseSet, $unset: { claimExpiresAt: 1, claimId: 1 } },
+        { returnDocument: "after" }
+      );
+    } finally {
+      activeSendingClaims.delete(claimId);
+    }
   }
-  await n.save();
-  return n;
+  return saved || (await Notification.findById(target._id)) || target;
 }
 
 const istHour = () => {
@@ -395,7 +710,7 @@ function startNotificationScheduler() {
         const claimed = await Notification.findOneAndUpdate(
           { _id: n._id, status: "scheduled" },
           { status: "sending", claimExpiresAt },
-          { new: true }
+          { returnDocument: "after" }
         );
         if (claimed) await dispatch(claimed);
       }
@@ -404,14 +719,28 @@ function startNotificationScheduler() {
       const expiredSending = await Notification.find({
         status: "sending",
         claimExpiresAt: { $lte: now },
-      }).limit(20);
+      })
+        .select("+claimId")
+        .limit(20);
 
       for (const exp of expiredSending) {
+        if (exp.claimId && activeSendingClaims.has(exp.claimId)) {
+          await Notification.updateOne(
+            { _id: exp._id, status: "sending", claimId: exp.claimId },
+            { $set: { claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS) } }
+          );
+          continue;
+        }
         const claimExpiresAt = new Date(Date.now() + CLAIM_TIMEOUT_MS);
         const claimedExpired = await Notification.findOneAndUpdate(
-          { _id: exp._id, status: "sending", claimExpiresAt: { $lte: now } },
-          { claimExpiresAt },
-          { new: true }
+          {
+            _id: exp._id,
+            status: "sending",
+            claimExpiresAt: { $lte: now },
+            ...(exp.claimId ? { claimId: exp.claimId } : {}),
+          },
+          { $set: { claimExpiresAt, dispatchLock: false }, $unset: { claimId: 1 } },
+          { returnDocument: "after" }
         );
         if (!claimedExpired) continue;
 
@@ -419,6 +748,8 @@ function startNotificationScheduler() {
         if (claimedExpired.sentAt) {
           claimedExpired.status = "sent";
           claimedExpired.claimExpiresAt = undefined;
+          claimedExpired.claimId = undefined;
+          claimedExpired.dispatchLock = false;
           claimedExpired.result = claimedExpired.result || { ok: true };
           await claimedExpired.save();
           continue;
@@ -427,6 +758,8 @@ function startNotificationScheduler() {
         if (claimedExpired.channel === "app" || claimedExpired.channel === "both") {
           claimedExpired.status = "failed";
           claimedExpired.claimExpiresAt = undefined;
+          claimedExpired.claimId = undefined;
+          claimedExpired.dispatchLock = false;
           claimedExpired.result = {
             ok: false,
             error:
@@ -458,10 +791,16 @@ function startNotificationScheduler() {
 }
 
 export {
+  CLAIM_TIMEOUT_MS,
+  MARKETING_CAP_HOURS,
   fill,
+  buildMessage,
+  isRetryableFcmError,
+  isInvalidOrUnregisteredTokenError,
   istHour,
   pushEnabled,
   pushStubEnabled,
+  initFirebase,
   sendToTopic,
   sendToCustomer,
   sendTemplateToCustomer,
@@ -469,11 +808,19 @@ export {
   startNotificationScheduler,
 };
 export default {
+  CLAIM_TIMEOUT_MS,
+  MARKETING_CAP_HOURS,
   fill,
+  buildMessage,
+  isRetryableFcmError,
+  isInvalidOrUnregisteredTokenError,
   istHour,
   pushEnabled,
   pushStubEnabled,
+  initFirebase,
   pushImage,
+  resolveAutoImage,
+  resolveOrderItemImage,
   filterAllowed,
   applyCooldown,
   sendPersonalBatch,

@@ -6,8 +6,11 @@ import {
   getNotifications,
   createNotification,
   getAudienceCount,
+  resolveNotificationImage,
   cancelNotification,
   endTicker,
+  deleteNotification,
+  clearFinishedNotifications,
   getTemplates,
   createTemplate,
   updateTemplate,
@@ -21,9 +24,13 @@ import {
   PERSONAL_IMAGE_SEGMENTS,
   extractVars,
   fillTpl,
-  hasPlaceholders,
   hasAutoPlaceholders,
   hasNonAutoPlaceholders,
+  hasMalformedPlaceholders,
+  isValidDestinationLink,
+  isValidHttpsUrl,
+  sanitizeVarValue,
+  validateVarValue,
 } from "@/lib/notificationTpl";
 import { useConfirm } from "@/hooks/useConfirm";
 
@@ -42,15 +49,18 @@ export function useNotifications() {
   const [step, setStep] = useState(1); // 1 | 2 | 3
   const [template, setTemplate] = useState(null); // null = Write your own
   const [vars, setVars] = useState({}); // { [varName]: value }
+  const [touchedVars, setTouchedVars] = useState({}); // { [varName]: boolean }
   const [titleTpl, setTitleTpl] = useState("");
   const [bodyTpl, setBodyTpl] = useState("");
   const [editText, setEditText] = useState(false);
   const [showMore, setShowMore] = useState(false);
 
+  const [imageMode, setImageMode] = useState("none"); // "auto" | "custom" | "none"
   const [imageUrl, setImageUrl] = useState("");
+  const [autoImageState, setAutoImageState] = useState({ link: "", url: "" });
 
   // Open Screen & Destination Link State
-  const [openScreen, setOpenScreen] = useState("home"); // "home" | "product" | "category" | "orders" | "custom"
+  const [openScreen, setOpenScreenState] = useState("home"); // "home" | "product" | "category" | "orders" | "custom"
   const [customLink, setCustomLink] = useState("");
 
   // Product picker state
@@ -108,6 +118,7 @@ export function useNotifications() {
   const [historyStatusFilter, setHistoryStatusFilter] = useState("all");
   const [historyPage, setHistoryPage] = useState(1);
   const [historyPagination, setHistoryPagination] = useState({ total: 0, page: 1, pages: 1 });
+  const [finishedCount, setFinishedCount] = useState(0);
   const historyReqSeqRef = useRef(0);
 
   // ---------------- FETCH TEMPLATES ----------------
@@ -125,41 +136,58 @@ export function useNotifications() {
   }, []);
 
   // ---------------- FETCH NOTIFICATIONS ----------------
-  const loadNotifications = useCallback(async (overrides = {}) => {
-    const seq = ++historyReqSeqRef.current;
-    if (!overrides.silent) {
-      setNotificationsLoading(true);
-    }
-    setNotificationsError("");
-    try {
-      const page = overrides.page !== undefined ? overrides.page : historyPage;
-      const status = overrides.status !== undefined ? overrides.status : historyStatusFilter;
-      const params = {
-        page,
-        limit: 10,
-      };
-      if (status !== "all") {
-        params.status = status;
+  const loadNotifications = useCallback(
+    async (overrides = {}) => {
+      const seq = ++historyReqSeqRef.current;
+      if (!overrides.silent) {
+        setNotificationsLoading(true);
       }
-      const res = await getNotifications(params);
-      if (seq === historyReqSeqRef.current) {
-        setNotifications(res.data.notifications || []);
-        setHistoryPagination({
-          total: res.data.total || 0,
-          page: res.data.page || 1,
-          pages: res.data.pages || 1,
-        });
+      setNotificationsError("");
+      try {
+        const page = overrides.page !== undefined ? overrides.page : historyPage;
+        const status = overrides.status !== undefined ? overrides.status : historyStatusFilter;
+        const params = {
+          page,
+          limit: 10,
+        };
+        if (status !== "all") {
+          params.status = status;
+        }
+        const res = await getNotifications(params);
+        if (seq === historyReqSeqRef.current) {
+          const items = res.data.notifications || [];
+          const total = res.data.total || 0;
+          const resolvedPage = res.data.page || 1;
+          const pages = res.data.pages || 1;
+          if (resolvedPage > 1 && items.length === 0) {
+            setHistoryPage(total > 0 ? Math.min(resolvedPage - 1, pages) : 1);
+          }
+          setNotifications(items);
+          setHistoryPagination({
+            total,
+            page: resolvedPage,
+            pages,
+          });
+          setFinishedCount(
+            typeof res.data.finishedCount === "number"
+              ? res.data.finishedCount
+              : items.filter((n) => ["sent", "failed", "cancelled"].includes(n.status)).length
+          );
+        }
+      } catch (err) {
+        if (seq === historyReqSeqRef.current) {
+          setNotificationsError(
+            err.response?.data?.message || "Failed to load notifications history"
+          );
+        }
+      } finally {
+        if (seq === historyReqSeqRef.current) {
+          setNotificationsLoading(false);
+        }
       }
-    } catch (err) {
-      if (seq === historyReqSeqRef.current) {
-        setNotificationsError(err.response?.data?.message || "Failed to load notifications history");
-      }
-    } finally {
-      if (seq === historyReqSeqRef.current) {
-        setNotificationsLoading(false);
-      }
-    }
-  }, [historyPage, historyStatusFilter]);
+    },
+    [historyPage, historyStatusFilter]
+  );
 
   useEffect(() => {
     const timer = setTimeout(loadTemplates, 0);
@@ -342,6 +370,55 @@ export function useNotifications() {
     }
   }, [openScreen, selectedProduct, selectedCategory, customLink]);
 
+  const setOpenScreen = (nextScreen) => {
+    setOpenScreenState(nextScreen);
+    if (nextScreen === "home") {
+      setSelectedProduct(null);
+      setSelectedCategory(null);
+      setCustomLink("");
+    }
+    const supportsAuto = nextScreen === "product" || nextScreen === "category";
+    if (imageMode !== "custom") {
+      setImageMode(supportsAuto ? "auto" : "none");
+    }
+  };
+
+  // Debounced auto-image preview lookup (400ms)
+  useEffect(() => {
+    const supportsAuto = openScreen === "product" || openScreen === "category";
+    if (imageMode !== "auto" || !supportsAuto || !computedLink) {
+      return;
+    }
+    let alive = true;
+    const timer = setTimeout(() => {
+      resolveNotificationImage({ link: computedLink })
+        .then((res) => {
+          if (alive) setAutoImageState({ link: computedLink, url: res.data?.imageUrl || "" });
+        })
+        .catch(() => {
+          if (alive) setAutoImageState({ link: computedLink, url: "" });
+        });
+    }, 400);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [imageMode, openScreen, computedLink]);
+
+  const supportsAutoScreen = openScreen === "product" || openScreen === "category";
+  const resolvedAutoImage =
+    imageMode === "auto" &&
+    supportsAutoScreen &&
+    computedLink &&
+    autoImageState.link === computedLink
+      ? autoImageState.url
+      : "";
+  const autoImageLoading =
+    imageMode === "auto" &&
+    supportsAutoScreen &&
+    Boolean(computedLink) &&
+    autoImageState.link !== computedLink;
+
   // Non-auto templates for the Send wizard
   const manualTemplates = useMemo(() => {
     return templates.filter((t) => !t.auto);
@@ -351,6 +428,7 @@ export function useNotifications() {
   const pickTemplate = (t) => {
     setTemplate(t);
     setVars({});
+    setTouchedVars({});
     setTitleTpl(t ? t.titleTpl : "");
     setBodyTpl(t ? t.bodyTpl || "" : "");
     setChannel(audienceType === "segment" ? "app" : t ? t.channel || "both" : "both");
@@ -366,11 +444,18 @@ export function useNotifications() {
     setTitleTpl(currentTitle);
     setBodyTpl(currentBody);
     setVars({});
+    setTouchedVars({});
     setEditText(true);
   };
 
   const handleVarChange = (varName, value) => {
-    setVars((prev) => ({ ...prev, [varName]: value }));
+    const sanitized = sanitizeVarValue(varName, value);
+    setVars((prev) => ({ ...prev, [varName]: sanitized }));
+    setTouchedVars((prev) => (prev[varName] ? prev : { ...prev, [varName]: true }));
+  };
+
+  const handleVarBlur = (varName) => {
+    setTouchedVars((prev) => (prev[varName] ? prev : { ...prev, [varName]: true }));
   };
 
   // Variable names from current title/body templates (excluding auto-filled personal variables)
@@ -407,12 +492,20 @@ export function useNotifications() {
   }, []);
 
   // Validation
+  const varErrors = useMemo(() => {
+    const errors = {};
+    for (const k of varNames) {
+      const val = vars?.[k] ?? "";
+      const err = validateVarValue(k, val);
+      if (err && (String(val).length > 0 || touchedVars[k])) {
+        errors[k] = err;
+      }
+    }
+    return errors;
+  }, [varNames, vars, touchedVars]);
+
   const varsFilled = useMemo(() => {
-    return varNames.every((k) => {
-      if (!vars || !Object.prototype.hasOwnProperty.call(vars, k)) return false;
-      const v = typeof vars[k] === "string" ? vars[k] : vars[k] != null ? String(vars[k]) : "";
-      return v.trim().length > 0;
-    });
+    return varNames.every((k) => validateVarValue(k, vars?.[k]) === "");
   }, [varNames, vars]);
 
   const placeholdersRemaining = hasNonAutoPlaceholders(finalTitle, finalBody);
@@ -420,9 +513,23 @@ export function useNotifications() {
   const isTitleEmpty = !finalTitle.trim();
   const isTitleTooLong = finalTitle.length > 65;
   const isBodyTooLong = finalBody.length > 240;
-  const isImageUrlInvalid = Boolean(imageUrl.trim() && !/^https:\/\//i.test(imageUrl.trim()));
+  const isImageUrlInvalid =
+    imageMode === "custom" && Boolean(imageUrl.trim()) && !isValidHttpsUrl(imageUrl);
+  const isCustomLinkInvalid =
+    openScreen === "custom" && Boolean(customLink.trim()) && !isValidDestinationLink(customLink);
+  const hideImageControl =
+    audienceType === "segment" && PERSONAL_IMAGE_SEGMENTS.includes(segment) && personalImage;
+  const previewImageUrl =
+    imageMode === "custom" ? imageUrl.trim() : imageMode === "auto" ? resolvedAutoImage : "";
+  const showNoAutoPhoto =
+    imageMode === "auto" &&
+    (openScreen === "product" || openScreen === "category") &&
+    Boolean(computedLink) &&
+    !autoImageLoading &&
+    !resolvedAutoImage;
   const isScheduleInvalid =
-    sendMode === "schedule" && (!scheduledAt || (minScheduledAt ? scheduledAt < minScheduledAt : false));
+    sendMode === "schedule" &&
+    (!scheduledAt || (minScheduledAt ? scheduledAt < minScheduledAt : false));
   const isScreenSelectionIncomplete =
     (openScreen === "product" && !selectedProduct?.slug) ||
     (openScreen === "category" && !selectedCategory?.slug);
@@ -434,6 +541,7 @@ export function useNotifications() {
     !isBodyTooLong &&
     !placeholdersRemaining &&
     !isImageUrlInvalid &&
+    !isCustomLinkInvalid &&
     !isScreenSelectionIncomplete;
 
   const isAudienceInvalid =
@@ -454,13 +562,16 @@ export function useNotifications() {
     setSendError("");
     try {
       const isSegment = audienceType === "segment";
+      const isPersonalControlled =
+        isSegment && PERSONAL_IMAGE_SEGMENTS.includes(segment) && personalImage;
       const payload = {
         title: finalTitle.trim(),
         body: finalBody.trim(),
         type: template?.type || "custom",
         channel: isSegment ? "app" : channel,
         link: computedLink,
-        imageUrl: imageUrl.trim(),
+        imageUrl: isPersonalControlled ? "" : imageMode === "custom" ? imageUrl.trim() : "",
+        autoImage: isPersonalControlled ? false : imageMode === "auto",
         tickerDurationHours: Number(tickerDurationHours) || 24,
         sendNow: sendMode === "now",
         scheduledAt: sendMode === "schedule" ? new Date(scheduledAt).toISOString() : undefined,
@@ -476,18 +587,25 @@ export function useNotifications() {
       };
 
       await createNotification(payload);
-      toast.success(sendMode === "now" ? "Notification sent successfully!" : "Notification scheduled successfully!");
+      toast.success(
+        sendMode === "now"
+          ? "Notification sent successfully!"
+          : "Notification scheduled successfully!"
+      );
 
       // Reset wizard to Step 1
       setStep(1);
       setTemplate(null);
       setVars({});
+      setTouchedVars({});
       setTitleTpl("");
       setBodyTpl("");
       setEditText(false);
       setShowMore(false);
+      setImageMode("none");
       setImageUrl("");
-      setOpenScreen("home");
+      setAutoImageState({ link: "", url: "" });
+      setOpenScreenState("home");
       setSelectedProduct(null);
       setSelectedCategory(null);
       setCustomLink("");
@@ -564,8 +682,29 @@ export function useNotifications() {
   };
 
   const submitTemplate = async () => {
-    if (!templateFormData.name.trim() || !templateFormData.titleTpl.trim()) {
+    const trimmedName = templateFormData.name.trim();
+    const trimmedTitle = templateFormData.titleTpl.trim();
+    const trimmedBody = (templateFormData.bodyTpl || "").trim();
+    if (!trimmedName || !trimmedTitle) {
       setTemplateFormError("Name and Title Template are required");
+      return;
+    }
+    if (trimmedName.length > 60) {
+      setTemplateFormError("Template name cannot exceed 60 characters");
+      return;
+    }
+    if (trimmedTitle.length > 120) {
+      setTemplateFormError("Title template cannot exceed 120 characters");
+      return;
+    }
+    if (trimmedBody.length > 300) {
+      setTemplateFormError("Body template cannot exceed 300 characters");
+      return;
+    }
+    if (hasMalformedPlaceholders(trimmedTitle, trimmedBody)) {
+      setTemplateFormError(
+        "Placeholders must be written like {{discount}} using letters, numbers, or underscores only"
+      );
       return;
     }
     setTemplateSubmitting(true);
@@ -666,15 +805,74 @@ export function useNotifications() {
     });
   };
 
+  const hasFinishedNotifications =
+    finishedCount > 0 ||
+    notifications.some((n) => ["sent", "failed", "cancelled"].includes(n.status));
+
+  const deleteHistoryNotification = (n) => {
+    if (!["sent", "failed", "cancelled"].includes(n.status)) return;
+    const liveTickerNotice = n.isTickerLive
+      ? " This will also remove its live message from the website ticker bar."
+      : "";
+    requestConfirm({
+      title: "Delete notification?",
+      description: `Delete this notification? This cannot be undone.${liveTickerNotice}`,
+      confirmLabel: "Delete",
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await deleteNotification(n._id);
+          toast.success("Notification deleted");
+          const nextPage =
+            historyPage > 1 && notifications.length <= 1 ? historyPage - 1 : historyPage;
+          if (nextPage !== historyPage) {
+            setHistoryPage(nextPage);
+          } else {
+            await loadNotifications({ page: nextPage });
+          }
+        } catch (err) {
+          toast.error(err.response?.data?.message || "Failed to delete notification");
+        }
+      },
+    });
+  };
+
+  const clearFinishedHistory = () => {
+    if (!hasFinishedNotifications) return;
+    const removeCount =
+      finishedCount > 0
+        ? finishedCount
+        : notifications.filter((n) => ["sent", "failed", "cancelled"].includes(n.status)).length;
+    requestConfirm({
+      title: "Clear notification history?",
+      description: `This will permanently remove ${removeCount} finished notification${removeCount === 1 ? "" : "s"}. Scheduled and sending notifications are kept, and any live website bar message will disappear.`,
+      confirmLabel: "Clear history",
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          const res = await clearFinishedNotifications();
+          const deleted = res.data?.deleted ?? removeCount;
+          toast.success(`Cleared ${deleted} notification${deleted === 1 ? "" : "s"} from history`);
+          if (historyPage !== 1) {
+            setHistoryPage(1);
+          } else {
+            await loadNotifications({ page: 1 });
+          }
+        } catch (err) {
+          toast.error(err.response?.data?.message || "Failed to clear history");
+        }
+      },
+    });
+  };
+
   const reuseNotification = (n) => {
     setStep(2);
     setTemplate(null);
     setVars({});
+    setTouchedVars({});
     setTitleTpl(n.title || "");
     setBodyTpl(n.body || "");
     setEditText(true);
-    setImageUrl(n.imageUrl || "");
-    setShowMore(Boolean(n.imageUrl || (n.link && n.link !== "/")));
     setChannel(n.audience?.type === "segment" ? "app" : n.channel || "both");
     setAudienceTypeState(n.audience?.type === "segment" ? "segment" : "all");
     setSegment(n.audience?.segment || "cart");
@@ -689,34 +887,58 @@ export function useNotifications() {
 
     // Derive Open screen selection from link prefix
     const rawLink = n.link || "";
+    let nextScreen = "home";
     if (!rawLink || rawLink === "/") {
-      setOpenScreen("home");
+      nextScreen = "home";
+      setOpenScreenState("home");
       setSelectedProduct(null);
       setSelectedCategory(null);
       setCustomLink("");
     } else if (/^\/products?\//.test(rawLink)) {
-      setOpenScreen("product");
+      nextScreen = "product";
+      setOpenScreenState("product");
       const slug = rawLink.replace(/^\/products?\//, "");
       setSelectedProduct({ _id: "", name: slug, slug });
       setSelectedCategory(null);
       setCustomLink("");
     } else if (/^\/category\//.test(rawLink)) {
-      setOpenScreen("category");
+      nextScreen = "category";
+      setOpenScreenState("category");
       const slug = rawLink.replace(/^\/category\//, "");
       setSelectedCategory({ _id: "", name: slug, slug });
       setSelectedProduct(null);
       setCustomLink("");
     } else if (rawLink === "/orders" || rawLink === "/order" || rawLink === "/account/orders") {
-      setOpenScreen("orders");
+      nextScreen = "orders";
+      setOpenScreenState("orders");
       setSelectedProduct(null);
       setSelectedCategory(null);
       setCustomLink("");
     } else {
-      setOpenScreen("custom");
+      nextScreen = "custom";
+      setOpenScreenState("custom");
       setSelectedProduct(null);
       setSelectedCategory(null);
       setCustomLink(rawLink);
     }
+
+    const isAutoScreen = nextScreen === "product" || nextScreen === "category";
+    if (n.autoImage === true && isAutoScreen) {
+      setImageMode("auto");
+      setImageUrl("");
+    } else if (n.imageUrl) {
+      setImageMode("custom");
+      setImageUrl(n.imageUrl);
+    } else if (n.autoImage !== false && isAutoScreen) {
+      setImageMode("auto");
+      setImageUrl("");
+    } else {
+      setImageMode("none");
+      setImageUrl("");
+    }
+    setShowMore(
+      Boolean(n.imageUrl || (rawLink && rawLink !== "/") || (n.autoImage !== false && isAutoScreen))
+    );
 
     setActiveTab("send");
     toast.info("Notification details copied to Send tab");
@@ -740,7 +962,9 @@ export function useNotifications() {
     pickTemplate,
     vars,
     setVars,
+    varErrors,
     handleVarChange,
+    handleVarBlur,
     titleTpl,
     setTitleTpl,
     bodyTpl,
@@ -755,8 +979,15 @@ export function useNotifications() {
     startEditText,
     showMore,
     setShowMore,
+    imageMode,
+    setImageMode,
     imageUrl,
     setImageUrl,
+    resolvedAutoImage,
+    autoImageLoading,
+    hideImageControl,
+    previewImageUrl,
+    showNoAutoPhoto,
     openScreen,
     setOpenScreen,
     customLink,
@@ -805,6 +1036,7 @@ export function useNotifications() {
     isTitleTooLong,
     isBodyTooLong,
     isImageUrlInvalid,
+    isCustomLinkInvalid,
     isScheduleInvalid,
     isScreenSelectionIncomplete,
     canNext2,
@@ -844,9 +1076,12 @@ export function useNotifications() {
     historyPage,
     setHistoryPage,
     historyPagination,
+    hasFinishedNotifications,
     loadNotifications,
     cancelScheduledNotification,
     endTickerNotification,
+    deleteHistoryNotification,
+    clearFinishedHistory,
     reuseNotification,
   };
 }

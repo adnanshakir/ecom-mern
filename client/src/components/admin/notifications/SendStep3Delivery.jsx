@@ -14,11 +14,7 @@ import {
 import { Loader2, Send, Calendar, Search, X } from "lucide-react";
 import { ApiErrorSummary } from "@/components/shared/ApiErrorSummary";
 import { cn } from "@/lib/utils";
-import {
-  SEGMENT_OPTIONS,
-  SEGMENT_LABELS,
-  PERSONAL_IMAGE_SEGMENTS,
-} from "@/lib/notificationTpl";
+import { SEGMENT_OPTIONS, SEGMENT_LABELS, PERSONAL_IMAGE_SEGMENTS } from "@/lib/notificationTpl";
 
 export function SendStep3Delivery({
   sendError,
@@ -49,6 +45,7 @@ export function SendStep3Delivery({
   minScheduledAt,
   scheduledAt,
   setScheduledAt,
+  isScheduleInvalid,
   setStep,
   sendLoading,
   submitSend,
@@ -84,7 +81,10 @@ export function SendStep3Delivery({
             type="button"
             variant={audienceType === "segment" ? "default" : "outline"}
             onClick={() => setAudienceType("segment")}
-            className={cn("h-10 font-medium transition-all", audienceType === "segment" && "shadow-xs")}
+            className={cn(
+              "h-10 font-medium transition-all",
+              audienceType === "segment" && "shadow-xs"
+            )}
           >
             Specific customers
           </Button>
@@ -92,7 +92,8 @@ export function SendStep3Delivery({
 
         {audienceType === "all" && hasAutoPlaceholdersInMsg && (
           <p className="text-xs text-destructive">
-            Your message uses personalized fields ({"{{name}}"}, {"{{product}}"}, or {"{{count}}"}). Switch to Specific customers to send.
+            Your message uses personalized fields ({"{{name}}"}, {"{{product}}"}, or {"{{count}}"}).
+            Switch to Specific customers to send.
           </p>
         )}
 
@@ -189,9 +190,14 @@ export function SendStep3Delivery({
                 "No one matches"
               ) : (
                 <>
-                  About <span className="tabular-nums font-medium text-foreground">{audienceCount.total}</span>{" "}
+                  About{" "}
+                  <span className="tabular-nums font-medium text-foreground">
+                    {audienceCount.total}
+                  </span>{" "}
                   customer{audienceCount.total === 1 ? "" : "s"} ·{" "}
-                  <span className="tabular-nums font-medium text-foreground">{audienceCount.withApp}</span>{" "}
+                  <span className="tabular-nums font-medium text-foreground">
+                    {audienceCount.withApp}
+                  </span>{" "}
                   have the app
                 </>
               )}
@@ -200,7 +206,10 @@ export function SendStep3Delivery({
             {supportsPersonalImage && (
               <div className="space-y-2 border-t pt-3">
                 <div className="flex items-center justify-between gap-3">
-                  <Label htmlFor="personal-image-switch" className="text-xs font-medium cursor-pointer">
+                  <Label
+                    htmlFor="personal-image-switch"
+                    className="text-xs font-medium cursor-pointer"
+                  >
                     Show each customer&apos;s own product image
                   </Label>
                   <Switch
@@ -210,7 +219,8 @@ export function SendStep3Delivery({
                   />
                 </div>
                 <p className="text-[11px] text-muted-foreground">
-                  {"{{name}}"}, {"{{product}}"} and {"{{count}}"} are filled in automatically per customer.
+                  {"{{name}}"}, {"{{product}}"} and {"{{count}}"} are filled in automatically per
+                  customer.
                 </p>
               </div>
             )}
@@ -233,7 +243,10 @@ export function SendStep3Delivery({
                 type="button"
                 variant={channel === opt.value ? "default" : "outline"}
                 onClick={() => setChannel(opt.value)}
-                className={cn("h-11 font-medium transition-all", channel === opt.value && "shadow-xs")}
+                className={cn(
+                  "h-11 font-medium transition-all",
+                  channel === opt.value && "shadow-xs"
+                )}
               >
                 {opt.label}
               </Button>
@@ -300,9 +313,17 @@ export function SendStep3Delivery({
               min={minScheduledAt}
               value={scheduledAt}
               onChange={(e) => setScheduledAt(e.target.value)}
-              className="h-9"
+              className={cn("h-9", scheduledAt && isScheduleInvalid && "border-destructive")}
             />
-            <p className="text-[11px] text-muted-foreground">Times are in your local browser timezone.</p>
+            {scheduledAt && isScheduleInvalid ? (
+              <p className="text-xs text-destructive">
+                Schedule time must be at least 1 minute in the future.
+              </p>
+            ) : (
+              <p className="text-[11px] text-muted-foreground">
+                Times are in your local browser timezone.
+              </p>
+            )}
           </div>
         )}
       </div>

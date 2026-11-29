@@ -8,7 +8,7 @@ import ProductVariant from "../models/admin/productVariant.model.js";
 import DeviceToken from "../models/DeviceToken.js";
 
 const getEffectivePrice = (v) =>
-  typeof v?.salePrice === "number" && v.salePrice > 0 ? v.salePrice : v?.price ?? 0;
+  typeof v?.salePrice === "number" && v.salePrice > 0 ? v.salePrice : (v?.price ?? 0);
 
 async function findCustomerUsersByAuthIds(authIds) {
   const db = mongoose.connection.db;
@@ -85,7 +85,8 @@ function mapCartsToAudience(carts, activeMap) {
         image: v.images?.[0]?.url || prod.images?.[0]?.url || "",
         price: getEffectivePrice(v),
       },
-      count: validItems.length,
+      // Count distinct products (shared with cart reminders' "and N more" copy so multiple variants of one product count once)
+      count: new Set(validItems.map((it) => String(it.variant.product._id))).size,
     });
   }
   return out;
@@ -172,27 +173,15 @@ async function resolveWishlistAudience() {
         image,
         price,
       },
-      count: validProducts.length,
+      count: new Set(validProducts.map((p) => String(p._id))).size,
     });
   }
   return out;
 }
 
-async function resolveCategoryAudience(categoryId) {
-  if (!categoryId || !mongoose.Types.ObjectId.isValid(categoryId)) return [];
-
-  const allCategories = await Category.find().select("_id parent").lean();
-  const categoryIdSet = new Set([String(categoryId)]);
-  const queue = [String(categoryId)];
-  while (queue.length > 0) {
-    const pid = queue.shift();
-    for (const c of allCategories) {
-      if (c.parent && String(c.parent) === pid && !categoryIdSet.has(String(c._id))) {
-        categoryIdSet.add(String(c._id));
-        queue.push(String(c._id));
-      }
-    }
-  }
+async function combineCartAndWishlistAudience(categoryIdSet = null) {
+  const matchesProduct = (prod) =>
+    Boolean(prod && (!categoryIdSet || categoryIdSet.has(String(prod.category))));
 
   const [carts, wishlists] = await Promise.all([
     Cart.find({ "items.0": { $exists: true } })
@@ -215,8 +204,9 @@ async function resolveCategoryAudience(categoryId) {
 
   const wishlistProductIds = [];
   for (const w of wishlists) {
+    if (!activeMap.has(String(w.customer))) continue;
     for (const p of w.products || []) {
-      if (p?._id && categoryIdSet.has(String(p.category))) {
+      if (p?._id && matchesProduct(p)) {
         wishlistProductIds.push(p._id);
       }
     }
@@ -240,7 +230,7 @@ async function resolveCategoryAudience(categoryId) {
     const meta = activeMap.get(key);
     if (!meta) continue;
     const matched = (cart.items || []).filter(
-      (it) => it?.variant?.product && categoryIdSet.has(String(it.variant.product.category))
+      (it) => it?.variant?.product && matchesProduct(it.variant.product)
     );
     if (!matched.length) continue;
 
@@ -271,9 +261,7 @@ async function resolveCategoryAudience(categoryId) {
     const key = String(w.customer);
     const meta = activeMap.get(key);
     if (!meta) continue;
-    const matched = (w.products || []).filter(
-      (p) => p && categoryIdSet.has(String(p.category))
-    );
+    const matched = (w.products || []).filter((p) => matchesProduct(p));
     if (!matched.length) continue;
 
     const latest = matched[matched.length - 1];
@@ -308,6 +296,29 @@ async function resolveCategoryAudience(categoryId) {
     product: e.product,
     count: e.productIds.size,
   }));
+}
+
+async function resolveCartOrWishlistAudience() {
+  return combineCartAndWishlistAudience(null);
+}
+
+async function resolveCategoryAudience(categoryId) {
+  if (!categoryId || !mongoose.Types.ObjectId.isValid(categoryId)) return [];
+
+  const allCategories = await Category.find().select("_id parent").lean();
+  const categoryIdSet = new Set([String(categoryId)]);
+  const queue = [String(categoryId)];
+  while (queue.length > 0) {
+    const pid = queue.shift();
+    for (const c of allCategories) {
+      if (c.parent && String(c.parent) === pid && !categoryIdSet.has(String(c._id))) {
+        categoryIdSet.add(String(c._id));
+        queue.push(String(c._id));
+      }
+    }
+  }
+
+  return combineCartAndWishlistAudience(categoryIdSet);
 }
 
 async function resolveInactive30dAudience() {
@@ -385,6 +396,8 @@ export async function resolveAudience(segment, { categoryId } = {}) {
       return resolveCartAudience();
     case "wishlist":
       return resolveWishlistAudience();
+    case "cart_or_wishlist":
+      return resolveCartOrWishlistAudience();
     case "category":
       return resolveCategoryAudience(categoryId);
     case "inactive_30d":

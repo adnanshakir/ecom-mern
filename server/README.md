@@ -1,4 +1,4 @@
-﻿# Fibio E-Commerce Backend API Documentation
+# Fibio E-Commerce Backend API Documentation
 
 A high-performance, enterprise-grade Node.js & Express REST API built with MongoDB (Mongoose) powering the Fibio wholesale e-commerce storefront and admin dashboard.
 
@@ -416,7 +416,7 @@ The test suite uses **Jest** + **Supertest** + **mongodb-memory-server** for fas
 Run tests:
 
 ```bash
-npm test
+pnpm test
 ```
 
 ---
@@ -580,17 +580,22 @@ npm test
 ### 1. Requirements
 
 - **Node.js**: `v18.0.0` or higher
+- **pnpm**: `v12.x` (enable via `corepack enable` or install globally with `npm install -g pnpm` so `pnpm install` and workspace scripts are available)
 - **MongoDB**: `v6.0+` (Local instance or MongoDB Atlas)
 
 ### 2. Installation
 
 ```bash
-# Clone repository
+# Clone repository and enter the repository root
 git clone https://github.com/your-repo/fibio-backend.git
-cd fibio-backend/server
+cd fibio-backend
 
-# Install dependencies
-npm install
+# Install root tooling (Husky git hooks & Prettier) from the repository root
+pnpm install
+
+# Install server dependencies
+cd server
+pnpm install
 ```
 
 ### 3. Environment File Configuration
@@ -638,10 +643,10 @@ Default credentials: `admin@example.com` / `123456!` — **change these immediat
 
 ```bash
 # Run in development mode with nodemon
-npm run dev
+pnpm dev
 
 # Run in production mode
-npm start
+pnpm start
 ```
 
 The REST API will be live at `http://localhost:5000`. Health check endpoint: `http://localhost:5000/health`.
@@ -649,19 +654,21 @@ The REST API will be live at `http://localhost:5000`. Health check endpoint: `ht
 ### 6. Running Tests
 
 ```bash
-npm test
+pnpm test
 ```
 
 Tests run against an isolated in-memory MongoDB instance — no external database required.
 
 ### 7. Code Quality
 
-```bash
-# Format all files with Prettier
-npm run format
+Run Prettier from the repository root (where the root `package.json` defines `format` and `format:check`):
 
-# Check formatting without writing
-npm run format:check
+```bash
+# Format all files with Prettier (from the repository root)
+pnpm format
+
+# Check formatting without writing (from the repository root)
+pnpm format:check
 ```
 
 Husky + lint-staged run ESLint and Prettier automatically on every `git commit`.

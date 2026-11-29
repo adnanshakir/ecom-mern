@@ -1,19 +1,28 @@
 import express from "express";
 import {
+  resolveImage,
   getAudienceCount,
   createNotification,
   cancelNotification,
   endTicker,
   listNotifications,
+  deleteNotification,
+  bulkDeleteNotifications,
 } from "../../controllers/adminNotificationController.js";
 import { authenticate } from "../../middleware/authenticate.middleware.js";
+import { authorize } from "../../middleware/authorize.middleware.js";
 
 const router = express.Router();
 
-router.get("/", authenticate, listNotifications);
-router.post("/", authenticate, createNotification);
-router.post("/audience-count", authenticate, getAudienceCount);
-router.patch("/:id/cancel", authenticate, cancelNotification);
-router.patch("/:id/end-ticker", authenticate, endTicker);
+router.use(authenticate, authorize("super_admin", "admin"));
+
+router.get("/", listNotifications);
+router.post("/", createNotification);
+router.delete("/", bulkDeleteNotifications);
+router.post("/audience-count", getAudienceCount);
+router.post("/resolve-image", resolveImage);
+router.patch("/:id/cancel", cancelNotification);
+router.patch("/:id/end-ticker", endTicker);
+router.delete("/:id", deleteNotification);
 
 export default router;

@@ -15,7 +15,9 @@ export function SendTab({ notif }) {
     manualTemplates,
     pickTemplate,
     vars,
+    varErrors,
     handleVarChange,
+    handleVarBlur,
     titleTpl,
     setTitleTpl,
     bodyTpl,
@@ -29,8 +31,14 @@ export function SendTab({ notif }) {
     startEditText,
     showMore,
     setShowMore,
+    imageMode,
+    setImageMode,
     imageUrl,
     setImageUrl,
+    autoImageLoading,
+    hideImageControl,
+    previewImageUrl,
+    showNoAutoPhoto,
     openScreen,
     setOpenScreen,
     customLink,
@@ -76,6 +84,9 @@ export function SendTab({ notif }) {
     isTitleTooLong,
     isBodyTooLong,
     isImageUrlInvalid,
+    isCustomLinkInvalid,
+    placeholdersRemaining,
+    isScheduleInvalid,
     canNext2,
     canSubmitSend,
     sendLoading,
@@ -95,7 +106,11 @@ export function SendTab({ notif }) {
             onClick={() => setStep(1)}
             className={cn(
               "cursor-pointer transition-colors",
-              step === 1 ? "text-primary font-semibold" : step > 1 ? "text-foreground hover:text-primary" : ""
+              step === 1
+                ? "text-primary font-semibold"
+                : step > 1
+                  ? "text-foreground hover:text-primary"
+                  : ""
             )}
           >
             1 Template
@@ -115,9 +130,7 @@ export function SendTab({ notif }) {
             2 Message
           </button>
           <span className="text-muted-foreground/40">›</span>
-          <span className={cn(step === 3 ? "text-primary font-semibold" : "")}>
-            3 Send
-          </span>
+          <span className={cn(step === 3 ? "text-primary font-semibold" : "")}>3 Send</span>
         </div>
 
         {/* STEP 1: PICK A TEMPLATE */}
@@ -137,7 +150,9 @@ export function SendTab({ notif }) {
             varNames={varNames}
             editText={editText}
             vars={vars}
+            varErrors={varErrors}
             handleVarChange={handleVarChange}
+            handleVarBlur={handleVarBlur}
             startEditText={startEditText}
             finalTitle={finalTitle}
             finalBody={finalBody}
@@ -147,11 +162,16 @@ export function SendTab({ notif }) {
             setBodyTpl={setBodyTpl}
             isTitleTooLong={isTitleTooLong}
             isBodyTooLong={isBodyTooLong}
+            placeholdersRemaining={placeholdersRemaining}
             showMore={showMore}
             setShowMore={setShowMore}
+            imageMode={imageMode}
+            setImageMode={setImageMode}
             imageUrl={imageUrl}
             setImageUrl={setImageUrl}
             isImageUrlInvalid={isImageUrlInvalid}
+            isCustomLinkInvalid={isCustomLinkInvalid}
+            hideImageControl={hideImageControl}
             openScreen={openScreen}
             setOpenScreen={setOpenScreen}
             productSearch={productSearch}
@@ -204,6 +224,7 @@ export function SendTab({ notif }) {
             minScheduledAt={minScheduledAt}
             scheduledAt={scheduledAt}
             setScheduledAt={setScheduledAt}
+            isScheduleInvalid={isScheduleInvalid}
             setStep={setStep}
             sendLoading={sendLoading}
             submitSend={submitSend}
@@ -216,17 +237,16 @@ export function SendTab({ notif }) {
       <div className="w-full lg:sticky lg:top-6">
         <NotificationPreviewCard
           channel={channel}
-          imageUrl={imageUrl}
+          imageUrl={previewImageUrl}
           previewTitle={previewTitle}
           previewBody={previewBody}
           showPersonalImagePlaceholder={
-            audienceType === "segment" &&
-            PERSONAL_IMAGE_SEGMENTS.includes(segment) &&
-            personalImage
+            audienceType === "segment" && PERSONAL_IMAGE_SEGMENTS.includes(segment) && personalImage
           }
+          autoImageLoading={autoImageLoading}
+          showNoAutoPhoto={showNoAutoPhoto}
         />
       </div>
     </div>
   );
 }
-
