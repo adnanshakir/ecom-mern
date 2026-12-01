@@ -6,7 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 
 import { getUsers, updateUser, deleteUser } from "@/services/admin/users";
 import { userUpdateSchema } from "@/schemas/admin/user";
-import { useConfirm } from "@/hooks/useConfirm";
+import { useConfirm } from "@/hooks/shared/useConfirm";
 import { useUrlFilters } from "@/hooks/admin/useUrlFilters";
 
 const DEFAULT_LIMIT = 20;
@@ -53,7 +53,8 @@ export function useUsers() {
   }, [filters]);
 
   useEffect(() => {
-    fetchUsers();
+    const timer = setTimeout(fetchUsers, 0);
+    return () => clearTimeout(timer);
   }, [fetchUsers]);
 
   const openEditDialog = (user) => {

@@ -2,7 +2,7 @@
 
 import { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { refreshOnce } from "@/services/createAuthApi";
+import { refreshOnce } from "@/services/shared/createAuthApi";
 
 export default function AdminRootLayout({ children }) {
   const dispatch = useDispatch();

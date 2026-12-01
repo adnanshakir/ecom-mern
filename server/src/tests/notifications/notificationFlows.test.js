@@ -26,8 +26,8 @@ const { default: ProductVariant } = await import("../../models/admin/productVari
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
 const { default: Cart } = await import("../../models/customer/cart.model.js");
 const { default: Wishlist } = await import("../../models/customer/wishlist.model.js");
-const { default: DeviceToken } = await import("../../models/DeviceToken.js");
-const { default: Notification } = await import("../../models/Notification.js");
+const { default: DeviceToken } = await import("../../models/customer/deviceToken.model.js");
+const { default: Notification } = await import("../../models/admin/notification.model.js");
 const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 
 let adminToken;

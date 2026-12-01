@@ -9,11 +9,12 @@ delete process.env.ENABLE_PUSH_STUB;
 const mockCtrl = createNotificationTestMocks();
 
 const { startNotificationScheduler } = await import("../../services/notificationService.js");
-const { default: Notification } = await import("../../models/Notification.js");
-const { default: NotificationTemplate } = await import("../../models/NotificationTemplate.js");
+const { default: Notification } = await import("../../models/admin/notification.model.js");
+const { default: NotificationTemplate } =
+  await import("../../models/admin/notificationTemplate.model.js");
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
 const { default: Cart } = await import("../../models/customer/cart.model.js");
-const { default: DeviceToken } = await import("../../models/DeviceToken.js");
+const { default: DeviceToken } = await import("../../models/customer/deviceToken.model.js");
 const { default: Category } = await import("../../models/admin/category.model.js");
 const { default: Brand } = await import("../../models/admin/brand.model.js");
 const { default: Product } = await import("../../models/admin/product.model.js");

@@ -5,7 +5,7 @@ import Wishlist from "../models/customer/wishlist.model.js";
 import Order from "../models/customer/order.model.js";
 import Category from "../models/admin/category.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
-import DeviceToken from "../models/DeviceToken.js";
+import DeviceToken from "../models/customer/deviceToken.model.js";
 
 const getEffectivePrice = (v) =>
   typeof v?.salePrice === "number" && v.salePrice > 0 ? v.salePrice : (v?.price ?? 0);

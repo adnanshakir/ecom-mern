@@ -20,7 +20,7 @@
       "src/services/notificationService.js",
       "src/services/notificationTriggers.js",
       "src/services/notificationAudience.js",
-      "src/controllers/adminNotificationController.js"
+      "src/controllers/admin/notification.controller.js"
     ],
     "coverageThreshold": {
       "src/services/notificationService.js": {
@@ -35,7 +35,7 @@
         "lines": 90,
         "branches": 85
       },
-      "src/controllers/adminNotificationController.js": {
+      "src/controllers/admin/notification.controller.js": {
         "lines": 90,
         "branches": 85
       }

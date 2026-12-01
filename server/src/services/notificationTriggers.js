@@ -1,7 +1,7 @@
 import Wishlist from "../models/customer/wishlist.model.js";
 import Cart from "../models/customer/cart.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
-import NotificationTemplate from "../models/NotificationTemplate.js";
+import NotificationTemplate from "../models/admin/notificationTemplate.model.js";
 import {
   sendTemplateToCustomer,
   fill,

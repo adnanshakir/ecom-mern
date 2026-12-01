@@ -6,10 +6,7 @@ import app from "../app.js";
 import User from "../models/admin/user.model.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
-import {
-  createTestCustomerAuth,
-  getTestCustomerAuthHandler,
-} from "../config/customerAuth.test.config.js";
+import { createTestCustomerAuth, getTestCustomerAuthHandler } from "./customerAuth.helper.js";
 import { normalizePhoneNumber } from "../utils/phoneUtils.js";
 
 let testApp;

@@ -1,4 +1,4 @@
-import NotificationTemplate from "../models/NotificationTemplate.js";
+import NotificationTemplate from "../models/admin/notificationTemplate.model.js";
 
 const TEMPLATES = [
   {

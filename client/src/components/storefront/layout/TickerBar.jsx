@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import api from "@/lib/customerApi";
+import api from "@/services/storefront/publicApi";
 
 const SPEED = 60; // pixels per second
 let dismissedThisLoad = false; // module scope, outside the component

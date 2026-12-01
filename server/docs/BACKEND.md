@@ -40,7 +40,6 @@ server/
 │   ├── config/
 │   │   ├── config.js         # Environment variable loading + validation (fails fast)
 │   │   ├── customerAuth.js   # Better Auth factory + handler (phone OTP + email OTP)
-│   │   ├── customerAuth.test.config.js  # Isolated auth config for tests
 │   │   ├── db.js             # Mongoose connection helper
 │   │   └── otpHelper.js      # Shared OTP verification logic (master OTP support)
 │   ├── controllers/
@@ -83,8 +82,9 @@ server/
 │   │   └── token.js                  # JWT sign / verify helpers
 │   ├── scripts/
 │   │   ├── seedAdmin.js      # Seeds the first super_admin user
-│   │   └── test_boot.js      # Minimal server boot for sanity checks
+│   │   └── verifyBoot.js     # Minimal server boot for sanity checks
 │   ├── tests/                # Jest integration tests (run against in-memory MongoDB)
+│   │   └── customerAuth.helper.js  # Isolated auth config for tests
 │   └── uploads/
 │       └── product_template.csv  # Reference CSV template for bulk import
 ```

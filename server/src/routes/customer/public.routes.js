@@ -10,7 +10,7 @@ import {
   getProductReviews,
   getReviewSummary,
 } from "../../controllers/customer/review.controller.js";
-import { activeTicker } from "../../controllers/publicTicker.controller.js";
+import { activeTicker } from "../../controllers/customer/publicTicker.controller.js";
 
 const router = express.Router();
 

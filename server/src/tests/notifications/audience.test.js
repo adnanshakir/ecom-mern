@@ -18,7 +18,7 @@ const { default: CustomerProfile } = await import("../../models/customer/custome
 const { default: Cart } = await import("../../models/customer/cart.model.js");
 const { default: Wishlist } = await import("../../models/customer/wishlist.model.js");
 const { default: Order } = await import("../../models/customer/order.model.js");
-const { default: DeviceToken } = await import("../../models/DeviceToken.js");
+const { default: DeviceToken } = await import("../../models/customer/deviceToken.model.js");
 
 beforeAll(async () => {
   await connectTestDB();

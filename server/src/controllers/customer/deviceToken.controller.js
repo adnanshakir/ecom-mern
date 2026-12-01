@@ -1,4 +1,4 @@
-import DeviceToken from "../../models/DeviceToken.js";
+import DeviceToken from "../../models/customer/deviceToken.model.js";
 
 export const registerDevice = async (req, res) => {
   try {

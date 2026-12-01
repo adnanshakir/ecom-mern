@@ -11,9 +11,9 @@ const mockCtrl = createNotificationTestMocks();
 
 const { default: app } = await import("../../app.js");
 const { createCustomerAuth } = await import("../../config/customerAuth.js");
-const { default: Notification } = await import("../../models/Notification.js");
+const { default: Notification } = await import("../../models/admin/notification.model.js");
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
-const { default: DeviceToken } = await import("../../models/DeviceToken.js");
+const { default: DeviceToken } = await import("../../models/customer/deviceToken.model.js");
 
 beforeAll(async () => {
   await connectTestDB();

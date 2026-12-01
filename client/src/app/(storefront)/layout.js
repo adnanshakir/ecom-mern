@@ -1,6 +1,6 @@
 import { ThemeProvider } from "@/components/theme-provider";
 import { StorefrontChrome } from "@/components/storefront/layout/StorefrontChrome";
-import TickerBar from "@/components/storefront/TickerBar";
+import TickerBar from "@/components/storefront/layout/TickerBar";
 
 export default function StorefrontLayout({ children }) {
   return (
