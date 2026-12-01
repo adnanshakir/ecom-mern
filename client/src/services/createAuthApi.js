@@ -1,11 +1,30 @@
 import axios from "axios";
 import { getApiBaseUrl } from "@/lib/apiBaseUrl";
 
+const NO_REFRESH = ["/auth/refresh", "/auth/login", "/auth/logout"];
+
+// One in-flight refresh PER auth slice, so admin and customer never share or trigger each other's refresh.
+const inflightByKey = {};
+const refreshShared = (key, dispatch, refreshThunk) => {
+  if (!inflightByKey[key]) {
+    inflightByKey[key] = Promise.resolve(dispatch(refreshThunk())).finally(() => {
+      inflightByKey[key] = null;
+    });
+  }
+  return inflightByKey[key];
+};
+
+// Admin-only helper for the AdminRootLayout bootstrap. Uses the same key as the admin axios
+// instance so bootstrap and interceptor share one request.
+export const refreshOnce = (dispatch) =>
+  import("@/redux/slices/authSlice").then(({ refreshAccessToken }) =>
+    refreshShared("auth", dispatch, refreshAccessToken)
+  );
+
 /**
  * Factory that creates an authenticated Axios instance with:
  *   - Automatic Bearer token injection from Redux state
- *   - Silent 401 → refresh → retry interceptor
- *   - Concurrent-request queuing during refresh
+ *   - Silent 401 → shared refreshOnce → retry interceptor
  *
  * @param {Object} options
  * @param {string} options.stateKey           Redux state slice key (e.g. "auth" | "customerAuth")
@@ -15,11 +34,7 @@ import { getApiBaseUrl } from "@/lib/apiBaseUrl";
  *   Uses a callback instead of a static import path so the bundler can
  *   resolve the dynamic import correctly (avoids circular deps).
  */
-export function createAuthenticatedApi({
-  stateKey,
-  refreshUrlFragment,
-  loadAuth,
-}) {
+export function createAuthenticatedApi({ stateKey, refreshUrlFragment, loadAuth }) {
   let store;
 
   const injectStore = (_store) => {
@@ -49,71 +64,34 @@ export function createAuthenticatedApi({
     return config;
   });
 
-  let isRefreshing = false;
-  let pendingQueue = [];
-
-  const processQueue = (error, token = null) => {
-    pendingQueue.forEach(({ resolve, reject }) => {
-      if (error) reject(error);
-      else resolve(token);
-    });
-    pendingQueue = [];
-  };
-
-  // On a 401, try a single silent refresh (using the httpOnly cookie) and
-  // retry the original request once. Concurrent 401s share one refresh call.
+  // On a 401, coalesce onto this slice's shared refresh call and retry the original request once.
   api.interceptors.response.use(
     (response) => response,
     async (error) => {
-      const originalRequest = error.config;
+      const original = error.config;
+      const url = original?.url || "";
+      const skipRefresh =
+        NO_REFRESH.some((p) => url.includes(p)) ||
+        (refreshUrlFragment && url.includes(refreshUrlFragment));
 
-      if (
-        error.response?.status !== 401 ||
-        originalRequest._retry ||
-        originalRequest.url?.includes(refreshUrlFragment)
-      ) {
-        return Promise.reject(error);
-      }
-
-      if (isRefreshing) {
-        return new Promise((resolve, reject) => {
-          pendingQueue.push({ resolve, reject });
-        })
-          .then((token) => {
-            setAuthHeader(originalRequest.headers, token);
-            return api(originalRequest);
-          })
-          .catch((err) => Promise.reject(err));
-      }
-
-      originalRequest._retry = true;
-      isRefreshing = true;
-
-      try {
+      if (error.response?.status === 401 && !original?._retry && !skipRefresh) {
+        original._retry = true;
         const { refreshThunk, logoutAction } = await loadAuth();
-        const result = await store.dispatch(refreshThunk());
+        const result = await refreshShared(stateKey, store.dispatch, refreshThunk);
 
-        if (refreshThunk.rejected.match(result)) {
-          // Only force client logout if the refresh returned 401 (unauthorized).
-          // If it was a temporary 429 rate limit or network issue, don't destroy session state.
-          if (result.payload?.status === 401 || result.meta?.rejectedWithValue) {
-            store.dispatch(logoutAction());
-          }
-          processQueue(error, null);
-          return Promise.reject(error);
+        if (refreshThunk.fulfilled.match(result)) {
+          setAuthHeader(original.headers, result.payload.accessToken);
+          return api(original);
         }
 
-        const newToken = result.payload.accessToken;
-        processQueue(null, newToken);
-        setAuthHeader(originalRequest.headers, newToken);
-        return api(originalRequest);
-      } catch (refreshError) {
-        processQueue(refreshError, null);
-        return Promise.reject(refreshError);
-      } finally {
-        isRefreshing = false;
+        // Only a real 401 from refresh means the session is gone. 429/5xx/network must not log out.
+        if (result.payload?.status === 401) {
+          store.dispatch(logoutAction());
+        }
       }
-    },
+
+      return Promise.reject(error);
+    }
   );
 
   return { api, injectStore };

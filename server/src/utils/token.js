@@ -18,3 +18,6 @@ export const generateAccessToken = (user) => {
 export const generateRefreshToken = () => {
   return crypto.randomBytes(40).toString("hex");
 };
+
+// Hash refresh tokens with SHA-256 before storing or querying in MongoDB so a DB leak cannot hijack active sessions.
+export const hashToken = (raw) => crypto.createHash("sha256").update(raw).digest("hex");

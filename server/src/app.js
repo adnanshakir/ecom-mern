@@ -104,6 +104,11 @@ app.get("/health", (req, res) => {
   });
 });
 
+// TEMP-REMOVE: inspect req.ip / proxy forwarding headers in deployed environment
+app.get("/api/debug-ip", (req, res) => {
+  res.json({ ip: req.ip, ips: req.ips, xff: req.headers["x-forwarded-for"] });
+});
+
 // ---- Admin routes ----
 app.use("/api/auth", authRoutes);
 app.use("/api/brands", brandRoutes);

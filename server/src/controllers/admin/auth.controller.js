@@ -1,12 +1,27 @@
 import User from "../../models/admin/user.model.js";
 import RefreshToken from "../../models/admin/refreshToken.model.js";
-import { generateAccessToken, generateRefreshToken, getRefreshTokenExpiryDate } from "../../utils/token.js";
+import {
+  generateAccessToken,
+  generateRefreshToken,
+  getRefreshTokenExpiryDate,
+  hashToken,
+} from "../../utils/token.js";
 import ApiError from "../../utils/apiError.js";
 import { config } from "../../config/config.js";
 
 const ADMIN_COOKIE_NAME = "refreshToken";
+const REFRESH_GRACE_MS = 10_000; // only covers duplicate refreshes from the same browser (two tabs, StrictMode)
 
+const getClearCookieOptions = () => {
+  const { httpOnly, secure, sameSite, path } = config.cookieOptions;
+  return { httpOnly, secure, sameSite, path };
+};
 
+// Every 401 from refresh clears the dead cookie, with the same attributes it was set with
+const rejectSession = (res, code, message = "Session ended") => {
+  res.clearCookie(ADMIN_COOKIE_NAME, getClearCookieOptions());
+  throw new ApiError(401, message, code);
+};
 
 // ---------------- REGISTER (Super Admin only) ----------------
 export const register = async (req, res, next) => {
@@ -45,15 +60,25 @@ export const login = async (req, res, next) => {
     const accessToken = generateAccessToken(user);
     const refreshToken = generateRefreshToken();
 
-    // Revoke all previous active tokens for this user before issuing a new one.
-    // This prevents stale cookies from other sessions from breaking future refreshes.
-    await RefreshToken.updateMany({ user: user._id, revoked: false }, { revoked: true });
+    // Revoke all previous active tokens for this user before issuing a new one
+    // so only one active admin session exists per user across devices.
+    await RefreshToken.updateMany(
+      { user: user._id, revoked: false },
+      { $set: { revoked: true, revokedReason: "replaced", revokedAt: new Date() } }
+    );
 
-    await RefreshToken.create({
-      user: user._id,
-      token: refreshToken,
-      expiresAt: getRefreshTokenExpiryDate(),
-    });
+    try {
+      await RefreshToken.create({
+        user: user._id,
+        token: hashToken(refreshToken),
+        expiresAt: getRefreshTokenExpiryDate(),
+      });
+    } catch (err) {
+      if (err.code === 11000) {
+        throw new ApiError(409, "Another login is in progress. Please try again.");
+      }
+      throw err;
+    }
 
     user.lastLogin = new Date();
     await user.save();
@@ -76,82 +101,95 @@ export const login = async (req, res, next) => {
 // ---------------- LOGOUT ----------------
 export const logout = async (req, res, next) => {
   try {
-    const rawToken = req.cookies[ADMIN_COOKIE_NAME];
+    const rawToken = req.cookies?.[ADMIN_COOKIE_NAME];
 
     if (rawToken) {
-      await RefreshToken.findOneAndUpdate({ token: rawToken }, { revoked: true });
+      await RefreshToken.findOneAndUpdate(
+        { token: hashToken(rawToken), revoked: false },
+        { $set: { revoked: true, revokedReason: "logout", revokedAt: new Date() } }
+      );
     }
 
-    res.clearCookie(ADMIN_COOKIE_NAME);
+    res.clearCookie(ADMIN_COOKIE_NAME, getClearCookieOptions());
     res.status(200).json({ success: true, message: "Logged out successfully" });
   } catch (err) {
     next(err);
   }
 };
 
-const REFRESH_ROTATION_GRACE_PERIOD_MS = 30 * 1000; // 30 seconds
-
 // ---------------- REFRESH ----------------
 export const refresh = async (req, res, next) => {
   try {
-    const rawToken = req.cookies[ADMIN_COOKIE_NAME];
-    if (!rawToken) throw new ApiError(401, "No refresh token provided");
+    const raw = req.cookies?.[ADMIN_COOKIE_NAME];
+    if (!raw) return rejectSession(res, "SESSION_INVALID");
 
-    const storedToken = await RefreshToken.findOne({ token: rawToken });
-    if (!storedToken) {
-      throw new ApiError(401, "Invalid refresh token");
+    const stored = await RefreshToken.findOne({ token: hashToken(raw) });
+    if (!stored || stored.expiresAt <= new Date()) {
+      return rejectSession(res, "SESSION_INVALID");
     }
 
-    // Grace Period Handling for Token Rotation:
-    // If the presented token was revoked within the last 30 seconds, it's likely a race condition
-    // caused by concurrent requests sent before the browser updated its cookie jar.
-    if (storedToken.revoked) {
-      const isWithinGracePeriod =
-        storedToken.updatedAt &&
-        Date.now() - new Date(storedToken.updatedAt).getTime() < REFRESH_ROTATION_GRACE_PERIOD_MS;
+    // Atomic claim: only one concurrent request can win
+    const claimed = await RefreshToken.findOneAndUpdate(
+      { _id: stored._id, revoked: false },
+      { $set: { revoked: true, revokedReason: "rotated", revokedAt: new Date() } }
+    );
 
-      if (isWithinGracePeriod) {
-        const activeToken = await RefreshToken.findOne({
-          user: storedToken.user,
-          revoked: false,
-          expiresAt: { $gt: new Date() },
-        }).sort({ createdAt: -1 });
+    if (!claimed) {
+      const fresh = await RefreshToken.findById(stored._id);
+      // Grace ONLY for a token that was just rotated. A "replaced" or "logout" token
+      // must never get grace, otherwise a kicked-out device stays logged in.
+      const inGrace =
+        fresh?.revokedReason === "rotated" &&
+        fresh.revokedAt &&
+        Date.now() - fresh.revokedAt.getTime() < REFRESH_GRACE_MS;
 
-        if (activeToken) {
-          const user = await User.findById(storedToken.user);
-          if (user && user.isActive) {
-            const newAccessToken = generateAccessToken(user);
-            return res.status(200).json({
-              success: true,
-              data: { accessToken: newAccessToken },
-            });
-          }
-        }
+      if (!inGrace) {
+        return rejectSession(
+          res,
+          fresh?.revokedReason === "replaced" ? "SESSION_REPLACED" : "SESSION_INVALID"
+        );
       }
 
-      throw new ApiError(401, "Invalid or revoked refresh token");
+      // A newer login may land inside the grace window; a rotated token must not outlive a session replacement.
+      const replacedSince = await RefreshToken.exists({
+        user: stored.user,
+        revokedReason: "replaced",
+        revokedAt: { $gte: fresh.revokedAt },
+      });
+      if (replacedSince) return rejectSession(res, "SESSION_REPLACED");
+
+      const user = await User.findById(stored.user);
+      if (!user || !user.isActive) {
+        return rejectSession(res, "SESSION_INVALID");
+      }
+
+      // In grace: return a NEW ACCESS TOKEN ONLY without overwriting the cookie
+      // that the winning request already updated.
+      const newAccessToken = generateAccessToken(user);
+      return res.status(200).json({
+        success: true,
+        data: { accessToken: newAccessToken },
+      });
     }
 
-    if (storedToken.expiresAt < new Date()) {
-      throw new ApiError(401, "Refresh token expired, please log in again");
-    }
-
-    const user = await User.findById(storedToken.user);
+    const user = await User.findById(claimed.user);
     if (!user || !user.isActive) {
-      throw new ApiError(401, "User not found or inactive");
+      return rejectSession(res, "SESSION_INVALID");
     }
-
-    // Rotate the refresh token: revoke the old one and issue a brand new one.
-    // Without rotation, a revoked or leaked token permanently breaks the session.
-    storedToken.revoked = true;
-    await storedToken.save();
 
     const newRefreshToken = generateRefreshToken();
-    await RefreshToken.create({
-      user: user._id,
-      token: newRefreshToken,
-      expiresAt: getRefreshTokenExpiryDate(),
-    });
+    try {
+      await RefreshToken.create({
+        user: user._id,
+        token: hashToken(newRefreshToken),
+        expiresAt: getRefreshTokenExpiryDate(),
+      });
+    } catch (err) {
+      if (err.code === 11000) {
+        return rejectSession(res, "SESSION_REPLACED");
+      }
+      throw err;
+    }
 
     res.cookie(ADMIN_COOKIE_NAME, newRefreshToken, config.cookieOptions);
 

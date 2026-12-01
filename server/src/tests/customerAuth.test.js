@@ -2,6 +2,9 @@ import { jest, describe, it, expect, beforeAll, afterEach, afterAll } from "@jes
 import request from "supertest";
 import express from "express";
 import mongoose from "mongoose";
+import app from "../app.js";
+import User from "../models/admin/user.model.js";
+import { createCustomerAuth } from "../config/customerAuth.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
 import {
   createTestCustomerAuth,
@@ -604,5 +607,197 @@ describe("Customer Auth - Atomic Failed OTP Attempts & Attempt Limits", () => {
     const db = mongoose.connection.db;
     const doc = await db.collection("customerVerification").findOne({ identifier: testPhone });
     expect(doc).toBeNull();
+  });
+
+  it("rejects an expired OTP", async () => {
+    const testPhone = "+919876548888";
+    const sendRes = await request(testApp)
+      .post("/api/v1/customers/auth/phone-number/send-otp")
+      .set("Origin", "http://localhost:3000")
+      .send({ phoneNumber: testPhone });
+    expect(sendRes.status).toBe(200);
+
+    const code = await getCapturedOTP(testPhone);
+    expect(code).toBeTruthy();
+
+    const db = mongoose.connection.db;
+    await db
+      .collection("customerVerification")
+      .updateOne({ identifier: testPhone }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+
+    const verifyRes = await request(testApp)
+      .post("/api/v1/customers/auth/phone-number/verify")
+      .set("Origin", "http://localhost:3000")
+      .send({ phoneNumber: testPhone, code });
+
+    expect(verifyRes.status).toBeGreaterThanOrEqual(400);
+    expect(verifyRes.headers["set-cookie"]).toBeUndefined();
+  });
+});
+
+describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-Auth Isolation, and Rate Limiting", () => {
+  const origAllow = process.env.ALLOW_MASTER_OTP;
+  const origCode = process.env.MASTER_OTP_CODE;
+
+  beforeAll(async () => {
+    await createCustomerAuth();
+  });
+
+  afterEach(() => {
+    if (origAllow !== undefined) process.env.ALLOW_MASTER_OTP = origAllow;
+    else delete process.env.ALLOW_MASTER_OTP;
+    if (origCode !== undefined) process.env.MASTER_OTP_CODE = origCode;
+    else delete process.env.MASTER_OTP_CODE;
+  });
+
+  it("send OTP succeeds and logs OTP to console", async () => {
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const res = await request(testApp)
+        .post("/api/v1/customers/auth/phone-number/send-otp")
+        .set("Origin", "http://localhost:3000")
+        .send({ phoneNumber: "+919876500001" });
+
+      expect(res.status).toBe(200);
+      expect(logSpy.mock.calls.some((args) => String(args[0]).includes("[TEST OTP]"))).toBe(true);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("verifies with env-configured master OTP 99999, creates customer, and sets session cookie", async () => {
+    process.env.ALLOW_MASTER_OTP = "true";
+    process.env.MASTER_OTP_CODE = "99999";
+
+    const masterPhone = "+919988770000";
+    const verifyRes = await request(testApp)
+      .post("/api/v1/customers/auth/phone-number/verify")
+      .set("Origin", "http://localhost:3000")
+      .send({ phoneNumber: masterPhone, code: "99999" });
+
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.user).toBeDefined();
+    expect(verifyRes.body.user.phoneNumber).toBe(masterPhone);
+    expect(verifyRes.headers["set-cookie"]).toBeDefined();
+    expect(verifyRes.headers["set-cookie"].some((c) => c.includes("session_token="))).toBe(true);
+  });
+
+  it("rejects wrong OTP and sets no session cookie", async () => {
+    const phone = "+919876500002";
+    const sendRes = await request(testApp)
+      .post("/api/v1/customers/auth/phone-number/send-otp")
+      .set("Origin", "http://localhost:3000")
+      .send({ phoneNumber: phone });
+    expect(sendRes.status).toBe(200);
+
+    const realCode = await getCapturedOTP(phone);
+    const wrongCode = realCode === "111111" ? "222222" : "111111";
+
+    const verifyRes = await request(testApp)
+      .post("/api/v1/customers/auth/phone-number/verify")
+      .set("Origin", "http://localhost:3000")
+      .send({ phoneNumber: phone, code: wrongCode });
+
+    expect(verifyRes.status).toBeGreaterThanOrEqual(400);
+    expect(verifyRes.headers["set-cookie"]).toBeUndefined();
+  });
+
+  it("get-session returns customer with valid cookie, and returns null after sign-out", async () => {
+    const { verifyRes } = await phoneSignUp(testApp, "+919876500003");
+    expect(verifyRes.status).toBe(200);
+    const cookies = verifyRes.headers["set-cookie"];
+    expect(cookies).toBeDefined();
+
+    const sessionRes = await request(testApp)
+      .get("/api/v1/customers/auth/get-session")
+      .set("Cookie", cookies);
+    expect(sessionRes.status).toBe(200);
+    expect(sessionRes.body.user).toBeDefined();
+    expect(sessionRes.body.user.phoneNumber).toBe("+919876500003");
+
+    const signOutRes = await request(testApp)
+      .post("/api/v1/customers/auth/sign-out")
+      .set("Origin", "http://localhost:3000")
+      .set("Cookie", cookies);
+    expect(signOutRes.status).toBe(200);
+
+    const afterSignOut = await request(testApp)
+      .get("/api/v1/customers/auth/get-session")
+      .set("Cookie", cookies);
+    expect(afterSignOut.status).toBe(200);
+    expect(afterSignOut.body).toBeNull();
+  });
+
+  it("enforces protected customer route 401 and cross-auth isolation between customer and admin", async () => {
+    // Unauthenticated customer-protected route -> 401
+    const unauthCustomer = await request(app).get("/api/customers/profile");
+    expect(unauthCustomer.status).toBe(401);
+
+    // Create a real customer session via app's BetterAuth instance
+    const custPhone = "+919876500004";
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    let custCookies;
+    try {
+      await request(app)
+        .post("/api/v1/customers/auth/phone-number/send-otp")
+        .set("Origin", "http://localhost:3000")
+        .send({ phoneNumber: custPhone });
+      const otp = await getCapturedOTP(custPhone);
+      const custVerify = await request(app)
+        .post("/api/v1/customers/auth/phone-number/verify")
+        .set("Origin", "http://localhost:3000")
+        .send({ phoneNumber: custPhone, code: otp });
+      expect(custVerify.status).toBe(200);
+      custCookies = custVerify.headers["set-cookie"];
+    } finally {
+      logSpy.mockRestore();
+    }
+
+    // Create and log in an admin user
+    await User.create({
+      name: "Isolation Admin",
+      email: "isolation-admin@test.com",
+      password: "Test1234!",
+      role: "super_admin",
+    });
+    const adminLogin = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "isolation-admin@test.com", password: "Test1234!" });
+    expect(adminLogin.status).toBe(200);
+    const adminToken = adminLogin.body.data.accessToken;
+
+    // Customer session cannot access admin route
+    const custToAdmin = await request(app).get("/api/users/me").set("Cookie", custCookies);
+    expect(custToAdmin.status).toBe(401);
+
+    // Admin accessToken cannot access customer-protected route
+    const adminToCust = await request(app)
+      .get("/api/customers/profile")
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(adminToCust.status).toBe(401);
+  });
+
+  it("rate limits customer send-otp after 10 requests in non-test environments", async () => {
+    const origNodeEnv = process.env.NODE_ENV;
+    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      process.env.NODE_ENV = "development";
+      for (let i = 0; i < 10; i++) {
+        const res = await request(app)
+          .post("/api/v1/customers/auth/phone-number/send-otp")
+          .set("Origin", "http://localhost:3000")
+          .send({ phoneNumber: "+919876500005" });
+        expect(res.status).toBe(200);
+      }
+
+      const limitedRes = await request(app)
+        .post("/api/v1/customers/auth/phone-number/send-otp")
+        .set("Origin", "http://localhost:3000")
+        .send({ phoneNumber: "+919876500005" });
+      expect(limitedRes.status).toBe(429);
+    } finally {
+      process.env.NODE_ENV = origNodeEnv;
+      logSpy.mockRestore();
+    }
   });
 });
