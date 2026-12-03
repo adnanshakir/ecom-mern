@@ -4,9 +4,14 @@ import { useState, useEffect, useCallback } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
-import { getVariants, createVariant, updateVariant, deleteVariant } from "@/services/admin/variants";
+import {
+  getVariants,
+  createVariant,
+  updateVariant,
+  deleteVariant,
+} from "@/services/admin/variants";
 import { variantSchema } from "@/schemas/admin/product";
-import { useConfirm } from "@/hooks/useConfirm";
+import { useConfirm } from "@/hooks/shared/useConfirm";
 import { cleanVariantPayload } from "@/lib/productSanitizers";
 
 const EMPTY_VARIANT = { sku: "", price: "", stock: "", salePrice: "", costPrice: "", barcode: "" };
@@ -39,7 +44,8 @@ export function useProductVariants(productId) {
   }, [productId]);
 
   useEffect(() => {
-    fetchVariants();
+    const timer = setTimeout(fetchVariants, 0);
+    return () => clearTimeout(timer);
   }, [fetchVariants]);
 
   const openCreateDialog = () => {

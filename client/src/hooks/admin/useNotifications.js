@@ -15,7 +15,7 @@ import {
   createTemplate,
   updateTemplate,
   deleteTemplate,
-} from "@/services/adminNotificationService";
+} from "@/services/admin/notifications";
 import { getProducts } from "@/services/admin/products";
 import { getCategories } from "@/services/admin/categories";
 import {
@@ -32,7 +32,7 @@ import {
   sanitizeVarValue,
   validateVarValue,
 } from "@/lib/notificationTpl";
-import { useConfirm } from "@/hooks/useConfirm";
+import { useConfirm } from "@/hooks/shared/useConfirm";
 
 export function useNotifications() {
   const [activeTab, setActiveTab] = useState("send");

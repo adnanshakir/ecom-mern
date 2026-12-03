@@ -7,9 +7,9 @@ import { toNodeHandler } from "better-auth/node";
 import { APIError } from "better-auth/api";
 import mongoose from "mongoose";
 
-import { config } from "./config.js";
-import { ALLOWED_ATTEMPTS } from "./customerAuth.js";
-import { handleEmailMasterOtp, verifyOTP } from "./otpHelper.js";
+import { config } from "../config/config.js";
+import { ALLOWED_ATTEMPTS } from "../config/customerAuth.js";
+import { handleEmailMasterOtp, verifyOTP } from "../config/otpHelper.js";
 import { isMasterOtpMatch } from "../utils/masterOtp.js";
 import { normalizePhoneNumber } from "../utils/phoneUtils.js";
 import { setSessionCookie } from "better-auth/cookies";

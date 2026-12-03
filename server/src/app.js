@@ -30,7 +30,7 @@ import customerImageRoutes from "./routes/customer/customerImage.routes.js";
 import profileRoutes from "./routes/customer/profile.routes.js";
 import paymentRoutes from "./routes/customer/payment.routes.js";
 import deviceRoutes from "./routes/customer/device.routes.js";
-import { activeTicker } from "./controllers/publicTicker.controller.js";
+import { activeTicker } from "./controllers/customer/publicTicker.controller.js";
 
 import { errorHandler, notFound } from "./middleware/error.middleware.js";
 
@@ -102,6 +102,11 @@ app.get("/health", (req, res) => {
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
   });
+});
+
+// TEMP-REMOVE: inspect req.ip / proxy forwarding headers in deployed environment
+app.get("/api/debug-ip", (req, res) => {
+  res.json({ ip: req.ip, ips: req.ips, xff: req.headers["x-forwarded-for"] });
 });
 
 // ---- Admin routes ----

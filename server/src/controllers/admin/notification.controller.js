@@ -1,9 +1,9 @@
 import mongoose from "mongoose";
-import Notification from "../models/Notification.js";
-import NotificationTemplate from "../models/NotificationTemplate.js";
-import DeviceToken from "../models/DeviceToken.js";
-import { dispatch, resolveAutoImage } from "../services/notificationService.js";
-import { resolveAudience, countAudience } from "../services/notificationAudience.js";
+import Notification from "../../models/admin/notification.model.js";
+import NotificationTemplate from "../../models/admin/notificationTemplate.model.js";
+import DeviceToken from "../../models/customer/deviceToken.model.js";
+import { dispatch, resolveAutoImage } from "../../services/notificationService.js";
+import { resolveAudience, countAudience } from "../../services/notificationAudience.js";
 
 const VALID_TYPES = [
   "sale",

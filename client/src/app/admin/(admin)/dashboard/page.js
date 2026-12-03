@@ -17,7 +17,7 @@ import {
 import { useDashboard } from "@/hooks/admin/useDashboard";
 import KpiCard from "@/components/admin/dashboard/KpiCard";
 import SectionCard from "@/components/admin/dashboard/SectionCard";
-import StatusBadge from "@/components/admin/StatusBadge";
+import StatusBadge from "@/components/admin/orders/StatusBadge";
 import { LowStockCard } from "@/components/admin/dashboard/LowStockCard";
 import { ActivityCard } from "@/components/admin/dashboard/ActivityCard";
 import { DashboardSkeleton } from "@/components/admin/dashboard/DashboardSkeleton";
@@ -206,9 +206,7 @@ export default function DashboardPage() {
                     </td>
                     <td className="py-2.5 px-3 hidden sm:table-cell">
                       <span className="truncate text-foreground block max-w-[140px] md:max-w-[200px]">
-                        {order.customer?.name ||
-                          order.shippingAddress?.fullName ||
-                          "Customer"}
+                        {order.customer?.name || order.shippingAddress?.fullName || "Customer"}
                       </span>
                     </td>
                     <td className="py-2.5 px-3 text-right tabular-nums font-medium text-foreground">
@@ -248,10 +246,7 @@ export default function DashboardPage() {
 
       {/* 4. Below, two cards side by side on lg (stacked on mobile) */}
       <div className="grid gap-4 lg:grid-cols-2">
-        <LowStockCard
-          items={stats?.lowStock?.items}
-          count={stats?.lowStock?.count}
-        />
+        <LowStockCard items={stats?.lowStock?.items} count={stats?.lowStock?.count} />
         <ActivityCard items={stats?.latestActivity} />
       </div>
 

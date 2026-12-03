@@ -6,12 +6,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useDispatch, useSelector } from "react-redux";
 import { useRouter } from "next/navigation";
 import { loginSchema, registerSchema } from "@/schemas/admin/auth";
-import {
-  login,
-  logout,
-  registerUser,
-  clearRegisterStatus,
-} from "@/redux/slices/authSlice";
+import { getSafeAdminRedirectUrl } from "@/lib/redirect";
+import { login, logout, registerUser, clearRegisterStatus } from "@/redux/slices/authSlice";
 
 export function useAuth() {
   const dispatch = useDispatch();
@@ -39,7 +35,11 @@ export function useAuth() {
     const result = await dispatch(login(values));
 
     if (login.fulfilled.match(result)) {
-      router.push("/admin/dashboard");
+      const from =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("from")
+          : null;
+      router.push(getSafeAdminRedirectUrl(from));
     } else {
       setServerError(result.payload || "Unable to log in");
     }

@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { getImportJobs, rollbackImport } from "@/services/admin/csvImport";
-import { useConfirm } from "@/hooks/useConfirm";
+import { useConfirm } from "@/hooks/shared/useConfirm";
 
 export function useRecentImports() {
   const [jobs, setJobs] = useState([]);
@@ -19,7 +19,8 @@ export function useRecentImports() {
   }, []);
 
   useEffect(() => {
-    fetchJobs();
+    const timer = setTimeout(fetchJobs, 0);
+    return () => clearTimeout(timer);
   }, [fetchJobs]);
 
   const { confirmState, requestConfirm, handleConfirm, handleCancel } = useConfirm();
@@ -42,5 +43,15 @@ export function useRecentImports() {
     });
   };
 
-  return { jobs, loading, error, rollingBackId, rollback, fetchJobs, confirmState, handleConfirm, handleCancel };
+  return {
+    jobs,
+    loading,
+    error,
+    rollingBackId,
+    rollback,
+    fetchJobs,
+    confirmState,
+    handleConfirm,
+    handleCancel,
+  };
 }

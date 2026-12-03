@@ -8,7 +8,7 @@ import {
   listNotifications,
   deleteNotification,
   bulkDeleteNotifications,
-} from "../../controllers/adminNotificationController.js";
+} from "../../controllers/admin/notification.controller.js";
 import { authenticate } from "../../middleware/authenticate.middleware.js";
 import { authorize } from "../../middleware/authorize.middleware.js";
 

@@ -11,8 +11,8 @@ const mockCtrl = createNotificationTestMocks();
 const { sendToCustomer, sendPersonalBatch, applyCooldown, filterAllowed, sendToTopic } =
   await import("../../services/notificationService.js");
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
-const { default: DeviceToken } = await import("../../models/DeviceToken.js");
-const { default: NotificationLog } = await import("../../models/NotificationLog.js");
+const { default: DeviceToken } = await import("../../models/customer/deviceToken.model.js");
+const { default: NotificationLog } = await import("../../models/admin/notificationLog.model.js");
 
 beforeAll(async () => {
   await connectTestDB();

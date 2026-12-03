@@ -1,8 +1,13 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { getProducts, deleteProduct, bulkUpdateProducts, bulkDeleteProducts } from "@/services/admin/products";
-import { useConfirm } from "@/hooks/useConfirm";
+import {
+  getProducts,
+  deleteProduct,
+  bulkUpdateProducts,
+  bulkDeleteProducts,
+} from "@/services/admin/products";
+import { useConfirm } from "@/hooks/shared/useConfirm";
 import { useUrlFilters } from "@/hooks/admin/useUrlFilters";
 
 const DEFAULT_LIMIT = 20;
@@ -37,14 +42,13 @@ export function useProducts() {
         setProducts(data.data);
         setPagination(data.pagination);
       })
-      .catch((err) =>
-        setError(err.response?.data?.message || "Failed to load products")
-      )
+      .catch((err) => setError(err.response?.data?.message || "Failed to load products"))
       .finally(() => setLoading(false));
   }, [filters]);
 
   useEffect(() => {
-    fetchProducts();
+    const timer = setTimeout(fetchProducts, 0);
+    return () => clearTimeout(timer);
   }, [fetchProducts]);
 
   const removeProduct = (product) => {

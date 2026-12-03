@@ -28,9 +28,10 @@ const { default: CustomerProfile } = await import("../../models/customer/custome
 const { default: Cart } = await import("../../models/customer/cart.model.js");
 const { default: Wishlist } = await import("../../models/customer/wishlist.model.js");
 const { default: Order } = await import("../../models/customer/order.model.js");
-const { default: DeviceToken } = await import("../../models/DeviceToken.js");
-const { default: NotificationLog } = await import("../../models/NotificationLog.js");
-const { default: NotificationTemplate } = await import("../../models/NotificationTemplate.js");
+const { default: DeviceToken } = await import("../../models/customer/deviceToken.model.js");
+const { default: NotificationLog } = await import("../../models/admin/notificationLog.model.js");
+const { default: NotificationTemplate } =
+  await import("../../models/admin/notificationTemplate.model.js");
 const { default: ImportJob } = await import("../../models/admin/importJob.model.js");
 const { connectTestDB, closeTestDB, clearTestDB } = await import("../setup.js");
 

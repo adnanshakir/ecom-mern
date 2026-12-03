@@ -13,13 +13,11 @@ import {
 } from "@/redux/slices/categoriesSlice";
 import { categorySchema } from "@/schemas/admin/category";
 import { buildCategoryTree, getDescendantIds } from "@/lib/categoryTree";
-import { useConfirm } from "@/hooks/useConfirm";
+import { useConfirm } from "@/hooks/shared/useConfirm";
 
 export function useCategories() {
   const dispatch = useDispatch();
-  const { items: categories, loading, error, fetched } = useSelector(
-    (state) => state.categories
-  );
+  const { items: categories, loading, error, fetched } = useSelector((state) => state.categories);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState(null);
@@ -99,7 +97,9 @@ export function useCategories() {
       name: category.name,
       parent: category.parent?._id || category.parent || "",
       isActive: !!category.isActive,
-      image: category.image ? { url: category.image.url || "", fileId: category.image.fileId || "" } : { url: "", fileId: "" },
+      image: category.image
+        ? { url: category.image.url || "", fileId: category.image.fileId || "" }
+        : { url: "", fileId: "" },
     });
     setDialogOpen(true);
   };

@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { previewImport, confirmImport, rollbackImport } from "@/services/admin/csvImport";
-import { useConfirm } from "@/hooks/useConfirm";
+import { useConfirm } from "@/hooks/shared/useConfirm";
 
 export function useCsvImport() {
   const [file, setFile] = useState(null);
@@ -19,20 +19,34 @@ export function useCsvImport() {
   useEffect(() => {
     if (!file) return;
 
-    setPreviewing(true);
-    setPreviewError(null);
-    setPreview(null);
-    setPreviewDialogOpen(false);
-    setConfirmResult(null);
-    setConfirmError(null);
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      setPreviewing(true);
+      setPreviewError(null);
+      setPreview(null);
+      setPreviewDialogOpen(false);
+      setConfirmResult(null);
+      setConfirmError(null);
 
-    previewImport(file)
-      .then(({ data }) => {
-        setPreview(data.data);
-        setPreviewDialogOpen(true);
-      })
-      .catch((err) => setPreviewError(err.response?.data?.message || "Failed to parse CSV"))
-      .finally(() => setPreviewing(false));
+      previewImport(file)
+        .then(({ data }) => {
+          if (cancelled) return;
+          setPreview(data.data);
+          setPreviewDialogOpen(true);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setPreviewError(err.response?.data?.message || "Failed to parse CSV");
+        })
+        .finally(() => {
+          if (!cancelled) setPreviewing(false);
+        });
+    }, 0);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [file]);
 
   const runConfirm = async () => {
