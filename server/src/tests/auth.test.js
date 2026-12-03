@@ -1,8 +1,13 @@
+import { jest } from "@jest/globals";
+import mongoose from "mongoose";
 import request from "supertest";
 import jwt from "jsonwebtoken";
 import app from "../app.js";
 import User from "../models/admin/user.model.js";
-import RefreshToken from "../models/admin/refreshToken.model.js";
+import RefreshToken, {
+  assertSingleSessionIndex,
+  ensureRefreshTokenIndexes,
+} from "../models/admin/refreshToken.model.js";
 import { hashToken } from "../utils/token.js";
 import { config } from "../config/config.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
@@ -13,6 +18,7 @@ beforeAll(async () => {
 });
 
 afterEach(async () => {
+  jest.restoreAllMocks();
   await clearTestDB();
 });
 
@@ -411,6 +417,193 @@ describe("POST /api/auth/refresh, /api/auth/logout, and protected admin routes",
     const missingLogout = await request(app).post("/api/auth/logout");
     expect(missingLogout.status).toBe(200);
     expectClearingRefreshCookie(missingLogout.headers["set-cookie"]);
+  });
+
+  it("rejects rotated token inside grace window with SESSION_INVALID if a logout occurred", async () => {
+    const { cookies } = await createAndLoginUser("admin", "grace-logout");
+
+    // Rotate T1 -> T2
+    const firstRefresh = await request(app).post("/api/auth/refresh").set("Cookie", cookies);
+    expect(firstRefresh.status).toBe(200);
+    const t2Cookies = extractCookieHeader(firstRefresh.headers["set-cookie"]);
+
+    // User logs out with T2 inside T1's grace window
+    const logoutRes = await request(app).post("/api/auth/logout").set("Cookie", t2Cookies);
+    expect(logoutRes.status).toBe(200);
+
+    // Grace retry with T1 must now be rejected with SESSION_INVALID
+    const graceAfterLogout = await request(app).post("/api/auth/refresh").set("Cookie", cookies);
+    expect(graceAfterLogout.status).toBe(401);
+    expect(graceAfterLogout.body.code).toBe("SESSION_INVALID");
+    expectClearingRefreshCookie(graceAfterLogout.headers["set-cookie"]);
+  });
+
+  it("handles empty, whitespace, and non-string refresh cookies safely in refresh and logout", async () => {
+    const malformedCookies = [
+      "refreshToken=",
+      "refreshToken=%20%20%20",
+      'refreshToken=j:{"nested":"object"}',
+    ];
+
+    for (const cookie of malformedCookies) {
+      const refreshRes = await request(app).post("/api/auth/refresh").set("Cookie", cookie);
+      expect(refreshRes.status).toBe(401);
+      expect(refreshRes.body.code).toBe("SESSION_INVALID");
+      expectClearingRefreshCookie(refreshRes.headers["set-cookie"]);
+
+      const logoutRes = await request(app).post("/api/auth/logout").set("Cookie", cookie);
+      expect(logoutRes.status).toBe(200);
+      expectClearingRefreshCookie(logoutRes.headers["set-cookie"]);
+    }
+  });
+
+  it("logout with an already-rotated token revokes its successor chain unless replaced or superseded by a later login", async () => {
+    // 1. Multi-hop rotation: T1 -> T2 -> T3, then logout with T1 revokes T3
+    const { user, cookies: t1Cookies } = await createAndLoginUser("admin", "rotated-logout");
+    const r1 = await request(app).post("/api/auth/refresh").set("Cookie", t1Cookies);
+    expect(r1.status).toBe(200);
+    const t2Cookies = extractCookieHeader(r1.headers["set-cookie"]);
+
+    const r2 = await request(app).post("/api/auth/refresh").set("Cookie", t2Cookies);
+    expect(r2.status).toBe(200);
+    const t3Raw = extractTokenValue(r2.headers["set-cookie"]);
+
+    const logoutWithT1 = await request(app).post("/api/auth/logout").set("Cookie", t1Cookies);
+    expect(logoutWithT1.status).toBe(200);
+
+    const t3Doc = await RefreshToken.findOne({ token: hashToken(t3Raw) });
+    expect(t3Doc.revoked).toBe(true);
+    expect(t3Doc.revokedReason).toBe("logout");
+
+    // 2. Later login after T3 was logged out creates T4; stale logout with T1 must NOT touch T4
+    const loginAfterLogout = await request(app)
+      .post("/api/auth/login")
+      .send({ email: user.email, password: "Test1234!" });
+    expect(loginAfterLogout.status).toBe(200);
+    const t4Raw = extractTokenValue(loginAfterLogout.headers["set-cookie"]);
+
+    await request(app).post("/api/auth/logout").set("Cookie", t1Cookies);
+    const t4StillActive = await RefreshToken.findOne({ token: hashToken(t4Raw) });
+    expect(t4StillActive.revoked).toBe(false);
+
+    // 3. T4 rotates to T5, then device 2 logs in (T5 -> replaced, T6 active).
+    // Logout with T4 (rotated) must NOT revoke T6.
+    const t4Cookies = extractCookieHeader(loginAfterLogout.headers["set-cookie"]);
+    const r4 = await request(app).post("/api/auth/refresh").set("Cookie", t4Cookies);
+    expect(r4.status).toBe(200);
+
+    const device2Login = await request(app)
+      .post("/api/auth/login")
+      .send({ email: user.email, password: "Test1234!" });
+    expect(device2Login.status).toBe(200);
+    const t6Raw = extractTokenValue(device2Login.headers["set-cookie"]);
+
+    await request(app).post("/api/auth/logout").set("Cookie", t4Cookies);
+    const t6StillActive = await RefreshToken.findOne({ token: hashToken(t6Raw) });
+    expect(t6StillActive.revoked).toBe(false);
+
+    // 4. Device 3 logs in (T6 -> replaced, T7 active). Logout with replaced T6 must NOT revoke T7.
+    const t6Cookies = extractCookieHeader(device2Login.headers["set-cookie"]);
+    const device3Login = await request(app)
+      .post("/api/auth/login")
+      .send({ email: user.email, password: "Test1234!" });
+    expect(device3Login.status).toBe(200);
+    const t7Raw = extractTokenValue(device3Login.headers["set-cookie"]);
+
+    await request(app).post("/api/auth/logout").set("Cookie", t6Cookies);
+    const t7StillActive = await RefreshToken.findOne({ token: hashToken(t7Raw) });
+    expect(t7StillActive.revoked).toBe(false);
+  });
+
+  it("rolls back T1 claim inside transaction when RefreshToken.create fails during refresh", async () => {
+    const { cookies, rawToken } = await createAndLoginUser("admin", "txn-rollback");
+
+    jest.spyOn(RefreshToken, "create").mockRejectedValueOnce(new Error("Simulated DB failure"));
+
+    const res = await request(app).post("/api/auth/refresh").set("Cookie", cookies);
+    expect(res.status).toBe(500);
+
+    const t1Doc = await RefreshToken.findOne({ token: hashToken(rawToken) });
+    expect(t1Doc.revoked).toBe(false);
+    expect(t1Doc.revokedReason).toBeUndefined();
+    expect(t1Doc.replacedBy).toBeUndefined();
+  });
+
+  it("restores claimed T1 on non-duplicate create failure when transactions are unavailable", async () => {
+    const { cookies, rawToken } = await createAndLoginUser("admin", "fallback-restore");
+
+    const unsupportedErr = Object.assign(
+      new Error("Transaction numbers are only allowed on a replica set member or mongos"),
+      { code: 20, codeName: "IllegalOperation" }
+    );
+    jest.spyOn(mongoose, "startSession").mockResolvedValueOnce({
+      withTransaction: jest.fn().mockRejectedValueOnce(unsupportedErr),
+      endSession: jest.fn().mockResolvedValueOnce(undefined),
+    });
+    jest.spyOn(RefreshToken, "create").mockRejectedValueOnce(new Error("Transient write failure"));
+
+    const res = await request(app).post("/api/auth/refresh").set("Cookie", cookies);
+    expect(res.status).toBe(500);
+
+    const t1Doc = await RefreshToken.findOne({ token: hashToken(rawToken) });
+    expect(t1Doc.revoked).toBe(false);
+    expect(t1Doc.revokedReason).toBeUndefined();
+    expect(t1Doc.revokedAt).toBeUndefined();
+    expect(t1Doc.replacedBy).toBeUndefined();
+  });
+
+  it("deduplicates active tokens keeping the newest survivor and fails startup check when partial index is absent", async () => {
+    const user = await User.create({
+      name: "Dup Index Admin",
+      email: "dup-index@test.com",
+      password: "Test1234!",
+      role: "admin",
+    });
+
+    // Drop the unique partial index to simulate an unmigrated database with duplicate active tokens
+    const indexes = await RefreshToken.collection.indexes();
+    const partialIdx = indexes.find(
+      (idx) =>
+        idx.unique === true && idx.key?.user === 1 && idx.partialFilterExpression?.revoked === false
+    );
+    expect(partialIdx).toBeDefined();
+    await RefreshToken.collection.dropIndex(partialIdx.name);
+
+    await expect(assertSingleSessionIndex()).rejects.toThrow(/unique partial index/i);
+
+    const olderId = new mongoose.Types.ObjectId();
+    const newerId = new mongoose.Types.ObjectId();
+    const tOld = new Date(Date.now() - 60_000);
+    const tNew = new Date();
+    await RefreshToken.collection.insertMany([
+      {
+        _id: olderId,
+        user: user._id,
+        token: hashToken("older-active"),
+        expiresAt: new Date(Date.now() + 60_000),
+        revoked: false,
+        createdAt: tOld,
+        updatedAt: tOld,
+      },
+      {
+        _id: newerId,
+        user: user._id,
+        token: hashToken("newer-active"),
+        expiresAt: new Date(Date.now() + 60_000),
+        revoked: false,
+        createdAt: tNew,
+        updatedAt: tNew,
+      },
+    ]);
+
+    await ensureRefreshTokenIndexes();
+
+    await expect(assertSingleSessionIndex()).resolves.toBeUndefined();
+    const olderDoc = await RefreshToken.findById(olderId);
+    const newerDoc = await RefreshToken.findById(newerId);
+    expect(olderDoc.revoked).toBe(true);
+    expect(olderDoc.revokedReason).toBe("replaced");
+    expect(newerDoc.revoked).toBe(false);
   });
 
   it("protects admin routes: 401 without token, 200 with valid token, 403 for unauthorized role", async () => {

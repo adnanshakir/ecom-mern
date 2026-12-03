@@ -84,8 +84,14 @@ export function createAuthenticatedApi({ stateKey, refreshUrlFragment, loadAuth 
           return api(original);
         }
 
-        // Only a real 401 from refresh means the session is gone. 429/5xx/network must not log out.
-        if (result.payload?.status === 401) {
+        // Only a real 401 from refresh for the current authEpoch means the session is gone.
+        // 429/5xx/network or stale-epoch results must not log out a newer session.
+        const currentEpoch = store?.getState()?.[stateKey]?.authEpoch;
+        if (
+          result.payload?.status === 401 &&
+          currentEpoch !== undefined &&
+          result.payload?.epoch === currentEpoch
+        ) {
           store.dispatch(logoutAction());
         }
       }

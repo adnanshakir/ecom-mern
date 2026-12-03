@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import User from "../../models/admin/user.model.js";
 import RefreshToken from "../../models/admin/refreshToken.model.js";
 import {
@@ -11,6 +12,37 @@ import { config } from "../../config/config.js";
 
 const ADMIN_COOKIE_NAME = "refreshToken";
 const REFRESH_GRACE_MS = 10_000; // only covers duplicate refreshes from the same browser (two tabs, StrictMode)
+
+const isNonEmptyString = (val) => typeof val === "string" && val.trim().length > 0;
+
+const isTransactionsUnsupportedError = (err) =>
+  err?.code === 20 ||
+  err?.codeName === "IllegalOperation" ||
+  /Transaction numbers are only allowed on a replica set member or mongos/i.test(
+    err?.message || ""
+  );
+
+// Match any revocation for this user at or after tokenDoc.revokedAt, using _id to break same-ms ties
+// so an earlier token replaced in the same millisecond before tokenDoc existed cannot trigger false positives.
+const findLaterRevocation = (userId, tokenDoc, reasons) =>
+  RefreshToken.findOne({
+    user: userId,
+    revokedReason: { $in: reasons },
+    $or: [
+      { revokedAt: { $gt: tokenDoc.revokedAt } },
+      { revokedAt: tokenDoc.revokedAt, _id: { $gt: tokenDoc._id } },
+    ],
+  })
+    .sort({ revokedAt: -1, _id: -1 })
+    .select("revokedReason")
+    .lean();
+
+// Best-effort compensation when transactions are unavailable; does not resolve concurrent-login races.
+const restoreClaimedToken = (tokenId, candidateId) =>
+  RefreshToken.updateOne(
+    { _id: tokenId, revoked: true, revokedReason: "rotated", replacedBy: candidateId },
+    { $set: { revoked: false }, $unset: { revokedReason: "", revokedAt: "", replacedBy: "" } }
+  ).catch(() => {});
 
 const getClearCookieOptions = () => {
   const { httpOnly, secure, sameSite, path } = config.cookieOptions;
@@ -103,11 +135,44 @@ export const logout = async (req, res, next) => {
   try {
     const rawToken = req.cookies?.[ADMIN_COOKIE_NAME];
 
-    if (rawToken) {
-      await RefreshToken.findOneAndUpdate(
-        { token: hashToken(rawToken), revoked: false },
-        { $set: { revoked: true, revokedReason: "logout", revokedAt: new Date() } }
+    if (isNonEmptyString(rawToken)) {
+      const tokenHash = hashToken(rawToken);
+      const now = new Date();
+      const revokedDirect = await RefreshToken.findOneAndUpdate(
+        { token: tokenHash, revoked: false },
+        { $set: { revoked: true, revokedReason: "logout", revokedAt: now } }
       );
+
+      if (!revokedDirect) {
+        const existing = await RefreshToken.findOne({ token: tokenHash });
+        if (existing?.revokedReason === "rotated" && existing.revokedAt) {
+          const replacedSince = await findLaterRevocation(existing.user, existing, ["replaced"]);
+          if (!replacedSince && existing.replacedBy) {
+            let nextId = existing.replacedBy;
+            const visited = new Set([existing._id.toString()]);
+            while (nextId && !visited.has(nextId.toString())) {
+              visited.add(nextId.toString());
+              const successor = await RefreshToken.findOneAndUpdate(
+                { _id: nextId, user: existing.user, revoked: false },
+                { $set: { revoked: true, revokedReason: "logout", revokedAt: now } }
+              );
+              if (successor) break;
+
+              const nextDoc = await RefreshToken.findOne({
+                _id: nextId,
+                user: existing.user,
+              })
+                .select("revokedReason replacedBy")
+                .lean();
+
+              if (!nextDoc || nextDoc.revokedReason !== "rotated") {
+                break;
+              }
+              nextId = nextDoc.replacedBy;
+            }
+          }
+        }
+      }
     }
 
     res.clearCookie(ADMIN_COOKIE_NAME, getClearCookieOptions());
@@ -121,18 +186,128 @@ export const logout = async (req, res, next) => {
 export const refresh = async (req, res, next) => {
   try {
     const raw = req.cookies?.[ADMIN_COOKIE_NAME];
-    if (!raw) return rejectSession(res, "SESSION_INVALID");
+    if (!isNonEmptyString(raw)) return rejectSession(res, "SESSION_INVALID");
 
     const stored = await RefreshToken.findOne({ token: hashToken(raw) });
     if (!stored || stored.expiresAt <= new Date()) {
       return rejectSession(res, "SESSION_INVALID");
     }
 
-    // Atomic claim: only one concurrent request can win
-    const claimed = await RefreshToken.findOneAndUpdate(
-      { _id: stored._id, revoked: false },
-      { $set: { revoked: true, revokedReason: "rotated", revokedAt: new Date() } }
-    );
+    let claimed = null;
+    let user = null;
+    let newRefreshToken = null;
+
+    // Claim T1 and create its successor T2 atomically in one replica-set transaction.
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        claimed = null;
+        user = null;
+        newRefreshToken = null;
+
+        const candidateId = new mongoose.Types.ObjectId();
+        const candidateRawToken = generateRefreshToken();
+
+        const doc = await RefreshToken.findOneAndUpdate(
+          { _id: stored._id, revoked: false },
+          {
+            $set: {
+              revoked: true,
+              revokedReason: "rotated",
+              revokedAt: new Date(),
+              replacedBy: candidateId,
+            },
+          },
+          { session }
+        );
+
+        if (!doc) {
+          return;
+        }
+
+        const foundUser = await User.findById(doc.user).session(session);
+        if (!foundUser || !foundUser.isActive) {
+          const abortErr = new Error("INACTIVE_OR_MISSING_USER");
+          abortErr._abortInactive = true;
+          throw abortErr;
+        }
+
+        await RefreshToken.create(
+          [
+            {
+              _id: candidateId,
+              user: foundUser._id,
+              token: hashToken(candidateRawToken),
+              expiresAt: getRefreshTokenExpiryDate(),
+            },
+          ],
+          { session }
+        );
+
+        claimed = doc;
+        user = foundUser;
+        newRefreshToken = candidateRawToken;
+      });
+    } catch (err) {
+      if (err?._abortInactive) {
+        return rejectSession(res, "SESSION_INVALID");
+      }
+      if (err?.code === 11000) {
+        return rejectSession(res, "SESSION_REPLACED");
+      }
+      if (!isTransactionsUnsupportedError(err)) {
+        throw err;
+      }
+
+      // Fallback when transactions are unavailable (e.g. standalone MongoDB in local dev).
+      const candidateId = new mongoose.Types.ObjectId();
+      const candidateRawToken = generateRefreshToken();
+
+      claimed = await RefreshToken.findOneAndUpdate(
+        { _id: stored._id, revoked: false },
+        {
+          $set: {
+            revoked: true,
+            revokedReason: "rotated",
+            revokedAt: new Date(),
+            replacedBy: candidateId,
+          },
+        }
+      );
+
+      if (claimed) {
+        let foundUser;
+        try {
+          foundUser = await User.findById(claimed.user);
+        } catch (userErr) {
+          await restoreClaimedToken(claimed._id, candidateId);
+          throw userErr;
+        }
+
+        if (!foundUser || !foundUser.isActive) {
+          return rejectSession(res, "SESSION_INVALID");
+        }
+
+        try {
+          await RefreshToken.create({
+            _id: candidateId,
+            user: foundUser._id,
+            token: hashToken(candidateRawToken),
+            expiresAt: getRefreshTokenExpiryDate(),
+          });
+          user = foundUser;
+          newRefreshToken = candidateRawToken;
+        } catch (createErr) {
+          if (createErr?.code === 11000) {
+            return rejectSession(res, "SESSION_REPLACED");
+          }
+          await restoreClaimedToken(claimed._id, candidateId);
+          throw createErr;
+        }
+      }
+    } finally {
+      await session.endSession();
+    }
 
     if (!claimed) {
       const fresh = await RefreshToken.findById(stored._id);
@@ -150,45 +325,27 @@ export const refresh = async (req, res, next) => {
         );
       }
 
-      // A newer login may land inside the grace window; a rotated token must not outlive a session replacement.
-      const replacedSince = await RefreshToken.exists({
-        user: stored.user,
-        revokedReason: "replaced",
-        revokedAt: { $gte: fresh.revokedAt },
-      });
-      if (replacedSince) return rejectSession(res, "SESSION_REPLACED");
+      // A newer login or logout may land inside the grace window; a rotated token must not outlive either.
+      const revokedSince = await findLaterRevocation(stored.user, fresh, ["replaced", "logout"]);
+      if (revokedSince) {
+        return rejectSession(
+          res,
+          revokedSince.revokedReason === "replaced" ? "SESSION_REPLACED" : "SESSION_INVALID"
+        );
+      }
 
-      const user = await User.findById(stored.user);
-      if (!user || !user.isActive) {
+      const graceUser = await User.findById(stored.user);
+      if (!graceUser || !graceUser.isActive) {
         return rejectSession(res, "SESSION_INVALID");
       }
 
       // In grace: return a NEW ACCESS TOKEN ONLY without overwriting the cookie
       // that the winning request already updated.
-      const newAccessToken = generateAccessToken(user);
+      const newAccessToken = generateAccessToken(graceUser);
       return res.status(200).json({
         success: true,
         data: { accessToken: newAccessToken },
       });
-    }
-
-    const user = await User.findById(claimed.user);
-    if (!user || !user.isActive) {
-      return rejectSession(res, "SESSION_INVALID");
-    }
-
-    const newRefreshToken = generateRefreshToken();
-    try {
-      await RefreshToken.create({
-        user: user._id,
-        token: hashToken(newRefreshToken),
-        expiresAt: getRefreshTokenExpiryDate(),
-      });
-    } catch (err) {
-      if (err.code === 11000) {
-        return rejectSession(res, "SESSION_REPLACED");
-      }
-      throw err;
     }
 
     res.cookie(ADMIN_COOKIE_NAME, newRefreshToken, config.cookieOptions);
