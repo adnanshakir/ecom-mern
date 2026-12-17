@@ -7,13 +7,24 @@ import {
   getAdminOrders,
   markAdminOrderSeen,
   updateAdminOrderStatus,
-} from "@/services/adminOrderService";
+} from "@/services/admin/orders";
 
 export function useOrders() {
   const [orders, setOrders] = useState([]);
-  const [stats, setStats] = useState({ newCount: 0, todayCount: 0, todayRevenue: 0, pendingCount: 0 });
+  const [stats, setStats] = useState({
+    newCount: 0,
+    todayCount: 0,
+    todayRevenue: 0,
+    pendingCount: 0,
+  });
   const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
-  const [filters, setFilters] = useState({ search: "", status: "", paymentStatus: "", page: 1, limit: 10 });
+  const [filters, setFilters] = useState({
+    search: "",
+    status: "",
+    paymentStatus: "",
+    page: 1,
+    limit: 10,
+  });
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderLoading, setOrderLoading] = useState(false);
   const [sheetOpen, setSheetOpenState] = useState(false);
@@ -33,8 +44,13 @@ export function useOrders() {
   const refresh = useCallback(async () => {
     setError("");
     try {
-      const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== ""));
-      const [ordersResponse, statsResponse] = await Promise.all([getAdminOrders(params), getAdminOrderStats()]);
+      const params = Object.fromEntries(
+        Object.entries(filters).filter(([, value]) => value !== "")
+      );
+      const [ordersResponse, statsResponse] = await Promise.all([
+        getAdminOrders(params),
+        getAdminOrderStats(),
+      ]);
       setOrders(ordersResponse.data.data);
       setPagination(ordersResponse.data.pagination);
       setStats(statsResponse.data.data);
@@ -62,7 +78,8 @@ export function useOrders() {
     };
   }, [refresh]);
 
-  const setFilter = (name, value) => setFilters((current) => ({ ...current, [name]: value, page: name === "page" ? value : 1 }));
+  const setFilter = (name, value) =>
+    setFilters((current) => ({ ...current, [name]: value, page: name === "page" ? value : 1 }));
 
   const openOrder = async (id) => {
     const requestId = ++latestOrderRequestRef.current;
@@ -78,9 +95,13 @@ export function useOrders() {
         try {
           await markAdminOrderSeen(id);
           if (latestOrderRequestRef.current === requestId) {
-            setSelectedOrder((current) => (current?._id === id ? { ...current, adminSeen: true } : current));
+            setSelectedOrder((current) =>
+              current?._id === id ? { ...current, adminSeen: true } : current
+            );
           }
-          setOrders((current) => current.map((item) => (item._id === id ? { ...item, adminSeen: true } : item)));
+          setOrders((current) =>
+            current.map((item) => (item._id === id ? { ...item, adminSeen: true } : item))
+          );
           if (order?.payment?.status === "paid") {
             setStats((current) => ({ ...current, newCount: Math.max(0, current.newCount - 1) }));
           }
@@ -130,7 +151,19 @@ export function useOrders() {
   };
 
   return {
-    orders, stats, pagination, filters, selectedOrder, orderLoading, sheetOpen, loading, error,
-    setSheetOpen, setFilter, refresh, openOrder, changeStatus,
+    orders,
+    stats,
+    pagination,
+    filters,
+    selectedOrder,
+    orderLoading,
+    sheetOpen,
+    loading,
+    error,
+    setSheetOpen,
+    setFilter,
+    refresh,
+    openOrder,
+    changeStatus,
   };
 }

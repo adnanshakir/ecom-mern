@@ -1,4 +1,4 @@
-import DeviceToken from "../../models/DeviceToken.js";
+import DeviceToken from "../../models/customer/deviceToken.model.js";
 
 export const registerDevice = async (req, res) => {
   try {
@@ -37,6 +37,7 @@ export const unregisterDevice = async (req, res) => {
 
     const customerId = req.customerProfile?._id;
     if (!customerId) return res.status(401).json({ message: "Customer profile not found" });
+
     await DeviceToken.deleteOne({ token: trimmedToken, customer: customerId });
     res.status(200).json({ success: true, message: "Device token deleted" });
   } catch (e) {

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import api from "@/services/admin/axios";
-import { getAdminOrders, getAdminOrderStats } from "@/services/adminOrderService";
+import { getAdminOrders, getAdminOrderStats } from "@/services/admin/orders";
 import { useRecentImports } from "@/hooks/admin/useRecentImports";
 
 export function useDashboard() {

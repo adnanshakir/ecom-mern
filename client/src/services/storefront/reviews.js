@@ -1,5 +1,5 @@
 import customerApi from "@/services/storefront/customerAxios";
-import publicApi from "@/services/publicApi";
+import publicApi from "@/services/storefront/publicApi";
 
 // ────────── Public (no auth) ──────────
 
@@ -11,8 +11,7 @@ export const getReviewSummary = (productId) =>
 
 // ────────── Customer Auth ──────────
 
-export const getMyReview = (productId) =>
-  customerApi.get(`/customers/reviews/mine/${productId}`);
+export const getMyReview = (productId) => customerApi.get(`/customers/reviews/mine/${productId}`);
 
 export const createReview = (productId, data) =>
   customerApi.post(`/customers/reviews/${productId}`, data);
@@ -20,8 +19,7 @@ export const createReview = (productId, data) =>
 export const updateReview = (reviewId, data) =>
   customerApi.put(`/customers/reviews/${reviewId}`, data);
 
-export const deleteReview = (reviewId) =>
-  customerApi.delete(`/customers/reviews/${reviewId}`);
+export const deleteReview = (reviewId) => customerApi.delete(`/customers/reviews/${reviewId}`);
 
 /**
  * Upload review images (customer-scoped endpoint).

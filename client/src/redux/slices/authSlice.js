@@ -15,30 +15,41 @@ const initialState = {
   status: "idle", // idle | loading | authenticated | unauthenticated
   error: null,
   authReady: false,
+  authEpoch: 0,
+  sessionEndReason: null, // null | "SESSION_REPLACED" | "SERVER_UNREACHABLE"
   registerStatus: "idle", // idle | loading | succeeded | failed
   registerError: null,
 };
 
-export const login = createAsyncThunk("auth/login", async ({ email, password }, { rejectWithValue }) => {
-  try {
-    const { data } = await loginRequest({ email, password });
-    return data.data; // { accessToken, user }
-  } catch (err) {
-    return rejectWithValue(err.response?.data?.message || "Unable to log in");
+export const login = createAsyncThunk(
+  "auth/login",
+  async ({ email, password }, { rejectWithValue }) => {
+    try {
+      const { data } = await loginRequest({ email, password });
+      return data.data; // { accessToken, user }
+    } catch (err) {
+      return rejectWithValue(err.response?.data?.message || "Unable to log in");
+    }
   }
-});
+);
 
-export const refreshAccessToken = createAsyncThunk("auth/refresh", async (_, { rejectWithValue }) => {
-  try {
-    const { data } = await refreshRequest();
-    return data.data; // { accessToken }
-  } catch (err) {
-    return rejectWithValue({
-      message: err.response?.data?.message || "Session expired",
-      status: err.response?.status,
-    });
+export const refreshAccessToken = createAsyncThunk(
+  "auth/refresh",
+  async (_, { getState, rejectWithValue }) => {
+    const epoch = getState().auth.authEpoch;
+    try {
+      const { data } = await refreshRequest();
+      return { ...data.data, epoch }; // { accessToken, epoch }
+    } catch (err) {
+      return rejectWithValue({
+        status: err.response?.status,
+        code: err.response?.data?.code,
+        message: err.response?.data?.message || "Session expired",
+        epoch,
+      });
+    }
   }
-});
+);
 
 export const logout = createAsyncThunk("auth/logout", async (_, { rejectWithValue }) => {
   try {
@@ -80,23 +91,40 @@ const authSlice = createSlice({
       .addCase(login.pending, (state) => {
         state.status = "loading";
         state.error = null;
+        state.sessionEndReason = null;
+        state.authEpoch += 1;
       })
       .addCase(login.fulfilled, (state, action) => {
         state.status = "authenticated";
         state.accessToken = action.payload.accessToken;
         state.user = action.payload.user;
         state.authReady = true;
+        state.error = null;
+        state.sessionEndReason = null;
       })
       .addCase(login.rejected, (state, action) => {
         state.status = "unauthenticated";
         state.error = action.payload;
+        state.authReady = true;
+      })
+      .addCase(refreshAccessToken.pending, (state) => {
+        // Only enter "loading" during initial session hydration so silent
+        // background refreshes don't unmount active admin pages.
+        if (!state.authReady && state.status === "idle") {
+          state.status = "loading";
+        }
       })
       .addCase(refreshAccessToken.fulfilled, (state, action) => {
+        if (action.payload?.epoch !== state.authEpoch) {
+          return;
+        }
         state.status = "authenticated";
         state.accessToken = action.payload.accessToken;
         state.authReady = true;
+        state.error = null;
+        state.sessionEndReason = null;
 
-        // Recover role/id from the JWT so role-gated UI works even
+        // Recover role/id/name from the JWT so role-gated UI works even
         // though /refresh doesn't return the full user object.
         const decoded = decodeJwtPayload(action.payload.accessToken);
         if (decoded) {
@@ -104,22 +132,51 @@ const authSlice = createSlice({
             ...state.user,
             id: decoded.id || decoded._id || state.user?.id,
             role: decoded.role || state.user?.role,
+            name: decoded.name || state.user?.name,
           };
         }
       })
       .addCase(refreshAccessToken.rejected, (state, action) => {
-        const status = action.payload?.status;
-        if (!status || status === 401) {
-          state.status = "unauthenticated";
-          state.accessToken = null;
-          state.user = null;
+        const payload = action.payload;
+        if (payload?.epoch !== state.authEpoch) {
+          return;
         }
-        state.authReady = true;
-      })
-      .addCase(logout.fulfilled, (state) => {
+        const status = payload?.status;
+        // Keep active session intact if a background refresh hits transient 429/5xx/network errors.
+        if (state.accessToken && status !== 401) {
+          return;
+        }
         state.status = "unauthenticated";
         state.accessToken = null;
         state.user = null;
+        state.authReady = true;
+        state.sessionEndReason =
+          payload?.code === "SESSION_REPLACED"
+            ? "SESSION_REPLACED"
+            : status === 401
+              ? null
+              : "SERVER_UNREACHABLE";
+      })
+      .addCase(logout.pending, (state) => {
+        state.authEpoch += 1;
+      })
+      // Keep sessionEndReason intact (login.pending/fulfilled reset it) so a logout
+      // dispatched after SESSION_REPLACED doesn't wipe the login notice.
+      .addCase(logout.fulfilled, (state) => {
+        state.authEpoch += 1;
+        state.status = "unauthenticated";
+        state.accessToken = null;
+        state.user = null;
+        state.authReady = true;
+        state.error = null;
+      })
+      .addCase(logout.rejected, (state) => {
+        state.authEpoch += 1;
+        state.status = "unauthenticated";
+        state.accessToken = null;
+        state.user = null;
+        state.authReady = true;
+        state.error = null;
       })
       .addCase(registerUser.pending, (state) => {
         state.registerStatus = "loading";

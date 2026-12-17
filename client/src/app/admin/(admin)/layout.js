@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
@@ -36,23 +36,68 @@ import { useTheme } from "next-themes";
 import { ThemeProvider } from "@/components/theme-provider";
 
 const NAV_ITEMS = [
-  { href: "/admin/dashboard", label: "Dashboard", icon: LayoutDashboard, allow: ["super_admin", "admin", "staff"] },
-  { href: "/admin/products", label: "Products", icon: Package, allow: ["super_admin", "admin", "staff"] },
-  { href: "/admin/categories", label: "Categories", icon: Tags, allow: ["super_admin", "admin", "staff"] },
-  { href: "/admin/brands", label: "Brands", icon: BadgeCheck, allow: ["super_admin", "admin", "staff"] },
-  { href: "/admin/banners", label: "Banners", icon: ImageIcon, allow: ["super_admin", "admin", "staff"] },
-  { href: "/admin/inventory", label: "Inventory", icon: Warehouse, allow: ["super_admin", "admin", "staff"] },
+  {
+    href: "/admin/dashboard",
+    label: "Dashboard",
+    icon: LayoutDashboard,
+    allow: ["super_admin", "admin", "staff"],
+  },
+  {
+    href: "/admin/products",
+    label: "Products",
+    icon: Package,
+    allow: ["super_admin", "admin", "staff"],
+  },
+  {
+    href: "/admin/categories",
+    label: "Categories",
+    icon: Tags,
+    allow: ["super_admin", "admin", "staff"],
+  },
+  {
+    href: "/admin/brands",
+    label: "Brands",
+    icon: BadgeCheck,
+    allow: ["super_admin", "admin", "staff"],
+  },
+  {
+    href: "/admin/banners",
+    label: "Banners",
+    icon: ImageIcon,
+    allow: ["super_admin", "admin", "staff"],
+  },
+  {
+    href: "/admin/inventory",
+    label: "Inventory",
+    icon: Warehouse,
+    allow: ["super_admin", "admin", "staff"],
+  },
   { href: "/admin/csv-import", label: "CSV Import", icon: FileUp, allow: ["super_admin", "admin"] },
   { href: "/admin/users", label: "Users", icon: Users, allow: ["super_admin"] },
-  { href: "/admin/orders", label: "Orders", icon: ShoppingBag, allow: ["super_admin", "admin", "staff"] },
-  { href: "/admin/notifications", label: "Notifications", icon: Bell, allow: ["super_admin", "admin", "staff"] },
+  {
+    href: "/admin/orders",
+    label: "Orders",
+    icon: ShoppingBag,
+    allow: ["super_admin", "admin", "staff"],
+  },
+  {
+    href: "/admin/notifications",
+    label: "Notifications",
+    icon: Bell,
+    allow: ["super_admin", "admin", "staff"],
+  },
 ];
 
 const COLLAPSE_KEY = "admin-sidebar-collapsed";
 
 export default function AdminLayout({ children }) {
   return (
-    <ThemeProvider attribute="class" defaultTheme="dark" storageKey="admin-isolated-theme" enableSystem={false}>
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="dark"
+      storageKey="admin-isolated-theme"
+      enableSystem={false}
+    >
       <AdminLayoutContent>{children}</AdminLayoutContent>
     </ThemeProvider>
   );
@@ -60,39 +105,22 @@ export default function AdminLayout({ children }) {
 
 function AdminLayoutContent({ children }) {
   const pathname = usePathname();
-  const dispatch = useDispatch();
   const router = useRouter();
+  const loggingOutRef = useRef(false);
   const { user, status, authReady } = useSelector((state) => state.auth);
-  const { theme, setTheme } = useTheme();
-  const { stats: orderStats } = useOrders();
-
-  const [mounted, setMounted] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [prevPathname, setPrevPathname] = useState(pathname);
-
-  // Close mobile drawer when route changes
-  if (prevPathname !== pathname) {
-    setPrevPathname(pathname);
-    setMobileOpen(false);
-  }
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setMounted(true);
-      if (localStorage.getItem(COLLAPSE_KEY) === "true") {
-        setCollapsed(true);
-      }
-    }, 0);
-    return () => clearTimeout(timer);
-  }, []);
 
   // Strict Auth Protection: Redirect to login if unauthenticated or missing user when auth is ready
   useEffect(() => {
     if (authReady && (status === "unauthenticated" || !user)) {
-      router.replace("/admin/login");
+      // Deliberate logout goes straight to /admin/login without ?from= so the next sign-in lands on dashboard.
+      const target = loggingOutRef.current
+        ? "/admin/login"
+        : pathname && pathname !== "/admin/dashboard"
+          ? `/admin/login?from=${encodeURIComponent(pathname)}`
+          : "/admin/login";
+      router.replace(target);
     }
-  }, [authReady, status, user, router]);
+  }, [authReady, status, user, pathname, router]);
 
   // Ensure dark class is removed from html element when navigating out of admin layout
   useEffect(() => {
@@ -100,26 +128,6 @@ function AdminLayoutContent({ children }) {
       document.documentElement.classList.remove("dark");
     };
   }, []);
-
-  const toggleTheme = () => {
-    setTheme(theme === "dark" ? "light" : "dark");
-  };
-
-  const toggleCollapsed = () => {
-    setCollapsed((prev) => {
-      localStorage.setItem(COLLAPSE_KEY, String(!prev));
-      return !prev;
-    });
-  };
-
-  const handleLogout = async () => {
-    await dispatch(logout());
-    router.push("/admin/login");
-  };
-
-  const effectiveCollapsed = collapsed && !mobileOpen;
-
-  const visibleNavItems = NAV_ITEMS.filter((item) => user?.role && item.allow.includes(user.role));
 
   // 1. Session verification loading state
   if (!authReady || status === "loading" || status === "idle") {
@@ -144,6 +152,63 @@ function AdminLayoutContent({ children }) {
       </div>
     );
   }
+
+  return (
+    <AdminAuthenticatedShell user={user} loggingOutRef={loggingOutRef}>
+      {children}
+    </AdminAuthenticatedShell>
+  );
+}
+
+function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
+  const pathname = usePathname();
+  const dispatch = useDispatch();
+  const router = useRouter();
+  const { theme, setTheme } = useTheme();
+  const { stats: orderStats } = useOrders();
+
+  const [mounted, setMounted] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [prevPathname, setPrevPathname] = useState(pathname);
+
+  // Close mobile drawer when route changes
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname);
+    setMobileOpen(false);
+  }
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setMounted(true);
+      if (localStorage.getItem(COLLAPSE_KEY) === "true") {
+        setCollapsed(true);
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, []);
+
+  const toggleTheme = () => {
+    setTheme(theme === "dark" ? "light" : "dark");
+  };
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      localStorage.setItem(COLLAPSE_KEY, String(!prev));
+      return !prev;
+    });
+  };
+
+  const handleLogout = async () => {
+    // Mark deliberate logout before clearing state so the auth guard omits ?from=.
+    loggingOutRef.current = true;
+    await dispatch(logout());
+    router.replace("/admin/login");
+  };
+
+  const effectiveCollapsed = collapsed && !mobileOpen;
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => user?.role && item.allow.includes(user.role));
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -175,7 +240,9 @@ function AdminLayoutContent({ children }) {
             >
               {(!effectiveCollapsed || mobileOpen) && (
                 <div className="flex items-center gap-2">
-                  <span className="truncate text-base font-bold tracking-tight text-primary">Fibio Admin</span>
+                  <span className="truncate text-base font-bold tracking-tight text-primary">
+                    Fibio Admin
+                  </span>
                 </div>
               )}
 
@@ -188,7 +255,11 @@ function AdminLayoutContent({ children }) {
                     title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
                     className="size-8"
                   >
-                    {theme === "dark" ? <Sun className="size-4 text-amber-400" /> : <Moon className="size-4 text-slate-700" />}
+                    {theme === "dark" ? (
+                      <Sun className="size-4 text-amber-400" />
+                    ) : (
+                      <Moon className="size-4 text-slate-700" />
+                    )}
                   </Button>
                 )}
 
@@ -199,7 +270,11 @@ function AdminLayoutContent({ children }) {
                   onClick={toggleCollapsed}
                   title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                 >
-                  {collapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+                  {collapsed ? (
+                    <PanelLeftOpen className="size-4" />
+                  ) : (
+                    <PanelLeftClose className="size-4" />
+                  )}
                 </Button>
 
                 <Button
@@ -233,10 +308,16 @@ function AdminLayoutContent({ children }) {
                     )}
                   >
                     <Icon className="size-4 shrink-0" />
-                    {(!effectiveCollapsed || mobileOpen) && <span className="truncate">{item.label}</span>}
-                    {item.href === "/admin/orders" && orderStats.newCount > 0 && (!effectiveCollapsed || mobileOpen) && (
-                      <span className="ml-auto rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-white">{orderStats.newCount}</span>
+                    {(!effectiveCollapsed || mobileOpen) && (
+                      <span className="truncate">{item.label}</span>
                     )}
+                    {item.href === "/admin/orders" &&
+                      orderStats.newCount > 0 &&
+                      (!effectiveCollapsed || mobileOpen) && (
+                        <span className="ml-auto rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                          {orderStats.newCount}
+                        </span>
+                      )}
                   </Link>
                 );
 
@@ -258,11 +339,21 @@ function AdminLayoutContent({ children }) {
               {!effectiveCollapsed || mobileOpen ? (
                 <div className="flex items-center justify-between gap-2 rounded-lg bg-muted/60 p-2">
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-semibold">{user?.name || "Admin Account"}</p>
-                    <p className="truncate text-[10px] uppercase tracking-wider text-muted-foreground">{user?.role || "Staff"}</p>
+                    <p className="truncate text-xs font-semibold">
+                      {user?.name || "Admin Account"}
+                    </p>
+                    <p className="truncate text-[10px] uppercase tracking-wider text-muted-foreground">
+                      {user?.role || "Staff"}
+                    </p>
                   </div>
 
-                  <Button variant="ghost" size="icon" onClick={handleLogout} title="Logout" className="size-8">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleLogout}
+                    title="Logout"
+                    className="size-8"
+                  >
                     <LogOut className="size-4 text-destructive" />
                   </Button>
                 </div>
@@ -280,11 +371,21 @@ function AdminLayoutContent({ children }) {
           </aside>
 
           {/* Main Content Area */}
-          <div className={cn("flex min-h-0 flex-1 flex-col transition-all duration-200", effectiveCollapsed ? "sm:ml-16" : "sm:ml-64")}>
+          <div
+            className={cn(
+              "flex min-h-0 flex-1 flex-col transition-all duration-200",
+              effectiveCollapsed ? "sm:ml-16" : "sm:ml-64"
+            )}
+          >
             {/* Top Bar for Mobile */}
             <header className="flex items-center justify-between border-b px-4 py-3 sm:hidden bg-card">
               <div className="flex items-center gap-3">
-                <Button variant="outline" size="icon" onClick={() => setMobileOpen(true)} className="size-9">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => setMobileOpen(true)}
+                  className="size-9"
+                >
                   <Menu className="size-5" />
                 </Button>
                 <span className="text-base font-bold tracking-tight text-primary">Fibio Admin</span>
@@ -292,7 +393,11 @@ function AdminLayoutContent({ children }) {
 
               {mounted && (
                 <Button variant="ghost" size="icon" onClick={toggleTheme} className="size-9">
-                  {theme === "dark" ? <Sun className="size-5 text-amber-400" /> : <Moon className="size-5 text-slate-700" />}
+                  {theme === "dark" ? (
+                    <Sun className="size-5 text-amber-400" />
+                  ) : (
+                    <Moon className="size-5 text-slate-700" />
+                  )}
                 </Button>
               )}
             </header>

@@ -1,7 +1,26 @@
 import mongoose from "mongoose";
 import { config } from "./config.js";
+import { ensureRefreshTokenIndexes } from "../models/admin/refreshToken.model.js";
 
 const LEGACY_ORDER_INDEXES = ["razorpayOrderId_1", "razorpayPaymentId_1", "status_1"];
+
+/**
+ * Ensure production deployments run against a MongoDB replica set (or mongos)
+ * so multi-document refresh-token rotation transactions are supported.
+ */
+export const ensureProductionReplicaSet = async () => {
+  if (!config.isProduction) return;
+  const db = mongoose.connection.db;
+  if (!db) {
+    throw new Error("Database connection unavailable for replica set check.");
+  }
+  const hello = await db.admin().command({ hello: 1 });
+  if (!hello?.setName && hello?.msg !== "isdbgrid") {
+    throw new Error(
+      "Production MongoDB must run as a replica set (or sharded cluster) to support refresh token transactions."
+    );
+  }
+};
 
 /**
  * Drop stale top-level Order indexes left behind by an earlier schema version
@@ -33,7 +52,9 @@ export const cleanupLegacyOrderIndexes = async () => {
 export const connectDB = async () => {
   try {
     await mongoose.connect(config.mongodbUri);
+    await ensureProductionReplicaSet();
     await cleanupLegacyOrderIndexes();
+    await ensureRefreshTokenIndexes();
 
     console.log("MongoDB Connected");
   } catch (error) {

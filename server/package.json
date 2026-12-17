@@ -11,7 +11,8 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "lint:files": "eslint --fix",
-    "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand"
+    "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
+    "test:notifications": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand src/tests/notifications"
   },
   "keywords": [],
   "dependencies": {

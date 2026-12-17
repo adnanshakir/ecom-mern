@@ -486,12 +486,19 @@ Zod schemas used with React Hook Form across all forms:
 
 ### Prerequisites
 
-- **Node.js**: `v18.0.0` or higher
+- **Node.js**: Node 22.13+ on the Node 22 line, or Node 24+ for local development alongside the backend.
+- **pnpm**: `v12.x` (enable via `corepack enable` or install globally with `npm install -g pnpm` so `pnpm install` and workspace scripts are available)
 - **Backend API**: Running instance of the `server/` (default `http://localhost:5000`)
 
 ### 1. Installation
 
+Install root developer tooling (Husky and Prettier) at the repository root first, then install the client dependencies:
+
 ```bash
+# From the repository root (installs Husky git hooks & Prettier)
+pnpm install
+
+# Install frontend dependencies
 cd client
 pnpm install
 ```

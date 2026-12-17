@@ -1,30 +1,23 @@
 "use client";
 
-import { useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Provider } from "react-redux";
 import { makeStore } from "@/redux/store";
 import { injectStore } from "@/services/admin/axios";
 import { injectCustomerStore } from "@/services/storefront/customerAxios";
-import { refreshAccessToken } from "@/redux/slices/authSlice";
 import { restoreCustomerSession } from "@/redux/slices/customerAuthSlice";
 import { fetchCart, loadGuestCart } from "@/redux/slices/cartSlice";
 import { fetchWishlist, loadGuestWishlist } from "@/redux/slices/wishlistSlice";
 
 export default function StoreProvider({ children }) {
-  const storeRef = useRef(null);
-
-  if (!storeRef.current) {
-    storeRef.current = makeStore();
-    injectStore(storeRef.current);
-    injectCustomerStore(storeRef.current);
-  }
+  const [store] = useState(() => {
+    const s = makeStore();
+    injectStore(s);
+    injectCustomerStore(s);
+    return s;
+  });
 
   useEffect(() => {
-    const store = storeRef.current;
-
-    // Restore admin session
-    store.dispatch(refreshAccessToken());
-
     // Restore customer session via Better Auth cookie — then hydrate cart + wishlist if authenticated,
     // otherwise load guest cart + wishlist from localStorage.
     store.dispatch(restoreCustomerSession()).then((result) => {
@@ -63,7 +56,7 @@ export default function StoreProvider({ children }) {
       window.removeEventListener("storage", handleGuestCartUpdate);
       window.removeEventListener("storage", handleGuestWishlistUpdate);
     };
-  }, []);
+  }, [store]);
 
-  return <Provider store={storeRef.current}>{children}</Provider>;
+  return <Provider store={store}>{children}</Provider>;
 }

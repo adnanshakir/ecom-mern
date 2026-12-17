@@ -25,6 +25,7 @@ import {
   ChevronLeft,
   ChevronRight,
   StopCircle,
+  Trash2,
   XCircle,
   Loader2,
 } from "lucide-react";
@@ -41,8 +42,11 @@ export function HistoryTab({ notif }) {
     historyPage,
     setHistoryPage,
     historyPagination,
+    hasFinishedNotifications,
     cancelScheduledNotification,
     endTickerNotification,
+    deleteHistoryNotification,
+    clearFinishedHistory,
     reuseNotification,
   } = notif;
 
@@ -61,9 +65,24 @@ export function HistoryTab({ notif }) {
           </p>
         </div>
 
-        {/* Status Filter */}
-        <div className="flex items-center gap-2">
-          <Label htmlFor="status-filter" className="text-xs text-muted-foreground whitespace-nowrap">
+        {/* Status Filter & Clear History */}
+        <div className="flex flex-wrap items-center gap-2">
+          {hasFinishedNotifications && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={clearFinishedHistory}
+              className="h-8 gap-1.5 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="size-4" />
+              Clear history
+            </Button>
+          )}
+          <Label
+            htmlFor="status-filter"
+            className="text-xs text-muted-foreground whitespace-nowrap"
+          >
             Status:
           </Label>
           <Select
@@ -206,8 +225,8 @@ export function HistoryTab({ notif }) {
                           {n.channel === "web"
                             ? "Website visitors"
                             : n.channel === "app"
-                            ? "All app users"
-                            : "Everyone"}
+                              ? "All app users"
+                              : "Everyone"}
                         </span>
                       )}
                     </TableCell>
@@ -215,14 +234,12 @@ export function HistoryTab({ notif }) {
                       {n.status === "scheduled"
                         ? `Due: ${new Date(n.scheduledAt).toLocaleString()}`
                         : n.sentAt
-                        ? new Date(n.sentAt).toLocaleString()
-                        : new Date(n.createdAt).toLocaleString()}
+                          ? new Date(n.sentAt).toLocaleString()
+                          : new Date(n.createdAt).toLocaleString()}
                     </TableCell>
                     <TableCell>
                       {n.isTickerLive ? (
-                        <Badge className="bg-emerald-600 text-white text-[11px]">
-                          ● Live
-                        </Badge>
+                        <Badge className="bg-emerald-600 text-white text-[11px]">● Live</Badge>
                       ) : (
                         <span className="text-xs text-muted-foreground">—</span>
                       )}
@@ -261,6 +278,19 @@ export function HistoryTab({ notif }) {
                           <Copy className="size-3" />
                           Reuse
                         </Button>
+                        {["sent", "failed", "cancelled"].includes(n.status) && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => deleteHistoryNotification(n)}
+                            aria-label="Delete notification"
+                            title="Delete notification"
+                            className="h-7 w-7 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 className="size-4" />
+                          </Button>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -279,7 +309,8 @@ export function HistoryTab({ notif }) {
             )}
           >
             <span>
-              Showing page {historyPagination.page} of {historyPagination.pages} ({historyPagination.total} total)
+              Showing page {historyPagination.page} of {historyPagination.pages} (
+              {historyPagination.total} total)
             </span>
             <div className="flex items-center gap-1">
               <Button

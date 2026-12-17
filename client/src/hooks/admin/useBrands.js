@@ -7,7 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 
 import { fetchBrands, addBrand, editBrand, removeBrand } from "@/redux/slices/brandsSlice";
 import { brandSchema } from "@/schemas/admin/brand";
-import { useConfirm } from "@/hooks/useConfirm";
+import { useConfirm } from "@/hooks/shared/useConfirm";
 
 export function useBrands() {
   const dispatch = useDispatch();

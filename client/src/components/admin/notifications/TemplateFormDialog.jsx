@@ -60,11 +60,10 @@ export function TemplateFormDialog({ notif }) {
     >
       <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>
-            {editingTemplate ? "Edit Template" : "New Template"}
-          </DialogTitle>
+          <DialogTitle>{editingTemplate ? "Edit Template" : "New Template"}</DialogTitle>
           <DialogDescription>
-            Create or edit a notification template. Click variable chips below to insert placeholders.
+            Create or edit a notification template. Click variable chips below to insert
+            placeholders.
           </DialogDescription>
         </DialogHeader>
 
@@ -75,11 +74,10 @@ export function TemplateFormDialog({ notif }) {
             <Label htmlFor="tpl-name">Template Name *</Label>
             <Input
               id="tpl-name"
+              maxLength={60}
               placeholder="e.g. Weekend Flash Sale"
               value={templateFormData.name}
-              onChange={(e) =>
-                setTemplateFormData({ ...templateFormData, name: e.target.value })
-              }
+              onChange={(e) => setTemplateFormData({ ...templateFormData, name: e.target.value })}
             />
           </div>
 
@@ -88,12 +86,12 @@ export function TemplateFormDialog({ notif }) {
               <Label htmlFor="tpl-type">Type</Label>
               <Select
                 value={templateFormData.type}
-                onValueChange={(val) =>
-                  setTemplateFormData({ ...templateFormData, type: val })
-                }
+                onValueChange={(val) => setTemplateFormData({ ...templateFormData, type: val })}
               >
                 <SelectTrigger id="tpl-type" className="w-full">
-                  <SelectValue>{TYPE_LABELS[templateFormData.type] || templateFormData.type}</SelectValue>
+                  <SelectValue>
+                    {TYPE_LABELS[templateFormData.type] || templateFormData.type}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent position="popper">
                   {Object.entries(TYPE_LABELS).map(([k, label]) => (
@@ -109,12 +107,12 @@ export function TemplateFormDialog({ notif }) {
               <Label htmlFor="tpl-channel">Channel</Label>
               <Select
                 value={templateFormData.channel}
-                onValueChange={(val) =>
-                  setTemplateFormData({ ...templateFormData, channel: val })
-                }
+                onValueChange={(val) => setTemplateFormData({ ...templateFormData, channel: val })}
               >
                 <SelectTrigger id="tpl-channel" className="w-full">
-                  <SelectValue>{CHANNEL_LABELS[templateFormData.channel] || templateFormData.channel}</SelectValue>
+                  <SelectValue>
+                    {CHANNEL_LABELS[templateFormData.channel] || templateFormData.channel}
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent position="popper">
                   {Object.entries(CHANNEL_LABELS).map(([k, label]) => (
@@ -128,9 +126,15 @@ export function TemplateFormDialog({ notif }) {
           </div>
 
           <div className="grid gap-1.5">
-            <Label htmlFor="tpl-title">Title Template *</Label>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="tpl-title">Title Template *</Label>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {templateFormData.titleTpl.length}/120
+              </span>
+            </div>
             <Input
               id="tpl-title"
+              maxLength={120}
               onFocus={() => setActiveTemplateField("titleTpl")}
               placeholder="e.g. 🔥 {{event}} is live! Up to {{discount}}% off"
               value={templateFormData.titleTpl}
@@ -141,9 +145,15 @@ export function TemplateFormDialog({ notif }) {
           </div>
 
           <div className="grid gap-1.5">
-            <Label htmlFor="tpl-body">Body Template (optional)</Label>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="tpl-body">Body Template (optional)</Label>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {(templateFormData.bodyTpl || "").length}/300
+              </span>
+            </div>
             <Textarea
               id="tpl-body"
+              maxLength={300}
               onFocus={() => setActiveTemplateField("bodyTpl")}
               placeholder="e.g. Check out {{category}} specials before {{endDate}}."
               value={templateFormData.bodyTpl}
@@ -204,4 +214,3 @@ export function TemplateFormDialog({ notif }) {
     </Dialog>
   );
 }
-

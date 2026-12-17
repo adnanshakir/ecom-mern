@@ -5,7 +5,7 @@ import app from "../app.js";
 import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import CustomerProfile from "../models/customer/customer.model.js";
-import DeviceToken from "../models/DeviceToken.js";
+import DeviceToken from "../models/customer/deviceToken.model.js";
 beforeAll(async () => {
   await connectTestDB();
   await createCustomerAuth();

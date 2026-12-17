@@ -17,10 +17,11 @@ const { default: CustomerProfile } = await import("../models/customer/customer.m
 const { default: Cart } = await import("../models/customer/cart.model.js");
 const { default: Wishlist } = await import("../models/customer/wishlist.model.js");
 const { default: Order } = await import("../models/customer/order.model.js");
-const { default: DeviceToken } = await import("../models/DeviceToken.js");
-const { default: Notification } = await import("../models/Notification.js");
-const { default: NotificationTemplate } = await import("../models/NotificationTemplate.js");
-const { default: NotificationLog } = await import("../models/NotificationLog.js");
+const { default: DeviceToken } = await import("../models/customer/deviceToken.model.js");
+const { default: Notification } = await import("../models/admin/notification.model.js");
+const { default: NotificationTemplate } =
+  await import("../models/admin/notificationTemplate.model.js");
+const { default: NotificationLog } = await import("../models/admin/notificationLog.model.js");
 const { seedNotificationTemplates } = await import("../seed/notificationTemplates.js");
 const {
   applyCooldown,
@@ -425,7 +426,7 @@ describe("Targeted push notifications", () => {
     expect(log.mock.calls.filter(([event]) => event === "[push stub:batch]")).toHaveLength(1);
   });
 
-  it("allows staff to read notifications and templates and reserves edits for administrators", async () => {
+  it("reserves notification and template access for administrators", async () => {
     const staff = await User.create({
       name: "Staff",
       email: "staff-notifications@test.com",
@@ -438,8 +439,8 @@ describe("Targeted push notifications", () => {
     const template = await NotificationTemplate.findOne({ key: "cart_reminder" });
     const read = (path) => request(app).get(path).set("Authorization", token);
 
-    expect((await read(notifications)).status).toBe(200);
-    expect((await read(templates)).status).toBe(200);
+    expect((await read(notifications)).status).toBe(403);
+    expect((await read(templates)).status).toBe(403);
     expect(
       (
         await request(app)

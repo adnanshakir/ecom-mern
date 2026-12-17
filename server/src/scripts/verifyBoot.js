@@ -1,8 +1,12 @@
-import dotenv from 'dotenv';
+import dotenv from "dotenv";
 dotenv.config();
-import { connectDB } from '../config/db.js';
-import { createCustomerAuth, getCustomerAuth, getCustomerAuthHandler } from '../config/customerAuth.js';
-import mongoose from 'mongoose';
+import { connectDB } from "../config/db.js";
+import {
+  createCustomerAuth,
+  getCustomerAuth,
+  getCustomerAuthHandler,
+} from "../config/customerAuth.js";
+import mongoose from "mongoose";
 
 async function testBoot() {
   try {

@@ -1,4 +1,4 @@
-import Notification from "../models/Notification.js";
+import Notification from "../../models/admin/notification.model.js";
 
 export const activeTicker = async (req, res) => {
   try {
