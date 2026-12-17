@@ -12,6 +12,7 @@ const customerProfileSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    contactEmail: { type: String, trim: true, lowercase: true },
     addresses: [
       {
         label: { type: String, trim: true },

@@ -125,41 +125,46 @@ export function useNotifications() {
   }, []);
 
   // ---------------- FETCH NOTIFICATIONS ----------------
-  const loadNotifications = useCallback(async (overrides = {}) => {
-    const seq = ++historyReqSeqRef.current;
-    if (!overrides.silent) {
-      setNotificationsLoading(true);
-    }
-    setNotificationsError("");
-    try {
-      const page = overrides.page !== undefined ? overrides.page : historyPage;
-      const status = overrides.status !== undefined ? overrides.status : historyStatusFilter;
-      const params = {
-        page,
-        limit: 10,
-      };
-      if (status !== "all") {
-        params.status = status;
+  const loadNotifications = useCallback(
+    async (overrides = {}) => {
+      const seq = ++historyReqSeqRef.current;
+      if (!overrides.silent) {
+        setNotificationsLoading(true);
       }
-      const res = await getNotifications(params);
-      if (seq === historyReqSeqRef.current) {
-        setNotifications(res.data.notifications || []);
-        setHistoryPagination({
-          total: res.data.total || 0,
-          page: res.data.page || 1,
-          pages: res.data.pages || 1,
-        });
+      setNotificationsError("");
+      try {
+        const page = overrides.page !== undefined ? overrides.page : historyPage;
+        const status = overrides.status !== undefined ? overrides.status : historyStatusFilter;
+        const params = {
+          page,
+          limit: 10,
+        };
+        if (status !== "all") {
+          params.status = status;
+        }
+        const res = await getNotifications(params);
+        if (seq === historyReqSeqRef.current) {
+          setNotifications(res.data.notifications || []);
+          setHistoryPagination({
+            total: res.data.total || 0,
+            page: res.data.page || 1,
+            pages: res.data.pages || 1,
+          });
+        }
+      } catch (err) {
+        if (seq === historyReqSeqRef.current) {
+          setNotificationsError(
+            err.response?.data?.message || "Failed to load notifications history"
+          );
+        }
+      } finally {
+        if (seq === historyReqSeqRef.current) {
+          setNotificationsLoading(false);
+        }
       }
-    } catch (err) {
-      if (seq === historyReqSeqRef.current) {
-        setNotificationsError(err.response?.data?.message || "Failed to load notifications history");
-      }
-    } finally {
-      if (seq === historyReqSeqRef.current) {
-        setNotificationsLoading(false);
-      }
-    }
-  }, [historyPage, historyStatusFilter]);
+    },
+    [historyPage, historyStatusFilter]
+  );
 
   useEffect(() => {
     const timer = setTimeout(loadTemplates, 0);
@@ -422,7 +427,8 @@ export function useNotifications() {
   const isBodyTooLong = finalBody.length > 240;
   const isImageUrlInvalid = Boolean(imageUrl.trim() && !/^https:\/\//i.test(imageUrl.trim()));
   const isScheduleInvalid =
-    sendMode === "schedule" && (!scheduledAt || (minScheduledAt ? scheduledAt < minScheduledAt : false));
+    sendMode === "schedule" &&
+    (!scheduledAt || (minScheduledAt ? scheduledAt < minScheduledAt : false));
   const isScreenSelectionIncomplete =
     (openScreen === "product" && !selectedProduct?.slug) ||
     (openScreen === "category" && !selectedCategory?.slug);
@@ -475,8 +481,15 @@ export function useNotifications() {
           isSegment && PERSONAL_IMAGE_SEGMENTS.includes(segment) ? personalImage : false,
       };
 
-      await createNotification(payload);
-      toast.success(sendMode === "now" ? "Notification sent successfully!" : "Notification scheduled successfully!");
+      const { data } = await createNotification(payload);
+      const notification = data.notification;
+      if (notification?.status === "failed") {
+        setSendError(notification.result?.error || "Notification delivery failed");
+        return;
+      }
+      if (notification?.status === "sending") toast.info("Notification is being sent");
+      else if (notification?.status === "scheduled") toast.success("Notification scheduled");
+      else toast.success("Notification sent");
 
       // Reset wizard to Step 1
       setStep(1);

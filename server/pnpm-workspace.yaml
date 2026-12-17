@@ -1,0 +1,14 @@
+allowBuilds:
+  "@firebase/util": false
+  bcrypt: true
+  mongodb-memory-server: true
+  protobufjs: false
+  unrs-resolver: true
+minimumReleaseAgeExclude:
+  - mongoose@9.13.5
+overrides:
+  "express>body-parser": "^2.4.0"
+  "express-rate-limit>ip-address": "^10.7.4"
+  "imagekit>axios": "^1.20.0"
+  "imagekit>uuid": "^11.1.1"
+  "faye-websocket>websocket-driver": "0.8.3"

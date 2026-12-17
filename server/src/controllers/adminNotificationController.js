@@ -50,7 +50,26 @@ export const createNotification = async (req, res) => {
       audience,
       personalImage = false,
     } = req.body;
-    if (!title || !title.trim()) return res.status(400).json({ message: "Title is required" });
+    if (typeof title !== "string" || !title.trim() || title.trim().length > 65) {
+      return res.status(400).json({ message: "Title must be between 1 and 65 characters" });
+    }
+    if (
+      typeof body !== "string" ||
+      body.trim().length > 240 ||
+      typeof imageUrl !== "string" ||
+      typeof sendNow !== "boolean" ||
+      typeof personalImage !== "boolean" ||
+      !Number.isFinite(tickerDurationHours) ||
+      tickerDurationHours <= 0
+    ) {
+      return res.status(400).json({ message: "Invalid notification settings" });
+    }
+    if (typeof link !== "string" || (link && !/^\/(?![/\\])[^\\\s]*$/.test(link))) {
+      return res.status(400).json({ message: "Link must be a storefront path" });
+    }
+    if (audience !== undefined && !["all", "segment"].includes(audience?.type)) {
+      return res.status(400).json({ message: "Invalid audience type" });
+    }
 
     const isSegment = audience?.type === "segment";
     if (isSegment) {
@@ -150,9 +169,15 @@ export const cancelNotification = async (req, res) => {
 
 export const endTicker = async (req, res) => {
   try {
-    const n = await Notification.findByIdAndUpdate(
-      req.params.id,
-      { tickerEndsAt: new Date() },
+    const now = new Date();
+    const n = await Notification.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        channel: { $in: ["web", "both"] },
+        status: "sent",
+        tickerEndsAt: { $gt: now },
+      },
+      { tickerEndsAt: now },
       { new: true }
     );
     if (!n) return res.status(404).json({ message: "Not found" });

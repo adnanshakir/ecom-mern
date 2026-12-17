@@ -8,7 +8,7 @@ import Product from "../models/admin/product.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import Cart from "../models/customer/cart.model.js";
 import Wishlist from "../models/customer/wishlist.model.js";
-import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
+import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 
 let adminToken;
@@ -54,9 +54,7 @@ beforeEach(async () => {
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber: "+919876543210" });
 
-  const db = mongoose.connection.db;
-  const doc = await db.collection("customerVerification").findOne({ identifier: "+919876543210" });
-  const code = doc?.value?.split(":")[0];
+  const code = await getTestPhoneOtp("+919876543210");
 
   const verifyRes = await request(app)
     .post("/api/v1/customers/auth/phone-number/verify")

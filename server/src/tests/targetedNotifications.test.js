@@ -26,6 +26,7 @@ const {
   applyCooldown,
   dispatch,
   filterAllowed,
+  processScheduledNotifications,
   runCartReminders,
   sendPersonalBatch,
   sendTemplateToCustomer,
@@ -34,11 +35,14 @@ const {
   startNotificationScheduler,
 } = await import("../services/notificationService.js");
 const { resolveAudience } = await import("../services/notificationAudience.js");
-const { default: notificationTriggers, notifyRestock, notifyPriceDropsBulk } = await import(
-  "../services/notificationTriggers.js"
-);
+const {
+  default: notificationTriggers,
+  notifyRestock,
+  notifyPriceDropsBulk,
+} = await import("../services/notificationTriggers.js");
 const { connectTestDB, closeTestDB, clearTestDB } = await import("./setup.js");
 const { createCustomerAuth } = await import("../config/customerAuth.js");
+const { generateAccessToken } = await import("../utils/token.js");
 
 let adminToken;
 let categoryId;
@@ -180,7 +184,15 @@ describe("Targeted push notifications", () => {
     await Order.create({
       orderNumber: "ORD-1",
       customer: cust2Profile._id,
-      items: [{ product: product._id, variantId: variant._id, name: "Denim Jacket", quantity: 1, unitPrice: 2000 }],
+      items: [
+        {
+          product: product._id,
+          variantId: variant._id,
+          name: "Denim Jacket",
+          quantity: 1,
+          unitPrice: 2000,
+        },
+      ],
       shippingAddress: { line1: "123 St", city: "Mumbai", postalCode: "400001" },
       subtotal: 2000,
       total: 2000,
@@ -301,14 +313,18 @@ describe("Targeted push notifications", () => {
       items: [{ variant: variant._id, quantity: 1 }],
     });
 
-    await db.collection("carts").updateOne(
-      { _id: idleCart._id },
-      { $set: { updatedAt: new Date(Date.now() - 30 * 3600 * 1000) } }
-    );
-    await db.collection("carts").updateOne(
-      { _id: freshCart._id },
-      { $set: { updatedAt: new Date(Date.now() - 2 * 3600 * 1000) } }
-    );
+    await db
+      .collection("carts")
+      .updateOne(
+        { _id: idleCart._id },
+        { $set: { updatedAt: new Date(Date.now() - 30 * 3600 * 1000) } }
+      );
+    await db
+      .collection("carts")
+      .updateOne(
+        { _id: freshCart._id },
+        { $set: { updatedAt: new Date(Date.now() - 2 * 3600 * 1000) } }
+      );
 
     const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
     await runCartReminders();
@@ -374,7 +390,7 @@ describe("Targeted push notifications", () => {
     expect(logSpy).not.toHaveBeenCalled();
   });
 
-  it("dispatches scheduled segment notification", async () => {
+  it("dispatches a due segment notification once when two scheduler workers overlap", async () => {
     await Cart.create({
       customer: cust1Profile._id,
       items: [{ variant: variant._id, quantity: 1 }],
@@ -396,11 +412,87 @@ describe("Targeted push notifications", () => {
     expect(res.status).toBe(201);
     expect(res.body.notification.status).toBe("scheduled");
 
-    const doc = await Notification.findById(res.body.notification._id);
-    await dispatch(doc);
-    const updated = await Notification.findById(doc._id).lean();
+    const id = res.body.notification._id;
+    const log = jest.spyOn(console, "log").mockImplementation(() => {});
+    await processScheduledNotifications();
+    expect((await Notification.findById(id)).status).toBe("scheduled");
+    await Notification.updateOne({ _id: id }, { scheduledAt: new Date(Date.now() - 1000) });
+
+    await Promise.all([processScheduledNotifications(), processScheduledNotifications()]);
+    const updated = await Notification.findById(id).lean();
     expect(updated.status).toBe("sent");
     expect(updated.stats.delivered).toBe(1);
+    expect(log.mock.calls.filter(([event]) => event === "[push stub:batch]")).toHaveLength(1);
+  });
+
+  it("allows staff to read notifications and templates and reserves edits for administrators", async () => {
+    const staff = await User.create({
+      name: "Staff",
+      email: "staff-notifications@test.com",
+      password: "Test1234!",
+      role: "staff",
+    });
+    const token = `Bearer ${generateAccessToken(staff)}`;
+    const notifications = "/api/admin/notifications";
+    const templates = "/api/admin/notification-templates";
+    const template = await NotificationTemplate.findOne({ key: "cart_reminder" });
+    const read = (path) => request(app).get(path).set("Authorization", token);
+
+    expect((await read(notifications)).status).toBe(200);
+    expect((await read(templates)).status).toBe(200);
+    expect(
+      (
+        await request(app)
+          .post(notifications)
+          .set("Authorization", token)
+          .send({ title: "Staff campaign", channel: "web" })
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .patch(`${templates}/${template.id}`)
+          .set("Authorization", token)
+          .send({ enabled: true })
+      ).status
+    ).toBe(403);
+    expect(await Notification.countDocuments()).toBe(0);
+    expect((await NotificationTemplate.findById(template.id)).enabled).toBe(false);
+  });
+
+  it("publishes and ends an active storefront ticker through the admin API", async () => {
+    const base = "/api/admin/notifications";
+    const created = await request(app)
+      .post(base)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ title: "Holiday shipping", channel: "web", link: "/cart" });
+    expect(created.status).toBe(201);
+    expect(created.body.notification.status).toBe("sent");
+
+    const active = await request(app).get("/public/ticker");
+    expect(active.body.items.map((item) => item.text)).toContain("Holiday shipping");
+    const end = await request(app)
+      .patch(`${base}/${created.body.notification._id}/end-ticker`)
+      .set("Authorization", `Bearer ${adminToken}`);
+    expect(end.status).toBe(200);
+    const ended = await request(app).get("/public/ticker");
+    expect(ended.body.items).toEqual([]);
+  });
+
+  it("records a failed delivery when push is unavailable", async () => {
+    delete process.env.ENABLE_PUSH_STUB;
+    try {
+      const result = await request(app)
+        .post("/api/admin/notifications")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ title: "Test campaign", channel: "both" });
+      expect(result.status).toBe(201);
+      expect(result.body.notification.status).toBe("failed");
+      expect(result.body.notification.result.ok).toBe(false);
+      expect((await request(app).get("/public/ticker")).body.items).toEqual([]);
+    } finally {
+      process.env.ENABLE_PUSH_STUB = "true";
+    }
   });
 
   it("seeds cart_reminder and price_drop with enabled: false without overwriting existing templates", async () => {
@@ -490,7 +582,13 @@ describe("Targeted push notifications", () => {
       expect(logSpy).toHaveBeenCalledWith("[allowlist] skipped", String(cust2Profile._id));
 
       await sendToCustomer(cust1Profile._id, { title: "Hi", body: "Allowed" });
-      expect(logSpy).toHaveBeenCalledWith("[push stub:customer]", String(cust1Profile._id), "Hi", "|", "Allowed");
+      expect(logSpy).toHaveBeenCalledWith(
+        "[push stub:customer]",
+        String(cust1Profile._id),
+        "Hi",
+        "|",
+        "Allowed"
+      );
 
       const batchStats = await sendPersonalBatch(
         [
@@ -500,7 +598,12 @@ describe("Targeted push notifications", () => {
         { key: "campaign" }
       );
       expect(batchStats).toEqual({ targeted: 1, withDevice: 1, delivered: 1, failed: 0 });
-      expect(logSpy).toHaveBeenCalledWith("[allowlist] skipped", 1, "customers in batch", "campaign");
+      expect(logSpy).toHaveBeenCalledWith(
+        "[allowlist] skipped",
+        1,
+        "customers in batch",
+        "campaign"
+      );
 
       const topicRes = await sendToTopic({ title: "Sale", body: "Live" });
       expect(topicRes).toEqual({ ok: true, stub: true });
@@ -604,7 +707,15 @@ describe("Targeted push notifications", () => {
     await Order.create({
       orderNumber: "ORD-PLACED",
       customer: cust1Profile._id,
-      items: [{ product: product._id, variantId: variant._id, name: "Denim Jacket", quantity: 1, unitPrice: 2000 }],
+      items: [
+        {
+          product: product._id,
+          variantId: variant._id,
+          name: "Denim Jacket",
+          quantity: 1,
+          unitPrice: 2000,
+        },
+      ],
       shippingAddress: { line1: "123 St", city: "Mumbai", postalCode: "400001" },
       subtotal: 2000,
       total: 2000,

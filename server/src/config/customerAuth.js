@@ -7,14 +7,10 @@ import { APIError } from "better-auth/api";
 import mongoose from "mongoose";
 
 import { config } from "./config.js";
-import { isMasterOtpMatch } from "../utils/masterOtp.js";
 import { normalizePhoneNumber } from "../utils/phoneUtils.js";
-import { setSessionCookie } from "better-auth/cookies";
-import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
-import { ALLOWED_ATTEMPTS, handleEmailMasterOtp, verifyOTP } from "./otpHelper.js";
+import { createAuthMiddleware } from "better-auth/api";
+import { handleMasterOtp } from "./otpHelper.js";
 import { enrichCustomerSessionResponse } from "../utils/customerSessionResponse.js";
-
-export { ALLOWED_ATTEMPTS };
 
 let customerAuthInstance = null;
 let customerAuthHandler = null;
@@ -41,6 +37,18 @@ export async function createCustomerAuth() {
     throw err;
   }
 
+  await db.collection("customerVerification").createIndexes([
+    {
+      key: { identifier: 1 },
+      name: "unique_phone_otp_identifier",
+      unique: true,
+      partialFilterExpression: {
+        identifier: { $gte: "phone-number-otp-", $lt: "phone-number-otp." },
+      },
+    },
+    { key: { expiresAt: 1 }, expireAfterSeconds: 0 },
+  ]);
+
   const baseURL = config.betterAuth.url;
   const allowedOrigins = config.betterAuth.trustedOrigins;
 
@@ -53,13 +61,8 @@ export async function createCustomerAuth() {
     baseURL,
     secret: config.betterAuth.secret,
     database: mongodbAdapter(db, {
-      client: client,
-      // TODO(better-auth): re-enable transactions once upstream fixes nested
-      // transaction handling (tracked: PR #10070 fixed this for 1.6.19, unclear
-      // if 1.7.x has it — recheck on next better-auth upgrade).
-      // Confirmed bug on 1.7.2: phoneNumber plugin nested writes throw
-      // "Cannot call abortTransaction after calling commitTransaction".
-      transaction: false,
+      client,
+      transaction: true,
     }),
     user: {
       modelName: "customerUser",
@@ -97,8 +100,8 @@ export async function createCustomerAuth() {
     },
     advanced: {
       defaultCookieAttributes: {
-        sameSite: "none",
-        secure: true,
+        sameSite: config.isProduction ? "none" : "lax",
+        secure: config.isProduction,
       },
     },
     hooks: {
@@ -111,7 +114,7 @@ export async function createCustomerAuth() {
             ctx.body.phone = normalizePhoneNumber(ctx.body.phone);
           }
         }
-        await handleEmailMasterOtp(ctx);
+        await handleMasterOtp(ctx);
       },
       after: createAuthMiddleware(async (ctx) => {
         const response = await enrichCustomerSessionResponse(ctx);
@@ -123,9 +126,7 @@ export async function createCustomerAuth() {
     },
     plugins: [
       phoneNumber({
-        verifyOTP: async ({ phoneNumber, code }, ctx) => {
-          return verifyOTP({ phoneNumber, code }, ALLOWED_ATTEMPTS);
-        },
+        allowedAttempts: 5,
         // DEVELOPMENT MODE: Logging phone OTP code to terminal during dev phase.
         // Later on, this will be replaced with an SMS gateway integration (e.g. MSG91 / Twilio).
         sendOTP: async (data, _request) => {
@@ -168,6 +169,7 @@ export async function createCustomerAuth() {
         },
       }),
       emailOTP({
+        disableSignUp: true,
         changeEmail: {
           enabled: true,
         },

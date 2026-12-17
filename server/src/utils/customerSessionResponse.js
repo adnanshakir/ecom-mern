@@ -13,6 +13,7 @@ export async function enrichCustomerSessionResponse(ctx) {
     ...response,
     user: {
       ...user,
+      email: profile?.contactEmail ?? user.email,
       addresses: profile?.addresses ?? [],
     },
   };

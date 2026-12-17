@@ -36,7 +36,13 @@ const inventoryMovementSchema = new mongoose.Schema(
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
-      required: true,
+      required() {
+        return this.type !== "sale" || !this.order;
+      },
+    },
+    order: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Order",
     },
   },
   { timestamps: true }

@@ -1,5 +1,5 @@
 import express from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { config } from "../../config/config.js";
 import { register, login, logout, refresh } from "../../controllers/admin/auth.controller.js";
 import { authenticate } from "../../middleware/authenticate.middleware.js";
@@ -34,7 +34,14 @@ const refreshLimiter = rateLimit({
  * @desc    Register a new user (Staff/Admin/Super Admin)
  * @access  Private (super_admin only)
  */
-router.post("/register", authLimiter, authenticate, authorize("super_admin"), validate(registerSchema), register);
+router.post(
+  "/register",
+  authLimiter,
+  authenticate,
+  authorize("super_admin"),
+  validate(registerSchema),
+  register
+);
 
 /**
  * @route   POST /api/auth/login

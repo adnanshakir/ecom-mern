@@ -2,8 +2,10 @@ import { jest, describe, it, expect, beforeAll, afterEach, afterAll } from "@jes
 import request from "supertest";
 import mongoose from "mongoose";
 import app from "../app.js";
-import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
+import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
+import CustomerProfile from "../models/customer/customer.model.js";
+import DeviceToken from "../models/DeviceToken.js";
 beforeAll(async () => {
   await connectTestDB();
   await createCustomerAuth();
@@ -17,20 +19,13 @@ afterAll(async () => {
   await closeTestDB();
 });
 
-async function getCapturedOTP(identifier) {
-  const db = mongoose.connection.db;
-  let doc = await db.collection("customerVerification").findOne({ identifier });
-  if (!doc?.value) return null;
-  return doc.value.split(":")[0];
-}
-
 async function loginWithPhone(phoneNumber) {
   await request(app)
     .post("/api/v1/customers/auth/phone-number/send-otp")
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber });
 
-  const code = await getCapturedOTP(phoneNumber);
+  const code = await getTestPhoneOtp(phoneNumber);
   const verifyRes = await request(app)
     .post("/api/v1/customers/auth/phone-number/verify")
     .set("Origin", "http://localhost:3000")
@@ -83,8 +78,8 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
     expect(sessionRes.body.user).not.toHaveProperty("emailVerified");
   });
 
-  it("PUT /api/customers/profile updates name, email, and address in a single request", async () => {
-    const { cookies } = await loginWithPhone("+919876543210");
+  it("updates name, contact email, and address without changing the login email", async () => {
+    const { verifyRes, cookies } = await loginWithPhone("+919876543210");
 
     const updatePayload = {
       name: "Adnan Shakir",
@@ -120,6 +115,35 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
     expect(getRes.body.data.name).toBe("Adnan Shakir");
     expect(getRes.body.data.email).toBe("adnan@example.com");
     expect(getRes.body.data.addresses[0].line1).toBe("123 Tech Park");
+    const authUser = await mongoose.connection.db.collection("customerUser").findOne({
+      phoneNumber: "+919876543210",
+    });
+    expect(authUser.email).toBe(verifyRes.body.user.email);
+  });
+
+  it("rejects an existing session on customer routes after the profile is deactivated", async () => {
+    const { verifyRes, cookies } = await loginWithPhone("+919876543210");
+    await CustomerProfile.create({ authUserId: verifyRes.body.user.id, isActive: false });
+
+    const res = await request(app).get("/api/customers/profile").set("Cookie", cookies);
+    expect(res.status).toBe(403);
+  });
+
+  it("preserves device registrations when a former owner unregisters after an account switch", async () => {
+    const first = await loginWithPhone("+919876543210");
+    const current = await loginWithPhone("+919876543211");
+    const token = "local-device-registration";
+    const register = (cookies) =>
+      request(app).post("/api/customers/devices").set("Cookie", cookies).send({ token });
+    expect((await register(first.cookies)).status).toBe(200);
+    expect((await register(current.cookies)).status).toBe(200);
+
+    const unregister = (cookies) =>
+      request(app).delete("/api/customers/devices").set("Cookie", cookies).send({ token });
+    expect((await unregister(first.cookies)).status).toBe(200);
+    expect(await DeviceToken.countDocuments({ token })).toBe(1);
+    expect((await unregister(current.cookies)).status).toBe(200);
+    expect(await DeviceToken.countDocuments({ token })).toBe(0);
   });
 
   it("PUT /api/customers/profile rejects invalid email format", async () => {

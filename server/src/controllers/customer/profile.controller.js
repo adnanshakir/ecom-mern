@@ -35,7 +35,7 @@ export const getCustomerProfile = async (req, res, next) => {
       id: authUserId,
       phoneNumber: userDoc?.phoneNumber ?? req.customer?.phoneNumber ?? "",
       name: userDoc?.name ?? req.customer?.name ?? "",
-      email: userDoc?.email ?? req.customer?.email ?? "",
+      email: profileDoc?.contactEmail ?? userDoc?.email ?? req.customer?.email ?? "",
       addresses: profileDoc?.addresses || [],
       createdAt: userDoc?.createdAt || req.customer?.createdAt,
       updatedAt: userDoc?.updatedAt || req.customer?.updatedAt,
@@ -68,6 +68,7 @@ export const updateCustomerProfile = async (req, res, next) => {
     }
 
     const updatesToUser = {};
+    let contactEmail;
 
     // Validate and handle name update
     if (name !== undefined) {
@@ -87,22 +88,7 @@ export const updateCustomerProfile = async (req, res, next) => {
         throw new ApiError(400, "Please enter a valid email address");
       }
 
-      if (trimmedEmail) {
-        const userOrConditions = [{ id: authUserId }, { _id: authUserId }];
-        if (mongoose.Types.ObjectId.isValid(authUserId)) {
-          userOrConditions.push({ _id: new mongoose.Types.ObjectId(authUserId) });
-        }
-        const existingWithEmail = await db.collection("customerUser").findOne({
-          email: trimmedEmail,
-          $nor: userOrConditions,
-        });
-
-        if (existingWithEmail) {
-          throw new ApiError(400, "This email address is already associated with another account");
-        }
-      }
-
-      updatesToUser.email = trimmedEmail;
+      contactEmail = trimmedEmail;
     }
 
     const previousUserDoc = await findCustomerUserDoc(db, authUserId);
@@ -147,6 +133,7 @@ export const updateCustomerProfile = async (req, res, next) => {
           for (const field of [
             "_id",
             "label",
+            "fullName",
             "line1",
             "line2",
             "city",
@@ -170,10 +157,12 @@ export const updateCustomerProfile = async (req, res, next) => {
       if (!profileDoc) {
         profileDoc = new CustomerProfile({ authUserId, addresses: [] });
       }
+      if (contactEmail !== undefined) profileDoc.contactEmail = contactEmail;
 
       if (Array.isArray(addresses)) {
         // Direct replace of addresses array
         profileDoc.addresses = addresses.map((addr) => ({
+          _id: profileDoc.addresses.id(addr._id)?._id,
           label: addr.label || "Home",
           fullName: (addr.fullName || "").trim(),
           line1: (addr.line1 || "").trim(),
@@ -185,7 +174,6 @@ export const updateCustomerProfile = async (req, res, next) => {
           phone: addr.phone || "",
           isDefault: Boolean(addr.isDefault),
         }));
-        await profileDoc.save(inTransaction && session ? { session } : {});
       } else if (address && typeof address === "object") {
         // Single address passed - update or append primary address
         const formattedAddress = {
@@ -205,8 +193,11 @@ export const updateCustomerProfile = async (req, res, next) => {
           profileDoc.addresses = [formattedAddress];
         } else {
           // Replace primary address or set first element
-          profileDoc.addresses[0] = formattedAddress;
+          profileDoc.addresses[0] = { ...formattedAddress, _id: profileDoc.addresses[0]._id };
         }
+      }
+
+      if (profileDoc.isModified()) {
         await profileDoc.save(inTransaction && session ? { session } : {});
       }
 
@@ -220,7 +211,6 @@ export const updateCustomerProfile = async (req, res, next) => {
         // Fallback manual rollback for customerUser updates when MongoDB transactions are unavailable
         const rollbackFields = {};
         if (updatesToUser.name !== undefined) rollbackFields.name = previousUserDoc.name ?? "";
-        if (updatesToUser.email !== undefined) rollbackFields.email = previousUserDoc.email ?? "";
         if (updatesToUser.updatedAt !== undefined)
           rollbackFields.updatedAt = previousUserDoc.updatedAt;
 
@@ -246,7 +236,7 @@ export const updateCustomerProfile = async (req, res, next) => {
       id: authUserId,
       phoneNumber: updatedUserDoc?.phoneNumber ?? req.customer?.phoneNumber ?? "",
       name: updatedUserDoc?.name ?? updatesToUser.name ?? req.customer?.name ?? "",
-      email: updatedUserDoc?.email ?? req.customer?.email ?? "",
+      email: profileDoc?.contactEmail ?? updatedUserDoc?.email ?? req.customer?.email ?? "",
       addresses: profileDoc?.addresses || [],
       createdAt: updatedUserDoc?.createdAt || req.customer?.createdAt,
       updatedAt: updatedUserDoc?.updatedAt || req.customer?.updatedAt,

@@ -15,7 +15,7 @@ import Cart from "../models/customer/cart.model.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import { cleanupLegacyOrderIndexes } from "../config/db.js";
 import { generateAccessToken } from "../utils/token.js";
-import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
+import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 
 let adminToken;
 let staffToken;
@@ -77,9 +77,7 @@ beforeEach(async () => {
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber: phone });
 
-  const db = mongoose.connection.db;
-  const verDoc = await db.collection("customerVerification").findOne({ identifier: phone });
-  const code = verDoc?.value?.split(":")[0];
+  const code = await getTestPhoneOtp(phone);
   const verifyRes = await request(app)
     .post("/api/v1/customers/auth/phone-number/verify")
     .set("Origin", "http://localhost:3000")
@@ -368,6 +366,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
             id: rzpPaymentId,
             order_id: rzpOrderId,
             status: "authorized",
+            currency: "INR",
             amount: (2 * 1000 + 2 * 800 + 100) * 100,
           }),
         };
@@ -418,6 +417,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
             id: rzpPaymentId,
             order_id: rzpOrderId,
             status: "captured",
+            currency: "INR",
             amount: (2 * 1000 + 2 * 800 + 100) * 100,
           }),
         };
@@ -425,19 +425,30 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
-    const reconCapturedRes = await request(app)
-      .post("/api/customers/payments/reconcile")
-      .set("Cookie", customerCookies)
-      .send({ razorpayOrderId: rzpOrderId, razorpayPaymentId: rzpPaymentId });
+    const confirmCapture = () =>
+      request(app)
+        .post("/api/customers/payments/reconcile")
+        .set("Cookie", customerCookies)
+        .send({ razorpayOrderId: rzpOrderId, razorpayPaymentId: rzpPaymentId });
 
-    expect(reconCapturedRes.status).toBe(200);
-    expect(reconCapturedRes.body.data.status).toBe("paid");
+    const captured = await Promise.all([confirmCapture(), confirmCapture()]);
+    for (const response of captured) {
+      expect(response.status).toBe(200);
+      expect(response.body.data.status).toBe("paid");
+    }
     orderInDb = await Order.findById(createRes.body.data.orderId);
     expect(orderInDb.payment.status).toBe("paid");
     expect(orderInDb.payment.paidAt).toBeTruthy();
     expect(orderInDb.stockDeducted).toBe(true);
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
     expect((await ProductVariant.findById(variantB._id)).stock).toBe(0);
+    const ledger = await InventoryMovement.find({ order: orderInDb._id }).sort("previousStock");
+    expect(
+      ledger.map(({ type, previousStock, newStock }) => ({ type, previousStock, newStock }))
+    ).toEqual([
+      { type: "sale", previousStock: 2, newStock: 0 },
+      { type: "sale", previousStock: 10, newStock: 8 },
+    ]);
   });
 
   it("handles post-checkout stock drop without partial stock deduction, records durable refund_pending -> refunded recovery, and surfaces order in getCustomerOrders", async () => {
@@ -445,6 +456,8 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
     const rzpPaymentId = "pay_stock_drop_1";
     const totalPaise = (2 * 1000 + 2 * 800 + 100) * 100;
     let refundShouldFail = true;
+    const refundKeys = [];
+    const refund = { id: "rfnd_auto_001", amount: totalPaise, payment_id: rzpPaymentId };
 
     global.fetch = jest.fn(async (url, opts) => {
       if (url === "https://api.razorpay.com/v1/orders") {
@@ -460,15 +473,20 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
             id: rzpPaymentId,
             order_id: rzpOrderId,
             status: "captured",
+            currency: "INR",
             amount: totalPaise,
           }),
         };
       }
       if (url === `https://api.razorpay.com/v1/payments/${rzpPaymentId}/refund`) {
+        refundKeys.push(opts.headers["X-Refund-Idempotency"]);
         if (refundShouldFail) {
           return { ok: false, status: 502 };
         }
-        return { ok: true, json: async () => ({ id: "rfnd_auto_001", amount: totalPaise }) };
+        return { ok: true, json: async () => ({ ...refund, status: "pending" }) };
+      }
+      if (url === `https://api.razorpay.com/v1/payments/${rzpPaymentId}/refunds`) {
+        return { ok: true, json: async () => ({ items: [{ ...refund, status: "processed" }] }) };
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -513,13 +531,20 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
 
     // Reconciliation retries automatic refund once gateway recovers
     refundShouldFail = false;
-    const reconRes = await request(app)
-      .post("/api/customers/payments/reconcile")
-      .set("Cookie", customerCookies)
-      .send({ razorpayOrderId: rzpOrderId, razorpayPaymentId: rzpPaymentId });
+    const reconcile = () =>
+      request(app)
+        .post("/api/customers/payments/reconcile")
+        .set("Cookie", customerCookies)
+        .send({ razorpayOrderId: rzpOrderId, razorpayPaymentId: rzpPaymentId });
+    const pending = await reconcile();
+    expect(pending.status).toBe(200);
+    expect(pending.body.data.status).toBe("refund_pending");
+    expect((await Order.findById(pendingRecoveryOrder._id)).payment.refundStatus).toBe("pending");
 
+    const reconRes = await reconcile();
     expect(reconRes.status).toBe(200);
     expect(reconRes.body.data.status).toBe("refunded");
+    expect(refundKeys).toEqual(Array(2).fill(`order-refund-${pendingRecoveryOrder.id}`));
 
     const refundedOrder = await Order.findById(createRes.body.data.orderId);
     expect(refundedOrder.payment.status).toBe("refunded");
@@ -773,7 +798,15 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     global.fetch = jest.fn(async (url) => {
       if (url === `https://api.razorpay.com/v1/payments/${payId}/refund`) {
         refundCalls += 1;
-        return { ok: true, json: async () => ({ id: "rfnd_cancel_1" }) };
+        return {
+          ok: true,
+          json: async () => ({
+            id: "rfnd_cancel_1",
+            status: "processed",
+            payment_id: payId,
+            amount: order.total * 100,
+          }),
+        };
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -866,7 +899,14 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
         return {
           ok: true,
           json: async () => ({
-            items: [{ id: "rfnd_existing_lease", status: "processed", created_at: 1730000000 }],
+            items: [
+              {
+                id: "rfnd_existing_lease",
+                status: "processed",
+                payment_id: payId,
+                amount: order.total * 100,
+              },
+            ],
           }),
         };
       }

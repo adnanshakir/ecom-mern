@@ -78,22 +78,47 @@ export const fetchRazorpayRefunds = async (razorpayPaymentId) =>
     "Unable to fetch payment refunds"
   );
 
-export const createRazorpayRefund = async (razorpayPaymentId, amount, notes = {}) => {
-  const payload = { notes };
-  if (Number.isInteger(amount) && amount > 0) {
-    payload.amount = amount;
+const validateRefund = (refund, paymentId, amount) => {
+  if (
+    !refund?.id ||
+    refund.payment_id !== paymentId ||
+    refund.amount !== amount ||
+    !["pending", "processed"].includes(refund.status)
+  ) {
+    throw new ApiError(502, "Payment gateway did not confirm a matching refund");
   }
+  return refund;
+};
 
-  return razorpayFetch(
+export const getMatchingRazorpayRefund = async (paymentId, amount, refundId) => {
+  const collection = await fetchRazorpayRefunds(paymentId);
+  if (!Array.isArray(collection?.items)) throw new ApiError(502, "Invalid payment refund response");
+  const refund = collection.items.find(
+    (item) =>
+      item.payment_id === paymentId &&
+      item.amount === amount &&
+      (refundId ? item.id === refundId : item.status !== "failed")
+  );
+  if (refundId && !refund) throw new ApiError(502, "Recorded refund could not be confirmed");
+  return refund ? validateRefund(refund, paymentId, amount) : null;
+};
+
+export const createRazorpayRefund = async (razorpayPaymentId, amount, notes) => {
+  if (!Number.isSafeInteger(amount) || amount <= 0 || !notes?.orderId) {
+    throw new ApiError(500, "Invalid refund operation");
+  }
+  const refund = await razorpayFetch(
     `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/refund`,
     {
       method: "POST",
       headers: {
         Authorization: getRazorpayAuthHeader(),
         "Content-Type": "application/json",
+        "X-Refund-Idempotency": `order-refund-${notes.orderId}`,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ amount, speed: "normal", notes }),
     },
     "Unable to initiate payment refund"
   );
+  return validateRefund(refund, razorpayPaymentId, amount);
 };

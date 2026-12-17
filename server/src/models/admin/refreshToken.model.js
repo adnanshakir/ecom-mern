@@ -20,8 +20,12 @@ const refreshTokenSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    sessionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      index: true,
+    },
   },
-  { timestamps: true },
+  { timestamps: true }
 );
 
 // Mongo auto-deletes the document once expiresAt passes — no cleanup job needed

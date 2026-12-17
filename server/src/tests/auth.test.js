@@ -1,6 +1,7 @@
 import request from "supertest";
 import app from "../app.js";
 import User from "../models/admin/user.model.js";
+import RefreshToken from "../models/admin/refreshToken.model.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
 
 beforeAll(async () => {
@@ -66,7 +67,12 @@ describe("POST /api/auth/register", () => {
     const res = await request(app)
       .post("/api/auth/register")
       .set("Authorization", `Bearer ${superAdminToken}`)
-      .send({ name: "New Admin", email: "newadmin@test.com", password: "Test1234!", role: "admin" });
+      .send({
+        name: "New Admin",
+        email: "newadmin@test.com",
+        password: "Test1234!",
+        role: "admin",
+      });
 
     expect(res.status).toBe(201);
     expect(res.body.data.email).toBe("newadmin@test.com");
@@ -123,5 +129,25 @@ describe("POST /api/auth/login", () => {
       .send({ email: "login@test.com", password: "Test1234!" });
 
     expect(res.status).toBe(403);
+  });
+
+  it("keeps a single usable refresh token across parallel rotation and logout", async () => {
+    const login = await request(app)
+      .post("/api/auth/login")
+      .send({ email: "login@test.com", password: "Test1234!" });
+    const cookie = login.headers["set-cookie"][0].split(";")[0];
+    const rotate = () => request(app).post("/api/auth/refresh").set("Cookie", cookie);
+    const rotations = await Promise.all([rotate(), rotate()]);
+    expect(rotations.map((response) => response.status).sort()).toEqual([200, 401]);
+    expect(await RefreshToken.countDocuments({ revoked: false })).toBe(1);
+
+    const nextCookie = rotations
+      .find((response) => response.status === 200)
+      .headers["set-cookie"][0].split(";")[0];
+    expect((await request(app).post("/api/auth/logout").set("Cookie", cookie)).status).toBe(200);
+    expect(await RefreshToken.countDocuments({ revoked: false })).toBe(0);
+    expect((await request(app).post("/api/auth/refresh").set("Cookie", nextCookie)).status).toBe(
+      401
+    );
   });
 });

@@ -19,6 +19,9 @@ export const authenticateCustomer = async (req, res, next) => {
       { $setOnInsert: { authUserId: session.user.id } },
       { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
     );
+    if (customerProfile.isActive === false) {
+      throw new ApiError(403, "Customer account has been deactivated");
+    }
 
     req.customer = session.user;
     req.customerProfile = customerProfile;

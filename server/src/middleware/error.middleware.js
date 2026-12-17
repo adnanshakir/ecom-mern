@@ -9,28 +9,33 @@ export const notFound = (req, res, next) => {
 
 export const errorHandler = (err, req, res, next) => {
   let statusCode = err.statusCode || 500;
-  let message = err.message || 'Internal Server Error';
+  let message = err.message || "Internal Server Error";
 
   // Handle Multer upload errors (e.g. file size limit exceeded)
-  if (err.name === 'MulterError' || err.code === 'LIMIT_FILE_SIZE') {
+  if (err.name === "MulterError" || err.code === "LIMIT_FILE_SIZE") {
     statusCode = 400;
-    if (err.code === 'LIMIT_FILE_SIZE') {
-      message = 'File size exceeds maximum limit of 5MB. Please upload an image smaller than 5MB.';
+    if (err.code === "LIMIT_FILE_SIZE") {
+      message = "File size exceeds maximum limit of 5MB. Please upload an image smaller than 5MB.";
     } else {
       message = `Upload error: ${err.message}`;
     }
   }
 
   // Handle Mongoose CastError (e.g. invalid ObjectId format)
-  if (err.name === 'CastError') {
+  if (err.name === "CastError") {
     statusCode = 400;
     message = `Invalid format for field '${err.path}': ${err.value}`;
+  }
+
+  if (err.name === "VersionError") {
+    statusCode = 409;
+    message = "The record changed while it was being updated. Please retry.";
   }
 
   // Handle Mongoose Duplicate Key Error (E11000)
   if (err.code === 11000) {
     statusCode = 400;
-    const field = Object.keys(err.keyValue || {})[0] || 'field';
+    const field = Object.keys(err.keyValue || {})[0] || "field";
     message = `Duplicate value for ${field}. Please use another value.`;
   }
 
