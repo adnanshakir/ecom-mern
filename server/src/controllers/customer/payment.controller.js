@@ -6,12 +6,8 @@ import ProductVariant from "../../models/admin/productVariant.model.js";
 import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
 import ApiError from "../../utils/apiError.js";
 import { cleanupLegacyOrderIndexes } from "../../config/db.js";
-import {
-  createRazorpayOrder,
-  createRazorpayRefund,
-  fetchRazorpayPayment,
-  getMatchingRazorpayRefund,
-} from "../../utils/razorpay.js";
+import { createRazorpayOrder, fetchRazorpayPayment } from "../../utils/razorpay.js";
+import { REFUND_FAILED_MESSAGE, resolveOrderRefund } from "../../services/orderRefund.js";
 
 const SHIPPING = 100;
 const MAX_RECEIPT_ATTEMPTS = 5;
@@ -103,17 +99,20 @@ const getCheckoutItems = async (customerId, checkoutItem) => {
  * due to post-checkout stock changes. Persists outcome durably so failed refund calls
  * remain in `refund_pending` and can be retried via reconciliation.
  */
-const recoverRefundForOrder = async (order, reason = "insufficient_stock_after_payment") => {
-  if (!order?.payment?.razorpayPaymentId) return order;
-  if (order.payment?.status === "refunded" && order.payment?.refundStatus === "processed") {
+export const recoverRefundForOrder = async (order) => {
+  if (
+    !order?.payment?.razorpayPaymentId ||
+    order.orderStatus !== "cancelled" ||
+    order.payment.status !== "refund_pending"
+  )
     return order;
-  }
 
   // Atomically claim eligible refund_pending order before calling Razorpay
   const claimedAt = new Date();
   const claimed = await Order.findOneAndUpdate(
     {
       _id: order._id,
+      orderStatus: "cancelled",
       "payment.status": "refund_pending",
       $or: [
         { "payment.refundStatus": { $in: ["none", "pending", "failed", null] } },
@@ -137,31 +136,28 @@ const recoverRefundForOrder = async (order, reason = "insufficient_stock_after_p
     return (await Order.findById(order._id)) || order;
   }
 
+  const claimFilter = {
+    _id: claimed._id,
+    "payment.status": "refund_pending",
+    "payment.refundStatus": "processing",
+    "payment.refundClaimedAt": claimedAt,
+  };
   try {
-    const paymentId = claimed.payment.razorpayPaymentId;
-    const amount = Math.round(claimed.total * 100);
-    const refund = claimed.payment.refundId
-      ? await getMatchingRazorpayRefund(paymentId, amount, claimed.payment.refundId)
-      : await createRazorpayRefund(paymentId, amount, {
-          orderId: String(claimed._id),
-          orderNumber: claimed.orderNumber,
-          reason,
-        });
+    const refund = await resolveOrderRefund(
+      claimed,
+      claimFilter,
+      "insufficient_stock_after_payment"
+    );
     const processed = refund.status === "processed";
     const updated = await Order.findOneAndUpdate(
-      {
-        _id: claimed._id,
-        "payment.status": "refund_pending",
-        "payment.refundStatus": "processing",
-        "payment.refundClaimedAt": claimedAt,
-      },
+      claimFilter,
       {
         $set: {
           "payment.status": processed ? "refunded" : "refund_pending",
           "payment.refundId": refund.id,
           "payment.refundStatus": refund.status,
           "payment.refundedAt": processed ? new Date() : null,
-          "payment.refundError": "",
+          "payment.refundError": refund.status === "failed" ? REFUND_FAILED_MESSAGE : "",
           "payment.refundClaimedAt": null,
           orderStatus: "cancelled",
           fulfillmentRecoveryNeeded: !processed,
@@ -172,15 +168,10 @@ const recoverRefundForOrder = async (order, reason = "insufficient_stock_after_p
     return updated || (await Order.findById(claimed._id)) || claimed;
   } catch (refundError) {
     const updated = await Order.findOneAndUpdate(
-      {
-        _id: claimed._id,
-        "payment.status": "refund_pending",
-        "payment.refundStatus": "processing",
-        "payment.refundClaimedAt": claimedAt,
-      },
+      claimFilter,
       {
         $set: {
-          "payment.refundStatus": "failed",
+          "payment.refundStatus": claimed.payment.refundId ? "pending" : "failed",
           "payment.refundError": refundError.message || "Refund initiation failed",
           "payment.refundClaimedAt": null,
           fulfillmentRecoveryNeeded: true,

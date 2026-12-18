@@ -2,8 +2,6 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 
-const additionalFrontendOrigins = ["https://www.fibio.in"];
-
 if (process.env.NODE_ENV !== "test") {
   dotenv.config({
     path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".env"),
@@ -94,8 +92,7 @@ export const loadConfig = (envSource = process.env) => {
           .map((o) => o.trim().replace(/\/$/, ""))
           .filter(Boolean)
       : [];
-  const getFrontendOrigins = () =>
-    Array.from(new Set([...parseOrigins(getEnv("FRONTEND_URL")), ...additionalFrontendOrigins]));
+  const getFrontendOrigins = () => [...new Set(parseOrigins(getEnv("FRONTEND_URL")))];
 
   const initialFrontendUrl = getEnv("FRONTEND_URL");
   const initialFrontendUrls = parseOrigins(initialFrontendUrl);

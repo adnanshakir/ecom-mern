@@ -5,13 +5,15 @@ import {
   reconcilePayment,
   verifyPayment,
 } from "../../controllers/customer/payment.controller.js";
-import { authenticateCustomer } from "../../middleware/authenticateCustomer.middleware.js";
+import {
+  authenticateCustomer,
+  authenticateCustomerSession,
+} from "../../middleware/authenticateCustomer.middleware.js";
 
 const router = express.Router();
-router.use(authenticateCustomer);
-router.post("/orders", createPaymentOrder);
-router.get("/orders", getCustomerOrders);
-router.post("/verify", verifyPayment);
-router.post("/reconcile", reconcilePayment);
+router.post("/orders", authenticateCustomer, createPaymentOrder);
+router.get("/orders", authenticateCustomer, getCustomerOrders);
+router.post("/verify", authenticateCustomerSession, verifyPayment);
+router.post("/reconcile", authenticateCustomerSession, reconcilePayment);
 
 export default router;

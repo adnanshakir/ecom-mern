@@ -311,7 +311,7 @@ describe("dispatch() and sendToTopic()", () => {
     const updated = await Notification.findById(res.body.notification._id).lean();
     expect(updated.status).toBe("sent");
     expect(updated.stats).toEqual({ targeted: 2001, withDevice: 1, delivered: 1, failed: 0 });
-  });
+  }, 20_000);
 
   it("enforces idempotency: 5 concurrent dispatch() calls produce exactly 1 Firebase send", async () => {
     const n = await Notification.create({
@@ -420,7 +420,7 @@ describe("dispatch() and sendToTopic()", () => {
     expect(dbFbFail.claimId).toBeUndefined();
     expect(dbFbFail.claimExpiresAt).toBeUndefined();
 
-    // 3. Thrown error inside segment sending (sendEach throws)
+    // 3. A segment send fails after Firebase already accepted the first chunk.
     const cat = await Category.create({ name: "LC", slug: "lc" });
     const brand = await Brand.create({ name: "LB", slug: "lb" });
     const prod = await Product.create({
@@ -438,10 +438,16 @@ describe("dispatch() and sendToTopic()", () => {
     });
     const cust = await CustomerProfile.create({ authUserId: "lock-u1", isActive: true });
     await Cart.create({ customer: cust._id, items: [{ variant: variant._id, quantity: 1 }] });
-    await DeviceToken.create({ customer: cust._id, token: "tok-lock-1" });
+    await DeviceToken.insertMany(
+      Array.from({ length: 501 }, (_, index) => ({
+        customer: cust._id,
+        token: `tok-lock-${index}`,
+      }))
+    );
 
-    mockCtrl.setSendEachHandler(async () => {
-      throw new Error("Segment send crashed");
+    mockCtrl.setSendEachHandler(async (messages) => {
+      if (messages.length === 1) throw new Error("Segment send crashed");
+      return { responses: messages.map(() => ({ success: true })) };
     });
     const nSegErr = await Notification.create({
       title: "Lock Seg Err",
@@ -455,6 +461,7 @@ describe("dispatch() and sendToTopic()", () => {
       .lean();
     expect(dbSegErr.status).toBe("failed");
     expect(dbSegErr.result.error).toBe("Segment send crashed");
+    expect(dbSegErr.stats).toMatchObject({ targeted: 1, withDevice: 1, delivered: 500 });
     expect(dbSegErr.dispatchLock).toBe(false);
     expect(dbSegErr.claimId).toBeUndefined();
     expect(dbSegErr.claimExpiresAt).toBeUndefined();

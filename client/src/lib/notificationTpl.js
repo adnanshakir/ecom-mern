@@ -200,6 +200,14 @@ export const isValidDestinationLink = (link) => {
 export const hasMalformedPlaceholders = (...texts) =>
   texts.some((t) => /\{\{|\}\}/.test((t || "").replace(/\{\{\w+\}\}/g, "")));
 
+export const describeFailedDelivery = (notification) => {
+  const delivered = notification?.stats?.delivered;
+  const count = Number.isInteger(delivered)
+    ? ` Firebase accepted ${delivered} device ${delivered === 1 ? "message" : "messages"}.`
+    : " Delivery to individual devices could not be confirmed.";
+  return `${notification?.result?.error || "Notification delivery failed."}${count}`;
+};
+
 export const extractVars = (...tpls) => [
   ...new Set(tpls.flatMap((t) => [...(t || "").matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]))),
 ];

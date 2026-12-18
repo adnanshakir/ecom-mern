@@ -62,6 +62,13 @@ export const updateCustomerProfile = async (req, res, next) => {
     }
 
     const { name, email, address, addresses } = req.body;
+    const maxAddresses = 20;
+    if (addresses !== undefined && !Array.isArray(addresses)) {
+      throw new ApiError(400, "Addresses must be an array");
+    }
+    if (addresses?.length > maxAddresses) {
+      throw new ApiError(400, `You can save up to ${maxAddresses} addresses`);
+    }
     const db = mongoose.connection.db;
     if (!db) {
       throw new ApiError(500, "Database connection unavailable");
@@ -161,8 +168,9 @@ export const updateCustomerProfile = async (req, res, next) => {
 
       if (Array.isArray(addresses)) {
         // Direct replace of addresses array
+        const storedIds = new Map(profileDoc.addresses.map(({ _id }) => [String(_id), _id]));
         profileDoc.addresses = addresses.map((addr) => ({
-          _id: profileDoc.addresses.id(addr._id)?._id,
+          _id: storedIds.get(addr._id?.toLowerCase()),
           label: addr.label || "Home",
           fullName: (addr.fullName || "").trim(),
           line1: (addr.line1 || "").trim(),

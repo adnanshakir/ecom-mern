@@ -1,5 +1,6 @@
 import request from "supertest";
 import app from "../app.js";
+import { config } from "../config/config.js";
 
 describe("CORS Origin Predicate", () => {
   const originalFrontendUrl = process.env.FRONTEND_URL;
@@ -48,13 +49,19 @@ describe("CORS Origin Predicate", () => {
     expect(res.headers["access-control-allow-credentials"]).toBe("true");
   });
 
-  test("allows the Fibio frontend origin while preserving configured origins", async () => {
+  test("allows the Fibio storefront only when explicitly configured", async () => {
     process.env.FRONTEND_URL = "http://localhost:3000";
+    const origin = "https://www.fibio.in";
 
-    const res = await request(app).get("/health").set("Origin", "https://www.fibio.in");
+    const unconfigured = await request(app).get("/health").set("Origin", origin);
+    expect(unconfigured.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(config.betterAuth.trustedOrigins).not.toContain(origin);
 
+    process.env.TRUSTED_ORIGINS = origin;
+    const res = await request(app).get("/health").set("Origin", origin);
     expect(res.status).toBe(200);
-    expect(res.headers["access-control-allow-origin"]).toBe("https://www.fibio.in");
+    expect(res.headers["access-control-allow-origin"]).toBe(origin);
+    expect(config.betterAuth.trustedOrigins).toContain(origin);
   });
 
   test("normalizes trailing slashes on both FRONTEND_URL and Origin header", async () => {

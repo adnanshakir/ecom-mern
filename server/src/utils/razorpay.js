@@ -83,7 +83,7 @@ const validateRefund = (refund, paymentId, amount) => {
     !refund?.id ||
     refund.payment_id !== paymentId ||
     refund.amount !== amount ||
-    !["pending", "processed"].includes(refund.status)
+    !["pending", "processed", "failed"].includes(refund.status)
   ) {
     throw new ApiError(502, "Payment gateway did not confirm a matching refund");
   }
@@ -93,17 +93,18 @@ const validateRefund = (refund, paymentId, amount) => {
 export const getMatchingRazorpayRefund = async (paymentId, amount, refundId) => {
   const collection = await fetchRazorpayRefunds(paymentId);
   if (!Array.isArray(collection?.items)) throw new ApiError(502, "Invalid payment refund response");
-  const refund = collection.items.find(
-    (item) =>
-      item.payment_id === paymentId &&
-      item.amount === amount &&
-      (refundId ? item.id === refundId : item.status !== "failed")
+  const matching = collection.items.filter(
+    (item) => item?.payment_id === paymentId && item.amount === amount
   );
-  if (refundId && !refund) throw new ApiError(502, "Recorded refund could not be confirmed");
+  const existing = refundId && matching.find((item) => item.id === refundId);
+  if (refundId && !existing) throw new ApiError(502, "Recorded refund could not be confirmed");
+  if (existing && existing.status !== "failed") return validateRefund(existing, paymentId, amount);
+  const active = matching.find((item) => item.status !== "failed");
+  const refund = active || existing;
   return refund ? validateRefund(refund, paymentId, amount) : null;
 };
 
-export const createRazorpayRefund = async (razorpayPaymentId, amount, notes) => {
+export const createRazorpayRefund = async (razorpayPaymentId, amount, notes, attempt = 0) => {
   if (!Number.isSafeInteger(amount) || amount <= 0 || !notes?.orderId) {
     throw new ApiError(500, "Invalid refund operation");
   }
@@ -114,7 +115,7 @@ export const createRazorpayRefund = async (razorpayPaymentId, amount, notes) => 
       headers: {
         Authorization: getRazorpayAuthHeader(),
         "Content-Type": "application/json",
-        "X-Refund-Idempotency": `order-refund-${notes.orderId}`,
+        "X-Refund-Idempotency": `order-refund-${notes.orderId}${attempt ? `-${attempt}` : ""}`,
       },
       body: JSON.stringify({ amount, speed: "normal", notes }),
     },

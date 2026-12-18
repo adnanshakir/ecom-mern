@@ -180,6 +180,24 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
     expect(savedProfile.body.data.addresses).toHaveLength(1);
     expect(savedProfile.body.data.addresses[0].line1).toBe(address.line1);
 
+    const savedAddress = savedProfile.body.data.addresses[0];
+    const editRes = await request(app)
+      .put("/api/customers/profile")
+      .set("Cookie", cookies)
+      .send({ addresses: [{ ...savedAddress, line1: "456 Tech Park" }] });
+    expect(editRes.status).toBe(200);
+    expect(editRes.body.data.addresses[0]).toMatchObject({
+      _id: savedAddress._id,
+      line1: "456 Tech Park",
+    });
+
+    const oversized = await request(app)
+      .put("/api/customers/profile")
+      .set("Cookie", cookies)
+      .send({ addresses: Array.from({ length: 21 }, () => address) });
+    expect(oversized.status).toBe(400);
+    expect(oversized.body.message).toContain("20");
+
     const deleteRes = await request(app)
       .put("/api/customers/profile")
       .set("Cookie", cookies)

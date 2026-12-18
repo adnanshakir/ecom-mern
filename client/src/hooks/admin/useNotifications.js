@@ -22,6 +22,7 @@ import {
   AUTO_VARS,
   AUTO_VAR_SAMPLES,
   PERSONAL_IMAGE_SEGMENTS,
+  describeFailedDelivery,
   extractVars,
   fillTpl,
   hasAutoPlaceholders,
@@ -92,6 +93,7 @@ export function useNotifications() {
   const [scheduledAt, setScheduledAt] = useState("");
   const [sendLoading, setSendLoading] = useState(false);
   const [sendError, setSendError] = useState("");
+  const [retryWarning, setRetryWarning] = useState("");
 
   const categoryId = selectedAudienceCategory?._id || "";
 
@@ -556,8 +558,7 @@ export function useNotifications() {
   const canSubmitSend = canNext2 && !isScheduleInvalid && !isAudienceInvalid;
 
   // ---------------- SEND SUBMISSION ----------------
-  const submitSend = async () => {
-    if (!canSubmitSend) return;
+  const sendNotification = async () => {
     setSendLoading(true);
     setSendError("");
     try {
@@ -589,9 +590,12 @@ export function useNotifications() {
       const { data } = await createNotification(payload);
       const notification = data.notification;
       if (notification?.status === "failed") {
-        setSendError(notification.result?.error || "Notification delivery failed");
+        const warning = describeFailedDelivery(notification);
+        setRetryWarning(warning);
+        setSendError(warning);
         return;
       }
+      setRetryWarning("");
       if (notification?.status === "sending") toast.info("Notification is being sent");
       else if (notification?.status === "scheduled") toast.success("Notification scheduled");
       else toast.success("Notification sent");
@@ -629,11 +633,29 @@ export function useNotifications() {
       setHistoryPage(1);
       loadNotifications({ page: 1 });
     } catch (err) {
+      if (!err.response || err.response.status >= 500) {
+        setRetryWarning("The previous submission's delivery could not be confirmed.");
+      }
       setSendError(err.response?.data?.message || "Failed to process notification");
       toast.error(err.response?.data?.message || "Failed to process notification");
     } finally {
       setSendLoading(false);
     }
+  };
+
+  const submitSend = () => {
+    if (!canSubmitSend || sendLoading) return;
+    if (retryWarning) {
+      requestConfirm({
+        title: "Resend to the selected audience?",
+        description: `${retryWarning} Resending may duplicate notifications already received.`,
+        confirmLabel: "Resend",
+        destructive: false,
+        onConfirm: sendNotification,
+      });
+      return;
+    }
+    return sendNotification();
   };
 
   // ---------------- TEMPLATE CRUD ----------------
@@ -869,6 +891,7 @@ export function useNotifications() {
   };
 
   const reuseNotification = (n) => {
+    setRetryWarning(n.status === "failed" ? describeFailedDelivery(n) : "");
     setStep(2);
     setTemplate(null);
     setVars({});

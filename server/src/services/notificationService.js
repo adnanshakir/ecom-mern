@@ -349,6 +349,14 @@ export async function sendPersonalBatch(items, { key, marketing = true, claimLea
     sendError = err;
   }
 
+  const stats = {
+    targeted: allowedItems.length,
+    withDevice: new Set(owners).size,
+    delivered,
+    failed,
+    ...(aborted ? { aborted: true } : {}),
+  };
+
   try {
     if (bad.length) await DeviceToken.deleteMany({ token: { $in: bad } });
     if (reached.size) {
@@ -360,18 +368,16 @@ export async function sendPersonalBatch(items, { key, marketing = true, claimLea
     if (sendError) {
       console.error("sendPersonalBatch cleanup error after send failure:", cleanupErr);
     } else {
-      throw cleanupErr;
+      sendError = cleanupErr;
     }
   }
 
-  if (sendError) throw sendError;
-  return {
-    targeted: allowedItems.length,
-    withDevice: new Set(owners).size,
-    delivered,
-    failed,
-    ...(aborted ? { aborted: true } : {}),
-  };
+  if (sendError) {
+    throw Object.assign(new Error(sendError.message, { cause: sendError }), {
+      deliveryStats: stats,
+    });
+  }
+  return stats;
 }
 
 // Broadcast to every app install (apps subscribe to topic "all")
@@ -654,7 +660,7 @@ async function dispatch(n, preResolvedPeople = null) {
     }
   } catch (e) {
     finalSet = {
-      ...(recordedStats ? { stats: recordedStats } : {}),
+      ...((recordedStats ?? e?.deliveryStats) && { stats: recordedStats ?? e.deliveryStats }),
       status: "failed",
       dispatchLock: false,
       result: {

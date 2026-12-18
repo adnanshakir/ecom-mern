@@ -486,7 +486,7 @@ Zod schemas used with React Hook Form across all forms:
 
 ### Prerequisites
 
-- **Node.js**: Node 22.13+ on the Node 22 line, or Node 24+ for local development alongside the backend.
+- **Node.js**: Node 22.22.2+ on the Node 22 line, Node 24.15.0+ on the Node 24 line, or Node 26+.
 - **pnpm**: `v12.x` (enable via `corepack enable` or install globally with `npm install -g pnpm` so `pnpm install` and workspace scripts are available)
 - **Backend API**: Running instance of the `server/` (default `http://localhost:5000`)
 
@@ -524,6 +524,8 @@ The client application will start at `http://localhost:3000`.
 
 ### 4. Build for Production
 
+Set `NEXT_PUBLIC_API_URL` to the HTTPS URL of the deployed backend before building.
+
 ```bash
 # Generate optimized production bundle
 pnpm build
@@ -540,7 +542,11 @@ pnpm lint
 
 # Auto-fix ESLint issues
 pnpm lint:fix
+```
 
+Run both Prettier commands from the repository root. From `client/`, run `cd ..` first.
+
+```bash
 # Format with Prettier
 pnpm format
 

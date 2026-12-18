@@ -1,9 +1,13 @@
 import { jest, describe, it, expect, beforeAll, afterEach, afterAll } from "@jest/globals";
+import express from "express";
 import request from "supertest";
 import mongoose from "mongoose";
 import testApp from "../app.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import User from "../models/admin/user.model.js";
+import CustomerProfile from "../models/customer/customer.model.js";
+import accountRoutes from "../routes/customer/account.routes.js";
+import { errorHandler } from "../middleware/error.middleware.js";
 import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 
 beforeAll(async () => {
@@ -437,6 +441,46 @@ describe("Customer Auth - Master OTP Feature", () => {
       .send({ phoneNumber: masterPhone, code: "999999" });
 
     expect(verifyRes.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("requires a fresh phone challenge for guarded account deletion and consumes it without signing in", async () => {
+    process.env.ALLOW_MASTER_OTP = "true";
+    process.env.MASTER_OTP_CODE = "999999";
+    const phoneNumber = "+919988776656";
+    const { verifyRes } = await phoneSignUp(testApp, phoneNumber);
+    expect(verifyRes.status).toBe(200);
+    const db = mongoose.connection.db;
+    expect(await db.collection("customerSession").countDocuments()).toBe(1);
+    await CustomerProfile.updateOne(
+      { authUserId: verifyRes.body.user.id },
+      { $set: { isActive: false } },
+      { upsert: true }
+    );
+
+    const deletionApp = express();
+    deletionApp.use(express.json());
+    deletionApp.use("/api/customers", accountRoutes);
+    deletionApp.use(errorHandler);
+    const deleteAccount = () =>
+      request(deletionApp)
+        .delete("/api/customers/me")
+        .set("Cookie", verifyRes.headers["set-cookie"])
+        .send({ otp: "999999" });
+
+    expect((await deleteAccount()).status).toBe(401);
+    const challenge = await request(testApp)
+      .post("/api/v1/customers/auth/phone-number/send-otp")
+      .set("Origin", "http://localhost:3000")
+      .send({ phoneNumber });
+    expect(challenge.status).toBe(200);
+
+    const deleted = await deleteAccount();
+    expect(deleted.status).toBe(200);
+    expect(
+      deleted.headers["set-cookie"].every((cookie) => cookie.includes("Expires=Thu, 01 Jan 1970"))
+    ).toBe(true);
+    expect(await db.collection("customerUser").findOne({ phoneNumber })).toBeNull();
+    expect(await db.collection("customerSession").countDocuments()).toBe(0);
   });
 
   it("completes email OTP sign-in for existing user with master OTP code when ALLOW_MASTER_OTP=true", async () => {

@@ -30,7 +30,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { CHANNEL_LABELS } from "@/lib/notificationTpl";
+import { CHANNEL_LABELS, describeFailedDelivery } from "@/lib/notificationTpl";
 
 export function HistoryTab({ notif }) {
   const {
@@ -204,9 +204,14 @@ export function HistoryTab({ notif }) {
                         </Badge>
                       )}
                       {n.status === "failed" && (
-                        <Badge variant="destructive" className="text-[11px]">
-                          Failed
-                        </Badge>
+                        <div className="space-y-1">
+                          <Badge variant="destructive" className="text-[11px]">
+                            Failed
+                          </Badge>
+                          <p className="max-w-xs whitespace-normal text-xs text-muted-foreground">
+                            {describeFailedDelivery(n)}
+                          </p>
+                        </div>
                       )}
                     </TableCell>
                     <TableCell className="text-xs whitespace-nowrap">
@@ -215,7 +220,7 @@ export function HistoryTab({ notif }) {
                         typeof n.stats.delivered === "number" &&
                         typeof n.stats.targeted === "number" ? (
                           <span className="tabular-nums text-foreground">
-                            {n.stats.delivered} of {n.stats.targeted}
+                            {n.stats.targeted} customers · {n.stats.delivered} device messages
                           </span>
                         ) : (
                           <span className="text-muted-foreground">—</span>
