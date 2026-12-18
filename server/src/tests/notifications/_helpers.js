@@ -2,6 +2,7 @@ import { jest } from "@jest/globals";
 import request from "supertest";
 import mongoose from "mongoose";
 import jwt from "jsonwebtoken";
+import { getTestPhoneOtp } from "../setup.js";
 
 export function createNotificationTestMocks() {
   const state = {
@@ -195,22 +196,25 @@ export async function createCustomerSession(
   CustomerProfile,
   { phoneNumber, name = "Customer" }
 ) {
-  await request(app)
+  const sendRes = await request(app)
     .post("/api/v1/customers/auth/phone-number/send-otp")
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber });
 
-  const db = mongoose.connection.db;
-  const doc = await db.collection("customerVerification").findOne({ identifier: phoneNumber });
-  const code = doc?.value?.split(":")[0];
+  expect(sendRes.status).toBe(200);
+  const code = await getTestPhoneOtp(phoneNumber);
+  expect(code).toBeTruthy();
 
   const verifyRes = await request(app)
     .post("/api/v1/customers/auth/phone-number/verify")
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber, code });
 
+  expect(verifyRes.status).toBe(200);
   const cookies = verifyRes.headers["set-cookie"];
+  expect(cookies).toBeDefined();
   const userId = verifyRes.body?.user?.id;
+  const db = mongoose.connection.db;
   if (userId && name) {
     await db.collection("customerUser").updateOne({ id: userId }, { $set: { name } });
   }

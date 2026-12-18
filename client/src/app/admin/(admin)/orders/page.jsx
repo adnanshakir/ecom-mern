@@ -35,6 +35,7 @@ export default function OrdersPage() {
     filters,
     selectedOrder,
     orderLoading,
+    statusUpdating,
     sheetOpen,
     loading,
     error,
@@ -220,7 +221,13 @@ export default function OrdersPage() {
             </div>
           ) : (
             selectedOrder && (
-              <OrderDetails order={selectedOrder} onStatusChange={handleStatusChange} />
+              <OrderDetails
+                order={selectedOrder}
+                statusUpdating={statusUpdating}
+                error={error}
+                onStatusChange={handleStatusChange}
+                onRefundRetry={() => changeStatus("cancelled")}
+              />
             )
           )}
         </SheetContent>
@@ -247,8 +254,12 @@ function OrderSelect({ value, placeholder, options, onChange }) {
   );
 }
 
-function OrderDetails({ order, onStatusChange }) {
+function OrderDetails({ order, statusUpdating, error, onStatusChange, onRefundRetry }) {
   const address = order.shippingAddress || {};
+  const payment = order.payment;
+  const needsRefundRecovery =
+    payment?.status === "refund_pending" ||
+    (payment?.status === "paid" && payment.refundStatus === "pending" && payment.refundId);
   return (
     <div className="grid gap-5 px-4 pb-6">
       <section>
@@ -306,12 +317,32 @@ function OrderDetails({ order, onStatusChange }) {
           Total <span>{money(order.total)}</span>
         </p>
       </section>
-      <OrderSelect
-        value={order.orderStatus}
-        placeholder="Update status"
-        options={statuses}
-        onChange={onStatusChange}
-      />
+      {needsRefundRecovery ? (
+        <div className="space-y-2">
+          {payment.refundStatus === "failed" && payment.refundAttempt >= 1 && (
+            <p className="text-sm text-muted-foreground">
+              The replacement refund failed. Review it in Razorpay, then retry reconciliation.
+            </p>
+          )}
+          <Button variant="outline" disabled={statusUpdating} onClick={onRefundRetry}>
+            {statusUpdating ? "Checking refund…" : "Retry refund reconciliation"}
+          </Button>
+        </div>
+      ) : (
+        order.orderStatus !== "cancelled" && (
+          <OrderSelect
+            value={order.orderStatus}
+            placeholder="Update status"
+            options={statuses}
+            onChange={onStatusChange}
+          />
+        )
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

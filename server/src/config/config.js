@@ -2,9 +2,11 @@ import dotenv from "dotenv";
 import path from "path";
 import { fileURLToPath } from "url";
 
-dotenv.config({
-  path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".env"),
-});
+if (process.env.NODE_ENV !== "test") {
+  dotenv.config({
+    path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".env"),
+  });
+}
 
 /**
  * Loads, trims, and validates environment variables.
@@ -90,6 +92,7 @@ export const loadConfig = (envSource = process.env) => {
           .map((o) => o.trim().replace(/\/$/, ""))
           .filter(Boolean)
       : [];
+  const getFrontendOrigins = () => [...new Set(parseOrigins(getEnv("FRONTEND_URL")))];
 
   const initialFrontendUrl = getEnv("FRONTEND_URL");
   const initialFrontendUrls = parseOrigins(initialFrontendUrl);
@@ -118,10 +121,10 @@ export const loadConfig = (envSource = process.env) => {
       return getEnv("FRONTEND_URL");
     },
     get frontendUrls() {
-      return parseOrigins(getEnv("FRONTEND_URL"));
+      return getFrontendOrigins();
     },
     get allowedOrigins() {
-      const frontendOrigins = parseOrigins(getEnv("FRONTEND_URL"));
+      const frontendOrigins = getFrontendOrigins();
       const trustedOrigins = parseOrigins(getEnv("TRUSTED_ORIGINS"));
       return Array.from(new Set([...frontendOrigins, ...trustedOrigins]));
     },
@@ -139,7 +142,7 @@ export const loadConfig = (envSource = process.env) => {
         return getEnv("BETTER_AUTH_SECRET");
       },
       get trustedOrigins() {
-        const frontendOrigins = parseOrigins(getEnv("FRONTEND_URL"));
+        const frontendOrigins = getFrontendOrigins();
         const trustedOrigins = parseOrigins(getEnv("TRUSTED_ORIGINS"));
         const combined = Array.from(new Set([...frontendOrigins, ...trustedOrigins]));
         if (isProd() || isTestEnv()) {

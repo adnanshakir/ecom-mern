@@ -3,7 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import morgan from "morgan";
 import cookieParser from "cookie-parser";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { config } from "./config/config.js";
 import { getCustomerAuthHandler } from "./config/customerAuth.js";
 
@@ -66,7 +66,7 @@ app.use(
   })
 );
 
-app.use(morgan(config.isProduction ? "combined" : "dev"));
+app.use(morgan(config.isProduction ? "combined" : "dev", { skip: () => config.isTest }));
 
 // Rate limiter for customer auth endpoints — 10 attempts per 15-minute window
 const customerAuthLimiter = rateLimit({

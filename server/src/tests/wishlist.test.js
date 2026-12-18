@@ -1,10 +1,9 @@
 import request from "supertest";
-import mongoose from "mongoose";
 import app from "../app.js";
 import Product from "../models/admin/product.model.js";
 import Category from "../models/admin/category.model.js";
 import Brand from "../models/admin/brand.model.js";
-import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
+import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -33,9 +32,7 @@ beforeEach(async () => {
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber: "+919876543210" });
 
-  const db = mongoose.connection.db;
-  const doc = await db.collection("customerVerification").findOne({ identifier: "+919876543210" });
-  const code = doc?.value?.split(":")[0];
+  const code = await getTestPhoneOtp("+919876543210");
 
   const verifyRes = await request(app)
     .post("/api/v1/customers/auth/phone-number/verify")
@@ -71,9 +68,7 @@ beforeEach(async () => {
 
 describe("GET /api/customers/wishlist", () => {
   it("creates and returns an empty wishlist if none exists", async () => {
-    const res = await request(app)
-      .get("/api/customers/wishlist")
-      .set("Cookie", customerCookies);
+    const res = await request(app).get("/api/customers/wishlist").set("Cookie", customerCookies);
 
     expect(res.status).toBe(200);
     expect(res.body.data.products).toHaveLength(0);

@@ -399,7 +399,7 @@ All mutating endpoints use Zod schemas to validate request payloads before they 
 
 ### Scripts (`src/scripts/`)
 
-- **`seedAdmin.js`**: One-shot script to seed the initial `super_admin` account into the database. Safe to run multiple times — exits early if the admin email already exists.
+- **`seedAdmin.js`** seeds a `super_admin` from `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD`. Set both in the script's environment before running it.
   ```bash
   node src/scripts/seedAdmin.js
   ```
@@ -579,7 +579,7 @@ pnpm test
 
 ### 1. Requirements
 
-- **Node.js**: `v18.0.0` or higher
+- **Node.js**: Node 22.13+ on the Node 22 line, or Node 24+. The backend suite was verified on Node 22.23.1.
 - **pnpm**: `v12.x` (enable via `corepack enable` or install globally with `npm install -g pnpm` so `pnpm install` and workspace scripts are available)
 - **MongoDB**: `v6.0+` (Local instance or MongoDB Atlas)
 
@@ -600,12 +600,27 @@ pnpm install
 
 ### 3. Environment File Configuration
 
+Start MongoDB as a replica set before starting the backend or using customer sign-in. Better Auth, checkout, and several other writes use transactions. For a local single-node replica set, create a writable data directory and run the following in one terminal:
+
+```bash
+mongod --dbpath ./mongo-data --bind_ip localhost --port 27017 --replSet rs0
+```
+
+Initialize it once from a second terminal and wait for the member to become primary:
+
+```bash
+mongosh --eval 'rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "localhost:27017" }] })'
+mongosh --eval 'db.hello().isWritablePrimary'
+```
+
+Use the local replica-set URI below, or use the URI for your Atlas replica set or sharded cluster.
+
 Create a `.env` file in the `server/` root directory:
 
 ```env
 PORT=5000
 NODE_ENV=development
-MONGO_URI=mongodb://localhost:27017/fibio-ecom
+MONGO_URI=mongodb://localhost:27017/fibio-ecom?replicaSet=rs0
 FRONTEND_URL=http://localhost:3000
 BETTER_AUTH_SECRET=replace_with_a_secret_at_least_32_characters_long
 
@@ -613,7 +628,7 @@ BETTER_AUTH_SECRET=replace_with_a_secret_at_least_32_characters_long
 RAZORPAY_KEY_ID=your_razorpay_key_id
 RAZORPAY_KEY_SECRET=your_razorpay_key_secret
 
-# JWT Configuration (single secret for both admin & customer tokens)
+# Admin JWT signing
 JWT_SECRET=your_jwt_secret_min_32_chars_long
 
 # Optional
@@ -625,19 +640,15 @@ IMAGEKIT_PRIVATE_KEY=your_imagekit_private_key
 IMAGEKIT_URL_ENDPOINT=https://ik.imagekit.io/your_id
 ```
 
-Replace the `BETTER_AUTH_SECRET` placeholder with a secret of at least 32 characters. Checkout requires MongoDB transaction support: use a replica set locally (for example, a single-node replica set) or a sharded/replica-set MongoDB Atlas deployment before configuring Razorpay credentials.
-
-> **Note**: Unlike earlier versions, this API uses a **single `JWT_SECRET`** for both admin and customer tokens. Customer tokens are distinguished via a `type: "customer"` claim in the payload. You do **not** need separate `CUSTOMER_JWT_SECRET` or `JWT_REFRESH_SECRET` variables.
+Set `BETTER_AUTH_SECRET` to a secret of at least 32 characters for customer sessions. In production, set `BETTER_AUTH_URL` to the public HTTPS origin that serves customer authentication. List each deployed storefront and admin browser origin in `FRONTEND_URL` or `TRUSTED_ORIGINS`.
 
 ### 4. Seed the Super Admin
 
-Before logging in for the first time, run the seeder to create the initial super admin account:
+Before logging in for the first time, set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in the seeder's environment. Use a password of at least 16 characters and at most 72 UTF-8 bytes. Optionally set `BOOTSTRAP_ADMIN_NAME`.
 
 ```bash
 node src/scripts/seedAdmin.js
 ```
-
-Default credentials: `admin@example.com` / `123456!` — **change these immediately after first login**.
 
 ### 5. Development & Production Execution
 
@@ -650,6 +661,12 @@ pnpm start
 ```
 
 The REST API will be live at `http://localhost:5000`. Health check endpoint: `http://localhost:5000/health`.
+
+#### Deploying changes to profile and refund handling
+
+- Configure every production browser origin before switching traffic. Use a coordinated cutover for all customer-profile and order-cancellation traffic. Older servers read and write the Better Auth email, while newer servers use the profile's contact email. Keep those routes on compatible servers during a rollback, or pause their writes until compatible handlers are available.
+- Before routing cancellation requests to an older version, settle or hold outstanding refunds for review. In particular, legacy records can have a pending Razorpay refund ID with a local `paid` status. An older cancellation handler can treat that combination as already refunded.
+- Use **Retry refund reconciliation** in the admin order details to check an admin cancellation or a checkout refund. The API equivalent is `PATCH /api/orders/:id/status` with `{"orderStatus":"cancelled"}`. A pending gateway refund is looked up without issuing another. A confirmed failed refund gets one automatic replacement attempt. If the replacement also fails, confirm the payment, full refund amount and refund status in Razorpay before issuing a manual refund there, then retry reconciliation to record it.
 
 ### 6. Running Tests
 

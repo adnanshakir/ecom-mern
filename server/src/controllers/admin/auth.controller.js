@@ -92,28 +92,45 @@ export const login = async (req, res, next) => {
     const accessToken = generateAccessToken(user);
     const refreshToken = generateRefreshToken();
 
-    // Revoke all previous active tokens for this user before issuing a new one
-    // so only one active admin session exists per user across devices.
-    await RefreshToken.updateMany(
-      { user: user._id, revoked: false },
-      { $set: { revoked: true, revokedReason: "replaced", revokedAt: new Date() } }
-    );
+    const startLoginSession = async (session) => {
+      const now = new Date();
+      const activeUser = await User.updateOne(
+        { _id: user._id, isActive: true, password: user.password },
+        { $set: { lastLogin: now } },
+        { session }
+      );
+      if (!activeUser.matchedCount) throw new ApiError(401, "Invalid email or password");
+
+      await RefreshToken.updateMany(
+        { user: user._id, revoked: false },
+        { $set: { revoked: true, revokedReason: "replaced", revokedAt: now } },
+        { session }
+      );
+      await RefreshToken.create(
+        [
+          {
+            user: user._id,
+            token: hashToken(refreshToken),
+            expiresAt: getRefreshTokenExpiryDate(),
+          },
+        ],
+        { session }
+      );
+    };
 
     try {
-      await RefreshToken.create({
-        user: user._id,
-        token: hashToken(refreshToken),
-        expiresAt: getRefreshTokenExpiryDate(),
-      });
+      try {
+        await mongoose.connection.transaction(startLoginSession);
+      } catch (err) {
+        if (!isTransactionsUnsupportedError(err)) throw err;
+        await startLoginSession();
+      }
     } catch (err) {
       if (err.code === 11000) {
         throw new ApiError(409, "Another login is in progress. Please try again.");
       }
       throw err;
     }
-
-    user.lastLogin = new Date();
-    await user.save();
 
     res.cookie(ADMIN_COOKIE_NAME, refreshToken, config.cookieOptions);
 

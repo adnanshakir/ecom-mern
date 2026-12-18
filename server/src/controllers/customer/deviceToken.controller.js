@@ -8,7 +8,7 @@ export const registerDevice = async (req, res) => {
     }
     const trimmedToken = token.trim();
 
-    const customerId = req.customerProfile?._id || req.customer?._id || req.customer?.id;
+    const customerId = req.customerProfile?._id;
     if (!customerId) return res.status(401).json({ message: "Customer profile not found" });
 
     const device = await DeviceToken.findOneAndUpdate(
@@ -35,7 +35,7 @@ export const unregisterDevice = async (req, res) => {
     }
     const trimmedToken = token.trim();
 
-    const customerId = req.customerProfile?._id || req.customer?._id || req.customer?.id;
+    const customerId = req.customerProfile?._id;
     if (!customerId) return res.status(401).json({ message: "Customer profile not found" });
 
     await DeviceToken.deleteOne({ token: trimmedToken, customer: customerId });

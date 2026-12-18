@@ -15,7 +15,7 @@ import Cart from "../models/customer/cart.model.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import { cleanupLegacyOrderIndexes } from "../config/db.js";
 import { generateAccessToken } from "../utils/token.js";
-import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
+import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 
 let adminToken;
 let staffToken;
@@ -77,9 +77,7 @@ beforeEach(async () => {
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber: phone });
 
-  const db = mongoose.connection.db;
-  const verDoc = await db.collection("customerVerification").findOne({ identifier: phone });
-  const code = verDoc?.value?.split(":")[0];
+  const code = await getTestPhoneOtp(phone);
   const verifyRes = await request(app)
     .post("/api/v1/customers/auth/phone-number/verify")
     .set("Origin", "http://localhost:3000")
@@ -368,6 +366,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
             id: rzpPaymentId,
             order_id: rzpOrderId,
             status: "authorized",
+            currency: "INR",
             amount: (2 * 1000 + 2 * 800 + 100) * 100,
           }),
         };
@@ -418,6 +417,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
             id: rzpPaymentId,
             order_id: rzpOrderId,
             status: "captured",
+            currency: "INR",
             amount: (2 * 1000 + 2 * 800 + 100) * 100,
           }),
         };
@@ -425,19 +425,30 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
       throw new Error(`Unexpected fetch: ${url}`);
     });
 
-    const reconCapturedRes = await request(app)
-      .post("/api/customers/payments/reconcile")
-      .set("Cookie", customerCookies)
-      .send({ razorpayOrderId: rzpOrderId, razorpayPaymentId: rzpPaymentId });
+    const confirmCapture = () =>
+      request(app)
+        .post("/api/customers/payments/reconcile")
+        .set("Cookie", customerCookies)
+        .send({ razorpayOrderId: rzpOrderId, razorpayPaymentId: rzpPaymentId });
 
-    expect(reconCapturedRes.status).toBe(200);
-    expect(reconCapturedRes.body.data.status).toBe("paid");
+    const captured = await Promise.all([confirmCapture(), confirmCapture()]);
+    for (const response of captured) {
+      expect(response.status).toBe(200);
+      expect(response.body.data.status).toBe("paid");
+    }
     orderInDb = await Order.findById(createRes.body.data.orderId);
     expect(orderInDb.payment.status).toBe("paid");
     expect(orderInDb.payment.paidAt).toBeTruthy();
     expect(orderInDb.stockDeducted).toBe(true);
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
     expect((await ProductVariant.findById(variantB._id)).stock).toBe(0);
+    const ledger = await InventoryMovement.find({ order: orderInDb._id }).sort("previousStock");
+    expect(
+      ledger.map(({ type, previousStock, newStock }) => ({ type, previousStock, newStock }))
+    ).toEqual([
+      { type: "sale", previousStock: 2, newStock: 0 },
+      { type: "sale", previousStock: 10, newStock: 8 },
+    ]);
   });
 
   it("handles post-checkout stock drop without partial stock deduction, records durable refund_pending -> refunded recovery, and surfaces order in getCustomerOrders", async () => {
@@ -445,6 +456,12 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
     const rzpPaymentId = "pay_stock_drop_1";
     const totalPaise = (2 * 1000 + 2 * 800 + 100) * 100;
     let refundShouldFail = true;
+    let lookupShouldFail = false;
+    let gatewayRefunds = [];
+    let nextRefundId = "rfnd_auto_001";
+    const refundKeys = [];
+    const refund = { id: "rfnd_auto_001", amount: totalPaise, payment_id: rzpPaymentId };
+    const replacement = { ...refund, id: "rfnd_auto_002" };
 
     global.fetch = jest.fn(async (url, opts) => {
       if (url === "https://api.razorpay.com/v1/orders") {
@@ -460,15 +477,21 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
             id: rzpPaymentId,
             order_id: rzpOrderId,
             status: "captured",
+            currency: "INR",
             amount: totalPaise,
           }),
         };
       }
       if (url === `https://api.razorpay.com/v1/payments/${rzpPaymentId}/refund`) {
+        refundKeys.push(opts.headers["X-Refund-Idempotency"]);
         if (refundShouldFail) {
           return { ok: false, status: 502 };
         }
-        return { ok: true, json: async () => ({ id: "rfnd_auto_001", amount: totalPaise }) };
+        return { ok: true, json: async () => ({ ...refund, id: nextRefundId, status: "pending" }) };
+      }
+      if (url === `https://api.razorpay.com/v1/payments/${rzpPaymentId}/refunds`) {
+        if (lookupShouldFail) return { ok: false, status: 502 };
+        return { ok: true, json: async () => ({ items: gatewayRefunds }) };
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -513,17 +536,53 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
 
     // Reconciliation retries automatic refund once gateway recovers
     refundShouldFail = false;
-    const reconRes = await request(app)
-      .post("/api/customers/payments/reconcile")
-      .set("Cookie", customerCookies)
-      .send({ razorpayOrderId: rzpOrderId, razorpayPaymentId: rzpPaymentId });
+    const reconcile = () =>
+      request(app)
+        .post("/api/customers/payments/reconcile")
+        .set("Cookie", customerCookies)
+        .send({ razorpayOrderId: rzpOrderId, razorpayPaymentId: rzpPaymentId });
+    const pending = await reconcile();
+    expect(pending.status).toBe(200);
+    expect(pending.body.data.status).toBe("refund_pending");
+    expect((await Order.findById(pendingRecoveryOrder._id)).payment.refundStatus).toBe("pending");
 
+    await CustomerProfile.updateOne({ _id: customerProfile._id }, { $set: { isActive: false } });
+    const newCheckout = await request(app)
+      .post("/api/customers/payments/orders")
+      .set("Cookie", customerCookies)
+      .send({ addressId });
+    expect(newCheckout.status).toBe(403);
+
+    lookupShouldFail = true;
+    expect((await reconcile()).body.data.status).toBe("refund_pending");
+    let storedPayment = (await Order.findById(pendingRecoveryOrder._id)).payment;
+    expect(storedPayment).toMatchObject({ refundId: refund.id, refundStatus: "pending" });
+    expect(refundKeys).toHaveLength(2);
+
+    lookupShouldFail = false;
+    gatewayRefunds = [{ ...refund, status: "failed" }];
+    refundShouldFail = true;
+    nextRefundId = replacement.id;
+    expect((await reconcile()).body.data.status).toBe("refund_pending");
+    storedPayment = (await Order.findById(pendingRecoveryOrder._id)).payment;
+    expect(storedPayment.refundAttempt).toBe(1);
+    expect(storedPayment.refundId).toBeUndefined();
+
+    refundShouldFail = false;
+    expect((await reconcile()).body.data.status).toBe("refund_pending");
+    gatewayRefunds.push({ ...replacement, status: "processed" });
+    const reconRes = await request(app)
+      .patch(`/api/orders/${pendingRecoveryOrder.id}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ orderStatus: "cancelled" });
     expect(reconRes.status).toBe(200);
-    expect(reconRes.body.data.status).toBe("refunded");
+    expect(reconRes.body.data.payment.status).toBe("refunded");
+    const originalKey = `order-refund-${pendingRecoveryOrder.id}`;
+    expect(refundKeys).toEqual([originalKey, originalKey, `${originalKey}-1`, `${originalKey}-1`]);
 
     const refundedOrder = await Order.findById(createRes.body.data.orderId);
     expect(refundedOrder.payment.status).toBe("refunded");
-    expect(refundedOrder.payment.refundId).toBe("rfnd_auto_001");
+    expect(refundedOrder.payment.refundId).toBe(replacement.id);
     expect(refundedOrder.payment.refundStatus).toBe("processed");
     expect(refundedOrder.fulfillmentRecoveryNeeded).toBe(false);
     expect(refundedOrder.orderStatus).toBe("cancelled");
@@ -763,7 +822,7 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     expect(failRefundRes.status).toBe(502);
     let current = await Order.findById(order._id);
     expect(current.orderStatus).toBe("placed");
-    expect(current.payment.status).toBe("paid");
+    expect(current.payment.status).toBe("refund_pending");
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
 
     // 2. Refund succeeds, but variantB was deleted causing stock restoration to fail ->
@@ -771,9 +830,20 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     await ProductVariant.deleteOne({ _id: variantB._id });
     let refundCalls = 0;
     global.fetch = jest.fn(async (url) => {
+      if (url === `https://api.razorpay.com/v1/payments/${payId}/refunds`) {
+        return { ok: true, json: async () => ({ items: [] }) };
+      }
       if (url === `https://api.razorpay.com/v1/payments/${payId}/refund`) {
         refundCalls += 1;
-        return { ok: true, json: async () => ({ id: "rfnd_cancel_1" }) };
+        return {
+          ok: true,
+          json: async () => ({
+            id: "rfnd_cancel_1",
+            status: "processed",
+            payment_id: payId,
+            amount: order.total * 100,
+          }),
+        };
       }
       throw new Error(`Unexpected fetch: ${url}`);
     });
@@ -832,6 +902,69 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     expect(movements.every((m) => m.type === "return")).toBe(true);
   });
 
+  it("keeps a known refund pending through lookup errors and supports operator reconciliation after a failed replacement", async () => {
+    const order = await seedPaidOrder({ orderNumber: "ORD-LOOKUP-FAIL" });
+    const paymentId = order.payment.razorpayPaymentId;
+    const baseUrl = `https://api.razorpay.com/v1/payments/${paymentId}`;
+    const original = { id: "rfnd_original", payment_id: paymentId, amount: order.total * 100 };
+    const replacement = { ...original, id: "rfnd_replacement" };
+    let refunds = null;
+    const refundKeys = [];
+    global.fetch = jest.fn(async (url, options) => {
+      if (url === `${baseUrl}/refund`) {
+        refundKeys.push(options.headers["X-Refund-Idempotency"]);
+        return refundKeys.length === 1
+          ? { ok: true, json: async () => ({ ...original, status: "pending" }) }
+          : { ok: true, json: async () => ({ ...replacement, status: "failed" }) };
+      }
+      if (url === `${baseUrl}/refunds` && refunds) {
+        return { ok: true, json: async () => ({ items: refunds }) };
+      }
+      return { ok: false, status: 502 };
+    });
+
+    const updateStatus = (orderStatus) =>
+      request(app)
+        .patch(`/api/orders/${order.id}/status`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ orderStatus });
+
+    expect((await updateStatus("cancelled")).status).toBe(409);
+    expect((await updateStatus("cancelled")).status).toBe(502);
+    const pending = await Order.findById(order.id);
+    expect(pending.payment).toMatchObject({
+      status: "refund_pending",
+      refundStatus: "pending",
+      refundId: original.id,
+      refundClaimedAt: null,
+    });
+    expect(pending.payment.refundError).toBeTruthy();
+    expect((await updateStatus("packed")).status).toBe(409);
+    expect((await ProductVariant.findById(variantA.id)).stock).toBe(8);
+
+    refunds = [{ ...original, status: "failed" }];
+    expect((await updateStatus("cancelled")).status).toBe(409);
+    refunds.push({ ...replacement, status: "failed" });
+    expect((await updateStatus("cancelled")).status).toBe(409);
+    expect((await Order.findById(order.id)).payment).toMatchObject({
+      status: "refund_pending",
+      refundStatus: "failed",
+      refundId: replacement.id,
+      refundAttempt: 1,
+    });
+    const originalKey = `order-refund-${order.id}`;
+    expect(refundKeys).toEqual([originalKey, `${originalKey}-1`]);
+
+    const manualRefund = { ...original, id: "rfnd_operator", status: "processed" };
+    refunds.push(manualRefund);
+    expect((await updateStatus("cancelled")).status).toBe(200);
+    const cancelled = await Order.findById(order.id);
+    expect(cancelled.orderStatus).toBe("cancelled");
+    expect(cancelled.payment).toMatchObject({ status: "refunded", refundId: manualRefund.id });
+    expect((await ProductVariant.findById(variantA.id)).stock).toBe(10);
+    expect(refundKeys).toHaveLength(2);
+  });
+
   it("reclaims stale pending refund claims only after lease expires and reconciles existing Razorpay refunds without duplicating them", async () => {
     const order = await seedPaidOrder({ orderNumber: "ORD-LEASE-1" });
     const payId = order.payment.razorpayPaymentId;
@@ -866,7 +999,14 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
         return {
           ok: true,
           json: async () => ({
-            items: [{ id: "rfnd_existing_lease", status: "processed", created_at: 1730000000 }],
+            items: [
+              {
+                id: "rfnd_existing_lease",
+                status: "processed",
+                payment_id: payId,
+                amount: order.total * 100,
+              },
+            ],
           }),
         };
       }
@@ -889,7 +1029,7 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     expect(reclaimedRes.body.data.orderStatus).toBe("cancelled");
   });
 
-  it("converts Razorpay fetch abort timeouts to 504 and resets refundStatus to failed so it is not stuck pending", async () => {
+  it("returns 504 on Razorpay timeouts and holds fulfillment until the gateway can be reconciled", async () => {
     const order = await seedPaidOrder({ orderNumber: "ORD-TIMEOUT-1" });
     global.fetch = jest.fn(async () => {
       const abortErr = new Error("The operation was aborted");
@@ -904,7 +1044,16 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
 
     expect(timeoutRes.status).toBe(504);
     const updated = await Order.findById(order._id);
-    expect(updated.payment.refundStatus).toBe("failed");
+    expect(updated.payment).toMatchObject({
+      status: "refund_pending",
+      refundStatus: "pending",
+      refundClaimedAt: null,
+    });
     expect(updated.orderStatus).toBe("placed");
+    const fulfillment = await request(app)
+      .patch(`/api/orders/${order._id}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ orderStatus: "packed" });
+    expect(fulfillment.status).toBe(409);
   });
 });

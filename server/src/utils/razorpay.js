@@ -78,22 +78,48 @@ export const fetchRazorpayRefunds = async (razorpayPaymentId) =>
     "Unable to fetch payment refunds"
   );
 
-export const createRazorpayRefund = async (razorpayPaymentId, amount, notes = {}) => {
-  const payload = { notes };
-  if (Number.isInteger(amount) && amount > 0) {
-    payload.amount = amount;
+const validateRefund = (refund, paymentId, amount) => {
+  if (
+    !refund?.id ||
+    refund.payment_id !== paymentId ||
+    refund.amount !== amount ||
+    !["pending", "processed", "failed"].includes(refund.status)
+  ) {
+    throw new ApiError(502, "Payment gateway did not confirm a matching refund");
   }
+  return refund;
+};
 
-  return razorpayFetch(
+export const getMatchingRazorpayRefund = async (paymentId, amount, refundId) => {
+  const collection = await fetchRazorpayRefunds(paymentId);
+  if (!Array.isArray(collection?.items)) throw new ApiError(502, "Invalid payment refund response");
+  const matching = collection.items.filter(
+    (item) => item?.payment_id === paymentId && item.amount === amount
+  );
+  const existing = refundId && matching.find((item) => item.id === refundId);
+  if (refundId && !existing) throw new ApiError(502, "Recorded refund could not be confirmed");
+  if (existing && existing.status !== "failed") return validateRefund(existing, paymentId, amount);
+  const active = matching.find((item) => item.status !== "failed");
+  const refund = active || existing;
+  return refund ? validateRefund(refund, paymentId, amount) : null;
+};
+
+export const createRazorpayRefund = async (razorpayPaymentId, amount, notes, attempt = 0) => {
+  if (!Number.isSafeInteger(amount) || amount <= 0 || !notes?.orderId) {
+    throw new ApiError(500, "Invalid refund operation");
+  }
+  const refund = await razorpayFetch(
     `https://api.razorpay.com/v1/payments/${encodeURIComponent(razorpayPaymentId)}/refund`,
     {
       method: "POST",
       headers: {
         Authorization: getRazorpayAuthHeader(),
         "Content-Type": "application/json",
+        "X-Refund-Idempotency": `order-refund-${notes.orderId}${attempt ? `-${attempt}` : ""}`,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ amount, speed: "normal", notes }),
     },
     "Unable to initiate payment refund"
   );
+  return validateRefund(refund, razorpayPaymentId, amount);
 };

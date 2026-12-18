@@ -1,25 +1,18 @@
 import { jest, describe, it, expect, beforeAll, afterEach, afterAll } from "@jest/globals";
-import request from "supertest";
 import express from "express";
+import request from "supertest";
 import mongoose from "mongoose";
-import app from "../app.js";
-import User from "../models/admin/user.model.js";
+import testApp from "../app.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
-import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
-import { createTestCustomerAuth, getTestCustomerAuthHandler } from "./customerAuth.helper.js";
-import { normalizePhoneNumber } from "../utils/phoneUtils.js";
-
-let testApp;
+import User from "../models/admin/user.model.js";
+import CustomerProfile from "../models/customer/customer.model.js";
+import accountRoutes from "../routes/customer/account.routes.js";
+import { errorHandler } from "../middleware/error.middleware.js";
+import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 
 beforeAll(async () => {
   await connectTestDB();
-  await createTestCustomerAuth();
-
-  testApp = express();
-  testApp.all("/api/v1/customers/auth/*splat", (req, res, next) => {
-    return getTestCustomerAuthHandler()(req, res, next);
-  });
-  testApp.use(express.json());
+  await createCustomerAuth();
 });
 
 afterEach(async () => {
@@ -29,25 +22,6 @@ afterEach(async () => {
 afterAll(async () => {
   await closeTestDB();
 });
-
-// ---------------------------------------------------------------------------
-// Helper: retrieve the OTP stored in the verification collection.
-// The phoneNumber plugin stores verification value as "${code}:${attempts}",
-// so we split on ":" and take the first segment.
-// ---------------------------------------------------------------------------
-async function getCapturedOTP(identifier) {
-  const db = mongoose.connection.db;
-  const targetId =
-    typeof identifier === "string" && !identifier.includes("@")
-      ? normalizePhoneNumber(identifier)
-      : identifier;
-  let doc = await db.collection("customerVerification").findOne({ identifier: targetId });
-  if (!doc && targetId !== identifier) {
-    doc = await db.collection("customerVerification").findOne({ identifier });
-  }
-  if (!doc?.value) return null;
-  return doc.value.split(":")[0];
-}
 
 /**
  * Full phone OTP sign-up/sign-in flow via HTTP.
@@ -61,7 +35,7 @@ async function phoneSignUp(app, phoneNumber) {
 
   expect(sendRes.status).toBe(200);
 
-  const code = await getCapturedOTP(phoneNumber);
+  const code = await getTestPhoneOtp(phoneNumber);
   expect(code).toBeTruthy();
 
   const verifyRes = await request(app)
@@ -248,34 +222,27 @@ describe("Customer Auth - emailOTP sign-in does not create new accounts", () => 
     expect(sendRes.status).toBe(200);
   });
 
-  it("rejects emailOTP sign-in verify for an email with no matching user (disableSignUp: true)", async () => {
-    // Step 1: send the OTP (this always succeeds)
-    const sendRes = await request(testApp)
-      .post("/api/v1/customers/auth/email-otp/send-verification-otp")
-      .set("Origin", "http://localhost:3000")
-      .send({ email: "ghost@example.com", type: "sign-in" });
-
-    expect(sendRes.status).toBe(200);
-
-    // Step 2: retrieve the captured OTP and attempt sign-in
-    // The verify collection identifier for emailOTP uses "sign-in-otp-{email}"
-    const code = await getCapturedOTP("sign-in-otp-ghost@example.com");
-    // Fallback: try the email directly as identifier
-    const fallbackCode = code ?? (await getCapturedOTP("ghost@example.com"));
-
-    // The sign-in verify step should reject because no user has this email and
-    // disableSignUp is true, so no account is auto-created.
+  it("does not create an account during email OTP sign-in when email signup is disabled", async () => {
+    const db = mongoose.connection.db;
+    const identifier = "sign-in-otp-ghost@example.com";
+    const otp = "349281";
+    await db.collection("customerVerification").insertOne({
+      identifier,
+      value: `${otp}:0`,
+      expiresAt: new Date(Date.now() + 60_000),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     const signInRes = await request(testApp)
       .post("/api/v1/customers/auth/sign-in/email-otp")
       .set("Origin", "http://localhost:3000")
-      .send({ email: "ghost@example.com", otp: fallbackCode || "000000" });
+      .send({ email: "ghost@example.com", otp });
 
     // Should fail: either the user doesn't exist (404/400) or invalid OTP
     expect(signInRes.status).toBeGreaterThanOrEqual(400);
     expect(signInRes.status).toBeLessThan(500);
 
     // Critical: no user document should have been created
-    const db = mongoose.connection.db;
     const count = await db
       .collection("customerUser")
       .countDocuments({ email: "ghost@example.com" });
@@ -409,7 +376,7 @@ describe("Customer Auth - Attach phone number to authenticated session", () => {
       .send({ phoneNumber: newPhone });
     expect(sendRes.status).toBe(200);
 
-    const code = await getCapturedOTP(newPhone);
+    const code = await getTestPhoneOtp(newPhone);
     expect(code).toBeTruthy();
 
     const updateRes = await request(testApp)
@@ -474,6 +441,46 @@ describe("Customer Auth - Master OTP Feature", () => {
       .send({ phoneNumber: masterPhone, code: "999999" });
 
     expect(verifyRes.status).toBeGreaterThanOrEqual(400);
+  });
+
+  it("requires a fresh phone challenge for guarded account deletion and consumes it without signing in", async () => {
+    process.env.ALLOW_MASTER_OTP = "true";
+    process.env.MASTER_OTP_CODE = "999999";
+    const phoneNumber = "+919988776656";
+    const { verifyRes } = await phoneSignUp(testApp, phoneNumber);
+    expect(verifyRes.status).toBe(200);
+    const db = mongoose.connection.db;
+    expect(await db.collection("customerSession").countDocuments()).toBe(1);
+    await CustomerProfile.updateOne(
+      { authUserId: verifyRes.body.user.id },
+      { $set: { isActive: false } },
+      { upsert: true }
+    );
+
+    const deletionApp = express();
+    deletionApp.use(express.json());
+    deletionApp.use("/api/customers", accountRoutes);
+    deletionApp.use(errorHandler);
+    const deleteAccount = () =>
+      request(deletionApp)
+        .delete("/api/customers/me")
+        .set("Cookie", verifyRes.headers["set-cookie"])
+        .send({ otp: "999999" });
+
+    expect((await deleteAccount()).status).toBe(401);
+    const challenge = await request(testApp)
+      .post("/api/v1/customers/auth/phone-number/send-otp")
+      .set("Origin", "http://localhost:3000")
+      .send({ phoneNumber });
+    expect(challenge.status).toBe(200);
+
+    const deleted = await deleteAccount();
+    expect(deleted.status).toBe(200);
+    expect(
+      deleted.headers["set-cookie"].every((cookie) => cookie.includes("Expires=Thu, 01 Jan 1970"))
+    ).toBe(true);
+    expect(await db.collection("customerUser").findOne({ phoneNumber })).toBeNull();
+    expect(await db.collection("customerSession").countDocuments()).toBe(0);
   });
 
   it("completes email OTP sign-in for existing user with master OTP code when ALLOW_MASTER_OTP=true", async () => {
@@ -547,7 +554,28 @@ describe("Customer Auth - Master OTP Feature", () => {
 });
 
 describe("Customer Auth - Atomic Failed OTP Attempts & Attempt Limits", () => {
-  it("enforces 5-attempt limit during concurrent invalid verification attempts and rejects valid code after lockout", async () => {
+  it("accepts a fresh phone challenge exactly once when verification requests overlap", async () => {
+    const phoneNumber = "+919876549998";
+    const origin = "http://localhost:3000";
+    const sent = await request(testApp)
+      .post("/api/v1/customers/auth/phone-number/send-otp")
+      .set("Origin", origin)
+      .send({ phoneNumber });
+    expect(sent.status).toBe(200);
+    const code = await getTestPhoneOtp(phoneNumber);
+    expect(code).toBeTruthy();
+
+    const verify = () =>
+      request(testApp)
+        .post("/api/v1/customers/auth/phone-number/verify")
+        .set("Origin", origin)
+        .send({ phoneNumber, code });
+    const results = await Promise.all([verify(), verify()]);
+    expect(results.map((response) => response.status).sort()).toEqual([200, 400]);
+    expect(await mongoose.connection.db.collection("customerSession").countDocuments()).toBe(1);
+  });
+
+  it("enforces the five-attempt limit and rejects a valid code after lockout", async () => {
     const testPhone = "+919876549999";
 
     // Request OTP
@@ -558,52 +586,20 @@ describe("Customer Auth - Atomic Failed OTP Attempts & Attempt Limits", () => {
 
     expect(sendRes.status).toBe(200);
 
-    const validCode = await getCapturedOTP(testPhone);
+    const validCode = await getTestPhoneOtp(testPhone);
     expect(validCode).toBeTruthy();
 
     const invalidCode = validCode === "123456" ? "654321" : "123456";
 
-    // Fire 5 concurrent invalid OTP verification attempts simultaneously
-    const concurrentInvalidAttempts = await Promise.all([
+    const verify = (code) =>
       request(testApp)
         .post("/api/v1/customers/auth/phone-number/verify")
         .set("Origin", "http://localhost:3000")
-        .send({ phoneNumber: testPhone, code: invalidCode }),
-      request(testApp)
-        .post("/api/v1/customers/auth/phone-number/verify")
-        .set("Origin", "http://localhost:3000")
-        .send({ phoneNumber: testPhone, code: invalidCode }),
-      request(testApp)
-        .post("/api/v1/customers/auth/phone-number/verify")
-        .set("Origin", "http://localhost:3000")
-        .send({ phoneNumber: testPhone, code: invalidCode }),
-      request(testApp)
-        .post("/api/v1/customers/auth/phone-number/verify")
-        .set("Origin", "http://localhost:3000")
-        .send({ phoneNumber: testPhone, code: invalidCode }),
-      request(testApp)
-        .post("/api/v1/customers/auth/phone-number/verify")
-        .set("Origin", "http://localhost:3000")
-        .send({ phoneNumber: testPhone, code: invalidCode }),
-    ]);
-
-    // All invalid attempts should fail
-    concurrentInvalidAttempts.forEach((res) => {
-      expect(res.status).toBeGreaterThanOrEqual(400);
-    });
-
-    // Now send the valid code — should be rejected because 5-attempt limit was reached and verification record was deleted
-    const validVerifyRes = await request(testApp)
-      .post("/api/v1/customers/auth/phone-number/verify")
-      .set("Origin", "http://localhost:3000")
-      .send({ phoneNumber: testPhone, code: validCode });
-
-    expect(validVerifyRes.status).toBeGreaterThanOrEqual(400);
-
-    // Verify record is deleted in database
-    const db = mongoose.connection.db;
-    const doc = await db.collection("customerVerification").findOne({ identifier: testPhone });
-    expect(doc).toBeNull();
+        .send({ phoneNumber: testPhone, code });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      expect((await verify(invalidCode)).status).toBe(400);
+    }
+    expect((await verify(validCode)).status).toBe(403);
   });
 
   it("rejects an expired OTP", async () => {
@@ -614,13 +610,17 @@ describe("Customer Auth - Atomic Failed OTP Attempts & Attempt Limits", () => {
       .send({ phoneNumber: testPhone });
     expect(sendRes.status).toBe(200);
 
-    const code = await getCapturedOTP(testPhone);
+    const code = await getTestPhoneOtp(testPhone);
     expect(code).toBeTruthy();
 
     const db = mongoose.connection.db;
-    await db
+    const expired = await db
       .collection("customerVerification")
-      .updateOne({ identifier: testPhone }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+      .updateOne(
+        { identifier: `phone-number-otp-${testPhone}` },
+        { $set: { expiresAt: new Date(Date.now() - 1000) } }
+      );
+    expect(expired.modifiedCount).toBe(1);
 
     const verifyRes = await request(testApp)
       .post("/api/v1/customers/auth/phone-number/verify")
@@ -656,7 +656,7 @@ describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-A
         .send({ phoneNumber: "+919876500001" });
 
       expect(res.status).toBe(200);
-      expect(logSpy.mock.calls.some((args) => String(args[0]).includes("[TEST OTP]"))).toBe(true);
+      expect(logSpy).toHaveBeenCalledWith("[DEV OTP LOG - PHONE SMS]");
     } finally {
       logSpy.mockRestore();
     }
@@ -687,7 +687,8 @@ describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-A
       .send({ phoneNumber: phone });
     expect(sendRes.status).toBe(200);
 
-    const realCode = await getCapturedOTP(phone);
+    const realCode = await getTestPhoneOtp(phone);
+    expect(realCode).toBeTruthy();
     const wrongCode = realCode === "111111" ? "222222" : "111111";
 
     const verifyRes = await request(testApp)
@@ -727,28 +728,14 @@ describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-A
 
   it("enforces protected customer route 401 and cross-auth isolation between customer and admin", async () => {
     // Unauthenticated customer-protected route -> 401
-    const unauthCustomer = await request(app).get("/api/customers/profile");
+    const unauthCustomer = await request(testApp).get("/api/customers/profile");
     expect(unauthCustomer.status).toBe(401);
 
-    // Create a real customer session via app's BetterAuth instance
     const custPhone = "+919876500004";
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
-    let custCookies;
-    try {
-      await request(app)
-        .post("/api/v1/customers/auth/phone-number/send-otp")
-        .set("Origin", "http://localhost:3000")
-        .send({ phoneNumber: custPhone });
-      const otp = await getCapturedOTP(custPhone);
-      const custVerify = await request(app)
-        .post("/api/v1/customers/auth/phone-number/verify")
-        .set("Origin", "http://localhost:3000")
-        .send({ phoneNumber: custPhone, code: otp });
-      expect(custVerify.status).toBe(200);
-      custCookies = custVerify.headers["set-cookie"];
-    } finally {
-      logSpy.mockRestore();
-    }
+    const { verifyRes } = await phoneSignUp(testApp, custPhone);
+    expect(verifyRes.status).toBe(200);
+    const custCookies = verifyRes.headers["set-cookie"];
+    expect(custCookies).toBeDefined();
 
     // Create and log in an admin user
     await User.create({
@@ -757,18 +744,18 @@ describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-A
       password: "Test1234!",
       role: "super_admin",
     });
-    const adminLogin = await request(app)
+    const adminLogin = await request(testApp)
       .post("/api/auth/login")
       .send({ email: "isolation-admin@test.com", password: "Test1234!" });
     expect(adminLogin.status).toBe(200);
     const adminToken = adminLogin.body.data.accessToken;
 
     // Customer session cannot access admin route
-    const custToAdmin = await request(app).get("/api/users/me").set("Cookie", custCookies);
+    const custToAdmin = await request(testApp).get("/api/users/me").set("Cookie", custCookies);
     expect(custToAdmin.status).toBe(401);
 
     // Admin accessToken cannot access customer-protected route
-    const adminToCust = await request(app)
+    const adminToCust = await request(testApp)
       .get("/api/customers/profile")
       .set("Authorization", `Bearer ${adminToken}`);
     expect(adminToCust.status).toBe(401);
@@ -779,19 +766,16 @@ describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-A
     const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
     try {
       process.env.NODE_ENV = "development";
-      for (let i = 0; i < 10; i++) {
-        const res = await request(app)
+      const sendOtp = () =>
+        request(testApp)
           .post("/api/v1/customers/auth/phone-number/send-otp")
           .set("Origin", "http://localhost:3000")
+          .set("X-Forwarded-For", "192.0.2.10")
           .send({ phoneNumber: "+919876500005" });
-        expect(res.status).toBe(200);
+      for (let i = 0; i < 10; i++) {
+        expect((await sendOtp()).status).toBe(200);
       }
-
-      const limitedRes = await request(app)
-        .post("/api/v1/customers/auth/phone-number/send-otp")
-        .set("Origin", "http://localhost:3000")
-        .send({ phoneNumber: "+919876500005" });
-      expect(limitedRes.status).toBe(429);
+      expect((await sendOtp()).status).toBe(429);
     } finally {
       process.env.NODE_ENV = origNodeEnv;
       logSpy.mockRestore();

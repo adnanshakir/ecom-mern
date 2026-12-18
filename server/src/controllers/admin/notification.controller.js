@@ -78,7 +78,7 @@ export const createNotification = async (req, res) => {
       tickerDurationHours = 24,
       audience,
       personalImage = false,
-    } = req.body;
+    } = req.body || {};
     if (typeof title !== "string" || !title.trim()) {
       return res.status(400).json({ message: "Title is required" });
     }
@@ -96,6 +96,25 @@ export const createNotification = async (req, res) => {
     }
     if (!VALID_CHANNELS.includes(channel)) {
       return res.status(400).json({ message: "Invalid channel" });
+    }
+    if (
+      typeof sendNow !== "boolean" ||
+      typeof personalImage !== "boolean" ||
+      !Number.isFinite(tickerDurationHours) ||
+      tickerDurationHours <= 0
+    ) {
+      return res.status(400).json({ message: "Invalid notification settings" });
+    }
+    if (audience !== undefined && !["all", "segment"].includes(audience?.type)) {
+      return res.status(400).json({ message: "Invalid audience type" });
+    }
+    if (
+      typeof link !== "string" ||
+      (link &&
+        !/^\/(?![/\\])[^\\\s]*$/.test(link) &&
+        !(/^https?:\/\//i.test(link) && URL.canParse(link)))
+    ) {
+      return res.status(400).json({ message: "Link must be a storefront path or an HTTP(S) URL" });
     }
 
     const isSegment = audience?.type === "segment";
@@ -207,9 +226,15 @@ export const endTicker = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ message: "Invalid notification id" });
     }
-    const n = await Notification.findByIdAndUpdate(
-      req.params.id,
-      { tickerEndsAt: new Date() },
+    const now = new Date();
+    const n = await Notification.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        channel: { $in: ["web", "both"] },
+        status: "sent",
+        tickerEndsAt: { $gt: now },
+      },
+      { tickerEndsAt: now },
       { returnDocument: "after" }
     );
     if (!n) return res.status(404).json({ message: "Not found" });

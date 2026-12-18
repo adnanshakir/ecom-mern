@@ -3,7 +3,8 @@ import Order from "../../models/customer/order.model.js";
 import CustomerProfile from "../../models/customer/customer.model.js";
 import ApiError from "../../utils/apiError.js";
 import { adjustStock } from "../../utils/inventory.js";
-import { createRazorpayRefund, fetchRazorpayRefunds } from "../../utils/razorpay.js";
+import { REFUND_FAILED_MESSAGE, resolveOrderRefund } from "../../services/orderRefund.js";
+import { recoverRefundForOrder } from "../customer/payment.controller.js";
 import {
   sendTemplateToCustomer,
   resolveOrderItemImage,
@@ -52,7 +53,7 @@ const customerDetails = async (orders) => {
         ? {
             ...profile.toObject(),
             name: user?.name || "",
-            email: user?.email || "",
+            email: profile.contactEmail ?? user?.email ?? "",
             phone: user?.phoneNumber || "",
           }
         : null,
@@ -65,7 +66,7 @@ const baseQuery = () => ({ "payment.status": "paid" });
 export const getAdminOrders = async (req, res, next) => {
   try {
     const { page = 1, limit = 10, status, paymentStatus, search } = req.query;
-    const filter = { ...baseQuery() };
+    const filter = { "payment.status": { $in: ["paid", "refund_pending"] } };
     if (status) filter.orderStatus = status;
     if (paymentStatus) filter["payment.status"] = paymentStatus;
     const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100);
@@ -77,9 +78,14 @@ export const getAdminOrders = async (req, res, next) => {
         .project({ id: 1, _id: 1 })
         .toArray();
       const matchingProfiles = await CustomerProfile.find({
-        authUserId: {
-          $in: matchedUsers.flatMap((user) => [user.id, String(user._id)].filter(Boolean)),
-        },
+        $or: [
+          {
+            authUserId: {
+              $in: matchedUsers.flatMap((user) => [user.id, String(user._id)].filter(Boolean)),
+            },
+          },
+          { contactEmail: regex },
+        ],
       }).select("_id");
       filter.$or = [
         { orderNumber: regex },
@@ -148,54 +154,33 @@ export const getAdminOrder = async (req, res, next) => {
   }
 };
 
-const recordRefundSuccess = async (orderId, refundId, refundedAt) => {
-  await Order.updateOne(
-    { _id: orderId },
-    {
-      $set: {
-        "payment.status": "refunded",
-        "payment.refundId": refundId,
-        "payment.refundStatus": "processed",
-        "payment.refundedAt": refundedAt,
-        "payment.refundError": "",
-        "payment.refundClaimedAt": null,
-        fulfillmentRecoveryNeeded: true,
-      },
-    }
-  );
-};
+const refundClaimFilter = (orderId, claimedAt) => ({
+  _id: orderId,
+  "payment.refundStatus": "pending",
+  "payment.refundClaimedAt": claimedAt,
+});
 
-const reconcileExistingRefundsBeforeRetry = async (order, claimTimestamp) => {
-  if (order.payment?.refundId || !order.payment?.razorpayPaymentId) {
-    return { refundId: order.payment?.refundId, refundedAt: order.payment?.refundedAt };
+const recordRefund = async (order, refund, claimedAt) => {
+  const processed = refund.status === "processed";
+  const refundedAt = processed ? new Date() : null;
+  const result = await Order.updateOne(refundClaimFilter(order._id, claimedAt), {
+    $set: {
+      "payment.status": processed ? "refunded" : "refund_pending",
+      "payment.refundId": refund.id,
+      "payment.refundStatus": refund.status,
+      "payment.refundedAt": refundedAt,
+      "payment.refundError": refund.status === "failed" ? REFUND_FAILED_MESSAGE : "",
+      "payment.refundClaimedAt": null,
+      fulfillmentRecoveryNeeded: true,
+    },
+  });
+  if (!result.matchedCount)
+    throw new ApiError(409, "Refund is being reconciled by another request");
+  if (refund.status === "failed") throw new ApiError(409, REFUND_FAILED_MESSAGE);
+  if (!processed) {
+    throw new ApiError(409, "Refund is pending at the payment gateway; retry once settled");
   }
-
-  const refundsCollection = await fetchRazorpayRefunds(order.payment.razorpayPaymentId);
-  const items = Array.isArray(refundsCollection?.items) ? refundsCollection.items : [];
-  const activeRefund = items.find((item) => item?.status && item.status !== "failed");
-  if (!activeRefund) {
-    return { refundId: null, refundedAt: null };
-  }
-
-  const refundedAt = activeRefund.created_at
-    ? new Date(activeRefund.created_at * 1000)
-    : new Date();
-  if (activeRefund.status === "processed") {
-    await recordRefundSuccess(order._id, activeRefund.id, refundedAt);
-    return { refundId: activeRefund.id, refundedAt };
-  }
-
-  await Order.updateOne(
-    { _id: order._id },
-    {
-      $set: {
-        "payment.refundId": activeRefund.id,
-        "payment.refundStatus": "pending",
-        "payment.refundClaimedAt": claimTimestamp,
-      },
-    }
-  );
-  throw new ApiError(409, "Refund is already pending at the payment gateway; retry once settled");
+  return refundedAt;
 };
 
 const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
@@ -209,7 +194,7 @@ const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
   let order = await Order.findOneAndUpdate(
     {
       _id: orderId,
-      ...baseQuery(),
+      "payment.status": { $in: ["paid", "refund_pending"] },
       orderStatus: { $ne: "cancelled" },
       "payment.refundStatus": { $in: ["none", "failed", null] },
     },
@@ -222,7 +207,7 @@ const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
     order = await Order.findOneAndUpdate(
       {
         _id: orderId,
-        ...baseQuery(),
+        "payment.status": { $in: ["paid", "refund_pending"] },
         orderStatus: { $ne: "cancelled" },
         "payment.refundStatus": "pending",
         $or: [
@@ -253,6 +238,11 @@ const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
       throw new ApiError(404, "Order not found");
     }
     if (existing.orderStatus === "cancelled") {
+      if (existing.payment.status === "refund_pending") {
+        const recovered = await recoverRefundForOrder(existing);
+        if (recovered.payment.status === "refunded") return recovered;
+        throw new ApiError(409, recovered.payment.refundError || "Refund is still pending");
+      }
       throw new ApiError(409, "Order is already cancelled");
     }
     throw new ApiError(409, "Order cancellation is already in progress");
@@ -261,68 +251,31 @@ const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
   let refundId = order.payment?.refundId;
   let refundedAt = order.payment?.refundedAt;
 
-  if (reclaimedStaleClaim && !refundId) {
-    try {
-      const reconciled = await reconcileExistingRefundsBeforeRetry(order, now);
-      refundId = reconciled.refundId;
-      refundedAt = reconciled.refundedAt;
-    } catch (reconcileError) {
-      if (!(reconcileError instanceof ApiError && reconcileError.statusCode === 409)) {
-        await Order.updateOne(
-          { _id: order._id, "payment.refundStatus": "pending" },
-          {
-            $set: {
-              "payment.refundStatus": "failed",
-              "payment.refundError": reconcileError.message || "Refund check failed",
-              "payment.refundClaimedAt": null,
-            },
-          }
-        );
-      }
-      throw reconcileError;
-    }
-  }
-
   // Step 1: Ensure payment refund completes before allowing cancellation
-  if (!refundId) {
-    if (!order.payment?.razorpayPaymentId) {
-      await Order.updateOne(
-        { _id: order._id, "payment.refundStatus": "pending" },
-        {
-          $set: {
-            "payment.refundStatus": "failed",
-            "payment.refundError": "Missing payment reference for refund",
-            "payment.refundClaimedAt": null,
-          },
-        }
-      );
-      throw new ApiError(400, "Cannot cancel paid order without a payment reference for refund");
-    }
-
+  if (order.payment.refundStatus !== "processed") {
+    const paymentId = order.payment.razorpayPaymentId;
     try {
-      const refund = await createRazorpayRefund(
-        order.payment.razorpayPaymentId,
-        Math.round(order.total * 100),
-        {
-          orderId: String(order._id),
-          orderNumber: order.orderNumber,
-          reason: "admin_order_cancelled",
-        }
+      if (!paymentId)
+        throw new ApiError(400, "Cannot cancel paid order without a payment reference for refund");
+      const refund = await resolveOrderRefund(
+        order,
+        refundClaimFilter(order._id, now),
+        "admin_order_cancelled",
+        reclaimedStaleClaim
       );
       refundId = refund.id;
-      refundedAt = new Date();
-      await recordRefundSuccess(order._id, refundId, refundedAt);
+      refundedAt = await recordRefund(order, refund, now);
     } catch (refundError) {
-      await Order.updateOne(
-        { _id: order._id, "payment.refundStatus": "pending" },
-        {
-          $set: {
-            "payment.refundStatus": "failed",
-            "payment.refundError": refundError.message || "Refund failed",
-            "payment.refundClaimedAt": null,
-          },
-        }
-      );
+      // A gateway request can succeed even if the response is lost. Hold fulfillment until reconciliation.
+      const pending = Boolean(paymentId || refundId) || order.payment.status === "refund_pending";
+      await Order.updateOne(refundClaimFilter(order._id, now), {
+        $set: {
+          ...(pending && { "payment.status": "refund_pending" }),
+          "payment.refundStatus": pending ? "pending" : "failed",
+          "payment.refundError": refundError.message || "Refund failed",
+          "payment.refundClaimedAt": null,
+        },
+      });
       throw refundError;
     }
   }

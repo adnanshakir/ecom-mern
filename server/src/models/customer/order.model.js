@@ -56,6 +56,7 @@ const orderSchema = new mongoose.Schema(
       razorpayPaymentId: { type: String },
       paidAt: { type: Date, index: true },
       refundId: { type: String },
+      refundAttempt: { type: Number, default: 0 },
       refundStatus: {
         type: String,
         enum: ["none", "pending", "processing", "processed", "failed"],

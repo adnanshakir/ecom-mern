@@ -755,9 +755,7 @@ describe("Admin Notification & Template API", () => {
         ).status
       ).toBe(500);
 
-      jest
-        .spyOn(Notification, "findByIdAndUpdate")
-        .mockRejectedValueOnce(new Error("End DB error"));
+      jest.spyOn(Notification, "findOneAndUpdate").mockRejectedValueOnce(new Error("End DB error"));
       expect(
         (
           await request(app)

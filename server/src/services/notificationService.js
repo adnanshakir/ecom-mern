@@ -349,6 +349,14 @@ export async function sendPersonalBatch(items, { key, marketing = true, claimLea
     sendError = err;
   }
 
+  const stats = {
+    targeted: allowedItems.length,
+    withDevice: new Set(owners).size,
+    delivered,
+    failed,
+    ...(aborted ? { aborted: true } : {}),
+  };
+
   try {
     if (bad.length) await DeviceToken.deleteMany({ token: { $in: bad } });
     if (reached.size) {
@@ -360,18 +368,16 @@ export async function sendPersonalBatch(items, { key, marketing = true, claimLea
     if (sendError) {
       console.error("sendPersonalBatch cleanup error after send failure:", cleanupErr);
     } else {
-      throw cleanupErr;
+      sendError = cleanupErr;
     }
   }
 
-  if (sendError) throw sendError;
-  return {
-    targeted: allowedItems.length,
-    withDevice: new Set(owners).size,
-    delivered,
-    failed,
-    ...(aborted ? { aborted: true } : {}),
-  };
+  if (sendError) {
+    throw Object.assign(new Error(sendError.message, { cause: sendError }), {
+      deliveryStats: stats,
+    });
+  }
+  return stats;
 }
 
 // Broadcast to every app install (apps subscribe to topic "all")
@@ -478,7 +484,18 @@ async function sendTemplateToCustomer(key, customerId, vars = {}) {
   });
 }
 
-// Send a Notification document now (app push and/or start web ticker, or segmented personal batch)
+async function finishDispatch(notification, fields) {
+  await Notification.updateOne(
+    {
+      _id: notification._id,
+      status: "sending",
+      claimExpiresAt: notification.claimExpiresAt,
+      claimId: { $exists: false },
+    },
+    { $set: { ...fields, dispatchLock: false }, $unset: { claimExpiresAt: 1 } }
+  );
+}
+
 async function dispatch(n, preResolvedPeople = null) {
   const claimId = crypto.randomUUID();
   const target = await Notification.findOneAndUpdate(
@@ -605,6 +622,9 @@ async function dispatch(n, preResolvedPeople = null) {
       if (recordedStats.withDevice === 0) {
         throw new Error("No customers in this audience have the app installed");
       }
+      if (recordedStats.delivered === 0) {
+        throw new Error("Push delivery failed for every device");
+      }
       finalSet = {
         imageUrl: resolvedImageUrl,
         stats: recordedStats,
@@ -619,7 +639,12 @@ async function dispatch(n, preResolvedPeople = null) {
         ...(target.toObject ? target.toObject() : target),
         imageUrl: resolvedImageUrl,
       };
-      if (target.channel === "app" || target.channel === "both") await sendToTopic(toSend);
+      if (target.channel === "app" || target.channel === "both") {
+        if (!(await renewClaim(true))) {
+          return (await Notification.findById(target._id)) || target;
+        }
+        await sendToTopic(toSend);
+      }
       finalSet = {
         imageUrl: resolvedImageUrl,
         sentAt: new Date(),
@@ -635,7 +660,7 @@ async function dispatch(n, preResolvedPeople = null) {
     }
   } catch (e) {
     finalSet = {
-      ...(recordedStats ? { stats: recordedStats } : {}),
+      ...((recordedStats ?? e?.deliveryStats) && { stats: recordedStats ?? e.deliveryStats }),
       status: "failed",
       dispatchLock: false,
       result: {
@@ -649,7 +674,7 @@ async function dispatch(n, preResolvedPeople = null) {
       const releaseSet = finalSet ? { ...finalSet, dispatchLock: false } : { dispatchLock: false };
       saved = await Notification.findOneAndUpdate(
         { _id: target._id, status: "sending", claimId },
-        { $set: releaseSet, $unset: { claimExpiresAt: 1, claimId: 1 } },
+        { $set: releaseSet, $unset: finalSet ? { claimExpiresAt: 1, claimId: 1 } : { claimId: 1 } },
         { returnDocument: "after" }
       );
     } finally {
@@ -690,6 +715,71 @@ export async function runCartReminders() {
   await sendPersonalBatch(items, { key: "cart_reminder" });
 }
 
+export async function processScheduledNotifications(now = new Date()) {
+  const due = await Notification.find({
+    status: "scheduled",
+    scheduledAt: { $lte: now },
+  })
+    .sort({ scheduledAt: 1 })
+    .limit(20);
+
+  for (const notification of due) {
+    const claimed = await Notification.findOneAndUpdate(
+      { _id: notification._id, status: "scheduled", scheduledAt: { $lte: now } },
+      { status: "sending", claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS) },
+      { returnDocument: "after" }
+    );
+    if (claimed) await dispatch(claimed);
+  }
+
+  const expiredSending = await Notification.find({
+    status: "sending",
+    claimExpiresAt: { $lte: now },
+  })
+    .select("+claimId")
+    .sort({ claimExpiresAt: 1 })
+    .limit(20);
+
+  for (const expired of expiredSending) {
+    const filter = {
+      _id: expired._id,
+      status: "sending",
+      claimExpiresAt: { $lte: now },
+      claimId: expired.claimId ?? { $exists: false },
+    };
+    const claimExpiresAt = new Date(Date.now() + CLAIM_TIMEOUT_MS);
+    if (expired.claimId && activeSendingClaims.has(expired.claimId)) {
+      await Notification.updateOne(filter, { $set: { claimExpiresAt } });
+      continue;
+    }
+
+    const claimed = await Notification.findOneAndUpdate(
+      filter,
+      { $set: { claimExpiresAt, dispatchLock: false }, $unset: { claimId: 1 } },
+      { returnDocument: "after" }
+    );
+    if (!claimed) continue;
+
+    if (claimed.sentAt) {
+      await finishDispatch(claimed, {
+        status: "sent",
+        result: claimed.result?.ok === undefined ? { ok: true } : claimed.result,
+      });
+    } else if (claimed.channel === "app" || claimed.channel === "both") {
+      await finishDispatch(claimed, {
+        status: "failed",
+        result: {
+          ok: false,
+          error:
+            "Claim expired with unknown provider delivery outcome; delivery aborted to prevent duplicates",
+        },
+      });
+    } else {
+      await dispatch(claimed);
+    }
+  }
+}
+
 function startNotificationScheduler() {
   if (process.env.DISABLE_SCHEDULER === "true") {
     console.log("[scheduler] disabled");
@@ -697,79 +787,7 @@ function startNotificationScheduler() {
   }
   cron.schedule("* * * * *", async () => {
     try {
-      const now = new Date();
-
-      // 1. Due scheduled notifications
-      const due = await Notification.find({
-        status: "scheduled",
-        scheduledAt: { $lte: now },
-      }).limit(20);
-      for (const n of due) {
-        const claimExpiresAt = new Date(Date.now() + CLAIM_TIMEOUT_MS);
-        // atomic claim so two server instances never double-send
-        const claimed = await Notification.findOneAndUpdate(
-          { _id: n._id, status: "scheduled" },
-          { status: "sending", claimExpiresAt },
-          { returnDocument: "after" }
-        );
-        if (claimed) await dispatch(claimed);
-      }
-
-      // 2. Reclaim expired sending claims
-      const expiredSending = await Notification.find({
-        status: "sending",
-        claimExpiresAt: { $lte: now },
-      })
-        .select("+claimId")
-        .limit(20);
-
-      for (const exp of expiredSending) {
-        if (exp.claimId && activeSendingClaims.has(exp.claimId)) {
-          await Notification.updateOne(
-            { _id: exp._id, status: "sending", claimId: exp.claimId },
-            { $set: { claimExpiresAt: new Date(Date.now() + CLAIM_TIMEOUT_MS) } }
-          );
-          continue;
-        }
-        const claimExpiresAt = new Date(Date.now() + CLAIM_TIMEOUT_MS);
-        const claimedExpired = await Notification.findOneAndUpdate(
-          {
-            _id: exp._id,
-            status: "sending",
-            claimExpiresAt: { $lte: now },
-            ...(exp.claimId ? { claimId: exp.claimId } : {}),
-          },
-          { $set: { claimExpiresAt, dispatchLock: false }, $unset: { claimId: 1 } },
-          { returnDocument: "after" }
-        );
-        if (!claimedExpired) continue;
-
-        // Account for whether the provider may already have accepted the send
-        if (claimedExpired.sentAt) {
-          claimedExpired.status = "sent";
-          claimedExpired.claimExpiresAt = undefined;
-          claimedExpired.claimId = undefined;
-          claimedExpired.dispatchLock = false;
-          claimedExpired.result = claimedExpired.result || { ok: true };
-          await claimedExpired.save();
-          continue;
-        }
-
-        if (claimedExpired.channel === "app" || claimedExpired.channel === "both") {
-          claimedExpired.status = "failed";
-          claimedExpired.claimExpiresAt = undefined;
-          claimedExpired.claimId = undefined;
-          claimedExpired.dispatchLock = false;
-          claimedExpired.result = {
-            ok: false,
-            error:
-              "Claim expired with unknown provider delivery outcome; delivery aborted to prevent duplicates",
-          };
-          await claimedExpired.save();
-        } else {
-          await dispatch(claimedExpired);
-        }
-      }
+      await processScheduledNotifications();
     } catch (e) {
       console.error("notification scheduler error:", e.message);
     }

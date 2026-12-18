@@ -28,6 +28,11 @@ export const errorHandler = (err, req, res, next) => {
     message = `Invalid format for field '${err.path}': ${err.value}`;
   }
 
+  if (err.name === "VersionError") {
+    statusCode = 409;
+    message = "The record changed while it was being updated. Please retry.";
+  }
+
   // Handle Mongoose Duplicate Key Error (E11000)
   if (err.code === 11000) {
     statusCode = 400;

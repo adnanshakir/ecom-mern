@@ -46,7 +46,7 @@ const cartSchema = new mongoose.Schema(
       select: false,
     },
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 
 const Cart = mongoose.model("Cart", cartSchema);

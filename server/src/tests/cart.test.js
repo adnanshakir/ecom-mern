@@ -1,11 +1,10 @@
 import request from "supertest";
-import mongoose from "mongoose";
 import app from "../app.js";
 import Product from "../models/admin/product.model.js";
 import Category from "../models/admin/category.model.js";
 import Brand from "../models/admin/brand.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
-import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
+import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
@@ -34,9 +33,7 @@ beforeEach(async () => {
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber: "+919876543210" });
 
-  const db = mongoose.connection.db;
-  const doc = await db.collection("customerVerification").findOne({ identifier: "+919876543210" });
-  const code = doc?.value?.split(":")[0];
+  const code = await getTestPhoneOtp("+919876543210");
 
   const verifyRes = await request(app)
     .post("/api/v1/customers/auth/phone-number/verify")
@@ -78,9 +75,7 @@ beforeEach(async () => {
 
 describe("GET /api/customers/cart", () => {
   it("creates and returns an empty cart if none exists", async () => {
-    const res = await request(app)
-      .get("/api/customers/cart")
-      .set("Cookie", customerCookies);
+    const res = await request(app).get("/api/customers/cart").set("Cookie", customerCookies);
 
     expect(res.status).toBe(200);
     expect(res.body.data.items).toHaveLength(0);
@@ -95,6 +90,20 @@ describe("GET /api/customers/cart", () => {
 // ─── POST /api/customers/cart/items ──────────────────────────────────────────
 
 describe("POST /api/customers/cart/items", () => {
+  it("keeps both quantities when the first adds to a cart overlap", async () => {
+    const add = (quantity) =>
+      request(app)
+        .post("/api/customers/cart/items")
+        .set("Cookie", customerCookies)
+        .send({ variantId, quantity });
+    const writes = await Promise.all([add(2), add(3)]);
+    expect(writes.map((response) => response.status)).toEqual([200, 200]);
+
+    const read = await request(app).get("/api/customers/cart").set("Cookie", customerCookies);
+    expect(read.body.data.items).toHaveLength(1);
+    expect(read.body.data.items[0].quantity).toBe(5);
+  });
+
   it("adds a new item to the cart", async () => {
     const res = await request(app)
       .post("/api/customers/cart/items")
@@ -204,7 +213,9 @@ describe("PUT /api/customers/cart/items/:variantId", () => {
       .set("Cookie", customerCookies)
       .send({ quantity: 100 });
 
-    expect(res.body.data.items.find(i => i.variant._id.toString() === variantWithLowStockId)?.quantity).toBe(2);
+    expect(
+      res.body.data.items.find((i) => i.variant._id.toString() === variantWithLowStockId)?.quantity
+    ).toBe(2);
   });
 });
 
@@ -241,9 +252,7 @@ describe("DELETE /api/customers/cart", () => {
       .set("Cookie", customerCookies)
       .send({ variantId: variantWithLowStockId, quantity: 1 });
 
-    const res = await request(app)
-      .delete("/api/customers/cart")
-      .set("Cookie", customerCookies);
+    const res = await request(app).delete("/api/customers/cart").set("Cookie", customerCookies);
 
     expect(res.status).toBe(200);
     expect(res.body.data.items).toHaveLength(0);

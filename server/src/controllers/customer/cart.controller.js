@@ -13,14 +13,8 @@ const populateCart = (cartId) =>
 // ---------------- GET /api/customers/cart ----------------
 export const getCart = async (req, res, next) => {
   try {
-    let cart = await populateCart((await Cart.findOne({ customer: req.customerProfile._id }))?._id);
-
-    if (!cart) {
-      // find-or-create: return an empty cart instead of 404
-      cart = await Cart.create({ customer: req.customerProfile._id, items: [] });
-    }
-
-    res.status(200).json({ success: true, data: cart });
+    const cart = await findOrCreateCustomerCart(req.customerProfile._id);
+    res.status(200).json({ success: true, data: await populateCart(cart._id) });
   } catch (err) {
     next(err);
   }
@@ -35,42 +29,29 @@ export const addToCart = async (req, res, next) => {
     if (!variant) throw new ApiError(404, "Variant not found");
     if (!variant.isActive) throw new ApiError(400, "This variant is no longer available");
 
-    let cart = await Cart.findOne({ customer: req.customerProfile._id });
-    if (!cart) {
-      cart = await Cart.create({ customer: req.customerProfile._id, items: [] });
-    }
-
-    const existingItem = cart.items.find((item) => item.variant.toString() === variantId);
-
-    let message = null;
-
-    if (existingItem) {
-      const desired = existingItem.quantity + quantity;
+    for (let attempt = 0; attempt < MAX_CART_WRITE_ATTEMPTS; attempt++) {
+      const cart = await findOrCreateCustomerCart(req.customerProfile._id);
+      const item = cart.items.find((entry) => entry.variant.equals(variant._id));
+      const desired = (item?.quantity ?? 0) + quantity;
       const clamped = Math.min(desired, variant.stock);
-      if (clamped < desired) {
-        message = `Only ${variant.stock} in stock — quantity adjusted to ${clamped}.`;
+      if (item && clamped > 0) item.quantity = clamped;
+      else if (item) item.deleteOne();
+      else if (clamped > 0) cart.items.push({ variant: variant._id, quantity: clamped });
+
+      try {
+        await cart.save();
+      } catch (error) {
+        if (error.name === "VersionError") continue;
+        throw error;
       }
-      existingItem.quantity = clamped;
-    } else {
-      const clamped = Math.min(quantity, variant.stock);
-      if (clamped < quantity) {
-        message = `Only ${variant.stock} in stock — quantity adjusted to ${clamped}.`;
-      }
-      if (clamped > 0) {
-        cart.items.push({ variant: variantId, quantity: clamped });
-      }
+      const message = `Only ${variant.stock} in stock — quantity adjusted to ${clamped}.`;
+      return res.status(200).json({
+        success: true,
+        data: await populateCart(cart._id),
+        ...(clamped < desired && { message }),
+      });
     }
-
-    cart.increment();
-    await cart.save();
-
-    const populated = await populateCart(cart._id);
-
-    res.status(200).json({
-      success: true,
-      data: populated,
-      ...(message && { message }),
-    });
+    throw new ApiError(409, "Cart was modified concurrently; please retry");
   } catch (err) {
     next(err);
   }
@@ -91,7 +72,6 @@ export const updateCartItem = async (req, res, next) => {
     // If quantity <= 0, remove the item instead of setting zero/negative
     if (quantity <= 0) {
       cart.items.splice(itemIndex, 1);
-      cart.increment();
       await cart.save();
       const populated = await populateCart(cart._id);
       return res.status(200).json({ success: true, data: populated });
@@ -99,6 +79,7 @@ export const updateCartItem = async (req, res, next) => {
 
     const variant = await ProductVariant.findById(variantId);
     if (!variant) throw new ApiError(404, "Variant not found");
+    if (!variant.isActive) throw new ApiError(400, "This variant is no longer available");
 
     let message = null;
     const clamped = Math.min(quantity, variant.stock);
@@ -106,8 +87,8 @@ export const updateCartItem = async (req, res, next) => {
       message = `Only ${variant.stock} in stock — quantity adjusted to ${clamped}.`;
     }
 
-    cart.items[itemIndex].quantity = clamped;
-    cart.increment();
+    if (clamped === 0) cart.items.splice(itemIndex, 1);
+    else cart.items[itemIndex].quantity = clamped;
     await cart.save();
 
     const populated = await populateCart(cart._id);
@@ -156,17 +137,17 @@ export const clearCart = async (req, res, next) => {
   }
 };
 
-const MAX_MERGE_OPTIMISTIC_RETRIES = 5;
+const MAX_CART_WRITE_ATTEMPTS = 5;
 
-const findOrCreateCustomerCart = async (customerId) => {
-  let cart = await Cart.findOne({ customer: customerId }).select("+processedMergeBatches");
+const findOrCreateCustomerCart = async (customerId, projection = "") => {
+  const cart = await Cart.findOne({ customer: customerId }).select(projection);
   if (cart) return cart;
   try {
     await Cart.create({ customer: customerId, items: [] });
   } catch (err) {
     if (err?.code !== 11000) throw err;
   }
-  return Cart.findOne({ customer: customerId }).select("+processedMergeBatches");
+  return Cart.findOne({ customer: customerId }).select(projection);
 };
 
 const computeMergedCartState = async (baseItems, incomingItems) => {
@@ -218,10 +199,10 @@ const computeMergedCartState = async (baseItems, incomingItems) => {
 export const mergeCart = async (req, res, next) => {
   try {
     const { items = [], batchId } = req.body;
-    let cart = await findOrCreateCustomerCart(req.customerProfile._id);
+    let cart = await findOrCreateCustomerCart(req.customerProfile._id, "+processedMergeBatches");
     let finalSkippedItems = [];
 
-    for (let attempt = 0; attempt < MAX_MERGE_OPTIMISTIC_RETRIES; attempt += 1) {
+    for (let attempt = 0; attempt < MAX_CART_WRITE_ATTEMPTS; attempt += 1) {
       if (batchId) {
         const recorded = cart.processedMergeBatches?.find((b) => b.batchId === batchId);
         if (recorded) {
@@ -268,10 +249,10 @@ export const mergeCart = async (req, res, next) => {
       // Reload after concurrent modification or duplicate batchId race
       cart = await Cart.findById(cart._id).select("+processedMergeBatches");
       if (!cart) {
-        cart = await findOrCreateCustomerCart(req.customerProfile._id);
+        cart = await findOrCreateCustomerCart(req.customerProfile._id, "+processedMergeBatches");
       }
 
-      if (attempt === MAX_MERGE_OPTIMISTIC_RETRIES - 1) {
+      if (attempt === MAX_CART_WRITE_ATTEMPTS - 1) {
         if (batchId) {
           const recorded = cart.processedMergeBatches?.find((b) => b.batchId === batchId);
           if (recorded) {

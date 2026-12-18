@@ -27,6 +27,7 @@ export function useOrders() {
   });
   const [selectedOrder, setSelectedOrder] = useState(null);
   const [orderLoading, setOrderLoading] = useState(false);
+  const [statusUpdating, setStatusUpdating] = useState(false);
   const [sheetOpen, setSheetOpenState] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -120,33 +121,31 @@ export function useOrders() {
   };
 
   const changeStatus = async (status) => {
-    if (orderLoading || !selectedOrder) return;
+    if (orderLoading || statusUpdating || !selectedOrder) return;
     const targetId = selectedOrder._id;
+    setStatusUpdating(true);
+    setError("");
+    const syncOrder = (updatedOrder) => {
+      setSelectedOrder((current) =>
+        current?._id === targetId ? { ...current, ...updatedOrder } : current
+      );
+      setOrders((current) =>
+        current.map((item) => (item._id === targetId ? { ...item, ...updatedOrder } : item))
+      );
+    };
     try {
       const { data } = await updateAdminOrderStatus(targetId, status);
       const updatedOrder = data.data;
-      setSelectedOrder((current) =>
-        current?._id === targetId
-          ? {
-              ...current,
-              orderStatus: updatedOrder.orderStatus,
-              ...(updatedOrder.payment ? { payment: updatedOrder.payment } : {}),
-            }
-          : current
-      );
-      setOrders((current) =>
-        current.map((item) =>
-          item._id === targetId
-            ? {
-                ...item,
-                orderStatus: updatedOrder.orderStatus,
-                ...(updatedOrder.payment ? { payment: updatedOrder.payment } : {}),
-              }
-            : item
-        )
-      );
+      syncOrder({ orderStatus: updatedOrder.orderStatus, payment: updatedOrder.payment });
     } catch (err) {
       setError(err.response?.data?.message || "Failed to update order status");
+      if (status === "cancelled") {
+        // Cancellation can record a pending refund even when it returns a conflict.
+        const latest = await getAdminOrder(targetId).catch(() => null);
+        if (latest) syncOrder({ orderStatus: latest.orderStatus, payment: latest.payment });
+      }
+    } finally {
+      setStatusUpdating(false);
     }
   };
 
@@ -157,6 +156,7 @@ export function useOrders() {
     filters,
     selectedOrder,
     orderLoading,
+    statusUpdating,
     sheetOpen,
     loading,
     error,

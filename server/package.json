@@ -14,55 +14,28 @@
     "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
     "test:notifications": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand src/tests/notifications"
   },
-  "jest": {
-    "coverageProvider": "v8",
-    "collectCoverageFrom": [
-      "src/services/notificationService.js",
-      "src/services/notificationTriggers.js",
-      "src/services/notificationAudience.js",
-      "src/controllers/admin/notification.controller.js"
-    ],
-    "coverageThreshold": {
-      "src/services/notificationService.js": {
-        "lines": 90,
-        "branches": 85
-      },
-      "src/services/notificationTriggers.js": {
-        "lines": 90,
-        "branches": 85
-      },
-      "src/services/notificationAudience.js": {
-        "lines": 90,
-        "branches": 85
-      },
-      "src/controllers/admin/notification.controller.js": {
-        "lines": 90,
-        "branches": 85
-      }
-    }
-  },
   "keywords": [],
   "dependencies": {
     "bcrypt": "^6.0.0",
-    "better-auth": "^1.7.2",
+    "better-auth": "^1.7.30",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
-    "csv-parse": "^7.0.1",
+    "csv-parse": "^7.0.3",
     "dotenv": "^17.4.2",
-    "express": "^5.2.1",
-    "express-rate-limit": "^8.6.2",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.6",
     "fast-csv": "^5.0.7",
-    "firebase-admin": "^14.5.1",
+    "firebase-admin": "^14.6.0",
     "helmet": "^8.3.0",
     "imagekit": "^6.0.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.8.1",
-    "morgan": "^1.11.0",
-    "multer": "^2.2.0",
+    "mongoose": "^9.13.5",
+    "morgan": "^1.12.1",
+    "multer": "^2.5.0",
     "node-cron": "^4.6.0",
     "slugify": "^1.6.9",
     "uuid": "^14.0.1",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

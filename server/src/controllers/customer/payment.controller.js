@@ -3,17 +3,18 @@ import mongoose from "mongoose";
 import Cart from "../../models/customer/cart.model.js";
 import Order from "../../models/customer/order.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
+import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
 import ApiError from "../../utils/apiError.js";
 import { cleanupLegacyOrderIndexes } from "../../config/db.js";
-import {
-  createRazorpayOrder,
-  createRazorpayRefund,
-  fetchRazorpayPayment,
-} from "../../utils/razorpay.js";
+import { createRazorpayOrder, fetchRazorpayPayment } from "../../utils/razorpay.js";
+import { REFUND_FAILED_MESSAGE, resolveOrderRefund } from "../../services/orderRefund.js";
 
 const SHIPPING = 100;
 const MAX_RECEIPT_ATTEMPTS = 5;
+const REFUND_CLAIM_LEASE_MS = 120_000;
 const FINALIZED_PAYMENT_STATUSES = ["paid", "refund_pending", "refunded"];
+const validGatewayId = (value) =>
+  typeof value === "string" && value.trim().length > 0 && value.length <= 128;
 
 class InsufficientStockAtCaptureError extends Error {
   constructor(message = "Insufficient stock to fulfill captured order") {
@@ -57,20 +58,20 @@ const waitForIdempotentOrder = async (customerId, idempotencyKey) => {
 };
 
 const getCheckoutItems = async (customerId, checkoutItem) => {
-  const ids = checkoutItem?.variantId
+  const ids = checkoutItem
     ? [{ variant: checkoutItem.variantId, quantity: checkoutItem.quantity }]
     : (await Cart.findOne({ customer: customerId }))?.items || [];
   if (!ids.length) throw new ApiError(400, "Your cart is empty");
 
   const items = [];
   for (const requested of ids) {
-    if (!mongoose.Types.ObjectId.isValid(requested.variant))
+    if (!mongoose.isObjectIdOrHexString(requested.variant))
       throw new ApiError(400, "Invalid product variant");
     const variant = await ProductVariant.findById(requested.variant).populate(
       "product",
-      "name images"
+      "name images status"
     );
-    if (!variant || !variant.isActive)
+    if (!variant?.isActive || variant.product?.status !== "active")
       throw new ApiError(400, "A product in your cart is no longer available");
     if (
       !Number.isInteger(requested.quantity) ||
@@ -98,23 +99,35 @@ const getCheckoutItems = async (customerId, checkoutItem) => {
  * due to post-checkout stock changes. Persists outcome durably so failed refund calls
  * remain in `refund_pending` and can be retried via reconciliation.
  */
-const recoverRefundForOrder = async (order, reason = "insufficient_stock_after_payment") => {
-  if (!order?.payment?.razorpayPaymentId) return order;
-  if (order.payment?.status === "refunded" && order.payment?.refundStatus === "processed") {
+export const recoverRefundForOrder = async (order) => {
+  if (
+    !order?.payment?.razorpayPaymentId ||
+    order.orderStatus !== "cancelled" ||
+    order.payment.status !== "refund_pending"
+  )
     return order;
-  }
 
   // Atomically claim eligible refund_pending order before calling Razorpay
+  const claimedAt = new Date();
   const claimed = await Order.findOneAndUpdate(
     {
       _id: order._id,
+      orderStatus: "cancelled",
       "payment.status": "refund_pending",
-      "payment.refundStatus": { $in: ["none", "pending", "failed", null] },
+      $or: [
+        { "payment.refundStatus": { $in: ["none", "pending", "failed", null] } },
+        {
+          "payment.refundStatus": "processing",
+          "payment.refundClaimedAt": {
+            $lte: new Date(claimedAt.getTime() - REFUND_CLAIM_LEASE_MS),
+          },
+        },
+      ],
     },
     {
       $set: {
         "payment.refundStatus": "processing",
-        "payment.refundClaimedAt": new Date(),
+        "payment.refundClaimedAt": claimedAt,
       },
     },
     { returnDocument: "after" }
@@ -123,32 +136,31 @@ const recoverRefundForOrder = async (order, reason = "insufficient_stock_after_p
     return (await Order.findById(order._id)) || order;
   }
 
+  const claimFilter = {
+    _id: claimed._id,
+    "payment.status": "refund_pending",
+    "payment.refundStatus": "processing",
+    "payment.refundClaimedAt": claimedAt,
+  };
   try {
-    const refund = await createRazorpayRefund(
-      claimed.payment.razorpayPaymentId,
-      Math.round(claimed.total * 100),
-      {
-        orderId: String(claimed._id),
-        orderNumber: claimed.orderNumber,
-        reason,
-      }
+    const refund = await resolveOrderRefund(
+      claimed,
+      claimFilter,
+      "insufficient_stock_after_payment"
     );
+    const processed = refund.status === "processed";
     const updated = await Order.findOneAndUpdate(
-      {
-        _id: claimed._id,
-        "payment.status": "refund_pending",
-        "payment.refundStatus": "processing",
-      },
+      claimFilter,
       {
         $set: {
-          "payment.status": "refunded",
+          "payment.status": processed ? "refunded" : "refund_pending",
           "payment.refundId": refund.id,
-          "payment.refundStatus": "processed",
-          "payment.refundedAt": new Date(),
-          "payment.refundError": "",
+          "payment.refundStatus": refund.status,
+          "payment.refundedAt": processed ? new Date() : null,
+          "payment.refundError": refund.status === "failed" ? REFUND_FAILED_MESSAGE : "",
           "payment.refundClaimedAt": null,
           orderStatus: "cancelled",
-          fulfillmentRecoveryNeeded: false,
+          fulfillmentRecoveryNeeded: !processed,
         },
       },
       { returnDocument: "after" }
@@ -156,14 +168,10 @@ const recoverRefundForOrder = async (order, reason = "insufficient_stock_after_p
     return updated || (await Order.findById(claimed._id)) || claimed;
   } catch (refundError) {
     const updated = await Order.findOneAndUpdate(
-      {
-        _id: claimed._id,
-        "payment.status": "refund_pending",
-        "payment.refundStatus": "processing",
-      },
+      claimFilter,
       {
         $set: {
-          "payment.refundStatus": "failed",
+          "payment.refundStatus": claimed.payment.refundId ? "pending" : "failed",
           "payment.refundError": refundError.message || "Refund initiation failed",
           "payment.refundClaimedAt": null,
           fulfillmentRecoveryNeeded: true,
@@ -188,45 +196,49 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
   }
   if (order.payment?.status === "refunded") return order;
 
-  const session = await mongoose.startSession();
   try {
-    session.startTransaction();
-    const locked = await Order.findOne({
-      _id: order._id,
-      "payment.status": { $nin: FINALIZED_PAYMENT_STATUSES },
-    }).session(session);
-    if (!locked) {
-      await session.abortTransaction();
-      const latest = await Order.findById(order._id);
-      if (latest?.payment?.status === "refund_pending") {
-        return recoverRefundForOrder(latest);
-      }
-      return latest;
-    }
+    const completed = await mongoose.connection.transaction(async (session) => {
+      const current = await Order.findById(order._id).session(session);
+      if (!current) throw new ApiError(404, "Payment order not found");
+      if (FINALIZED_PAYMENT_STATUSES.includes(current.payment.status)) return current;
 
-    for (const item of locked.items) {
-      const result = await ProductVariant.updateOne(
-        { _id: item.variantId, isActive: true, stock: { $gte: item.quantity } },
-        { $inc: { stock: -item.quantity } },
-        { session }
-      );
-      if (result.modifiedCount !== 1) {
-        throw new InsufficientStockAtCaptureError(
-          `Insufficient stock for ${item.name || "item"} when completing captured payment`
+      const movements = [];
+      for (const item of current.items) {
+        const previous = await ProductVariant.findOneAndUpdate(
+          { _id: item.variantId, isActive: true, stock: { $gte: item.quantity } },
+          { $inc: { stock: -item.quantity } },
+          { session, returnDocument: "before" }
         );
+        if (!previous) {
+          throw new InsufficientStockAtCaptureError(
+            `Insufficient stock for ${item.name || "item"} when completing captured payment`
+          );
+        }
+        movements.push({
+          variant: previous._id,
+          product: previous.product,
+          type: "sale",
+          quantityChange: -item.quantity,
+          previousStock: previous.stock,
+          newStock: previous.stock - item.quantity,
+          reason: `Payment captured for ${current.orderNumber}`,
+          order: current._id,
+        });
       }
-    }
+      await InventoryMovement.insertMany(movements, { session });
 
-    locked.payment.status = "paid";
-    locked.payment.razorpayPaymentId = paymentId;
-    locked.payment.paidAt = paidAt;
-    locked.stockDeducted = true;
-    locked.fulfillmentRecoveryNeeded = false;
-    await locked.save({ session });
-    await session.commitTransaction();
-    return locked;
+      current.payment.status = "paid";
+      current.payment.razorpayPaymentId = paymentId;
+      current.payment.paidAt = paidAt;
+      current.stockDeducted = true;
+      current.fulfillmentRecoveryNeeded = false;
+      await current.save({ session });
+      return current;
+    });
+    return completed.payment.status === "refund_pending"
+      ? recoverRefundForOrder(completed)
+      : completed;
   } catch (error) {
-    await session.abortTransaction();
     if (error instanceof InsufficientStockAtCaptureError) {
       const recorded = await Order.findOneAndUpdate(
         { _id: order._id, "payment.status": { $nin: FINALIZED_PAYMENT_STATUSES } },
@@ -251,8 +263,6 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
       return target;
     }
     throw error;
-  } finally {
-    session.endSession();
   }
 };
 
@@ -280,11 +290,12 @@ export const createPaymentOrder = async (req, res, next) => {
       }
     }
 
-    const address = req.customerProfile.addresses.id(req.body.addressId);
+    const { addressId, variantId, quantity } = req.body || {};
+    const address = typeof addressId === "string" && req.customerProfile.addresses.id(addressId);
     if (!address) throw new ApiError(400, "Delivery address not found");
     const items = await getCheckoutItems(
       req.customerProfile._id,
-      req.body.variantId ? req.body : null
+      variantId === undefined ? null : { variantId, quantity }
     );
     const subtotal = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
 
@@ -375,8 +386,10 @@ const evaluateCapturedPayment = async (order, razorpayOrderId, paymentId) => {
   const expectedAmount = Math.round(order.total * 100);
 
   if (
+    payment?.id !== paymentId ||
     payment.order_id !== razorpayOrderId ||
-    (typeof payment.amount === "number" && payment.amount !== expectedAmount)
+    payment.amount !== expectedAmount ||
+    payment.currency !== (order.payment.currency || "INR")
   ) {
     return { gatewayState: "mismatch", payment };
   }
@@ -399,8 +412,8 @@ export const verifyPayment = async (req, res, next) => {
       razorpay_order_id: razorpayOrderId,
       razorpay_payment_id: paymentId,
       razorpay_signature: signature,
-    } = req.body;
-    if (!razorpayOrderId || !paymentId) {
+    } = req.body || {};
+    if (!validGatewayId(razorpayOrderId) || !validGatewayId(paymentId)) {
       throw new ApiError(400, "Payment verification details are required");
     }
 
@@ -424,12 +437,17 @@ export const verifyPayment = async (req, res, next) => {
       });
     }
 
+    const secret = process.env.RAZORPAY_KEY_SECRET;
+    if (!secret) throw new ApiError(503, "Payment gateway is not configured");
+    if (typeof signature !== "string" || !/^[0-9a-f]{64}$/i.test(signature)) {
+      throw new ApiError(400, "Invalid payment signature");
+    }
     const expected = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET || "")
-      .update(`${razorpayOrderId}|${paymentId}`)
+      .createHmac("sha256", secret)
+      .update(`${order.payment.razorpayOrderId}|${paymentId}`)
       .digest("hex");
-    const expectedBuffer = Buffer.from(expected);
-    const actualBuffer = Buffer.from(String(signature || ""));
+    const expectedBuffer = Buffer.from(expected, "hex");
+    const actualBuffer = Buffer.from(signature, "hex");
     if (
       expectedBuffer.length !== actualBuffer.length ||
       !crypto.timingSafeEqual(expectedBuffer, actualBuffer)
@@ -481,8 +499,8 @@ export const verifyPayment = async (req, res, next) => {
 
 export const reconcilePayment = async (req, res, next) => {
   try {
-    const { razorpayOrderId, razorpayPaymentId } = req.body;
-    if (!razorpayOrderId || !razorpayPaymentId) {
+    const { razorpayOrderId, razorpayPaymentId } = req.body || {};
+    if (!validGatewayId(razorpayOrderId) || !validGatewayId(razorpayPaymentId)) {
       throw new ApiError(400, "Payment reconciliation details are required");
     }
 
