@@ -1,3 +1,4 @@
+import shippingRoutes from "./routes/shipping.routes.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -143,6 +144,7 @@ app.use("/api/images", imageRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/banners", bannerRoutes);
+app.use("/api/shipping", shippingRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/admin/notifications", notificationRoutes);
 app.use("/admin/notifications", notificationRoutes);

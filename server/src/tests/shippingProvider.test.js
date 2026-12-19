@@ -1,0 +1,229 @@
+import { jest } from "@jest/globals";
+import { assertShippable } from "../services/shipping.js";
+import { shippingConfig } from "../config/shipping.js";
+import { ithinkProvider } from "../providers/shipping/ithink.js";
+
+const credentials = {
+  ITHINK_ACCESS_TOKEN: "fixture-token",
+  ITHINK_SECRET_KEY: "fixture-secret",
+  ITHINK_PICKUP_ADDRESS_ID: "12",
+  ITHINK_RETURN_ADDRESS_ID: "14",
+};
+const settings = shippingConfig({ SHIPPING_MODE: "staging", ...credentials });
+const provider = ithinkProvider(settings);
+const stub = (body) =>
+  jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => body });
+afterEach(() => jest.restoreAllMocks());
+
+it("validates environment isolation and credentials at startup", () => {
+  expect(shippingConfig({}).mode).toBe("mock");
+  expect(() => shippingConfig({ SHIPPING_MODE: "staging" })).toThrow("ITHINK_ACCESS_TOKEN");
+  for (const env of ["development", "test"])
+    expect(() =>
+      shippingConfig({ SHIPPING_MODE: "production", NODE_ENV: env, ...credentials })
+    ).toThrow("production");
+  expect(() =>
+    shippingConfig({
+      SHIPPING_MODE: "staging",
+      ITHINK_STAGING_BASE_URL: "https://my.ithinklogistics.com/api_v3",
+      ...credentials,
+    })
+  ).toThrow("base URL");
+});
+it("normalizes documented pincode flags without returning provider payloads", async () => {
+  const call = stub({
+    status_code: 200,
+    status: "success",
+    data: { 400001: { first: { prepaid: "Y", cod: "N" } } },
+  });
+  expect(await provider.checkServiceability("400001")).toMatchObject({ prepaid: true, cod: false });
+  const [url, req] = call.mock.calls[0];
+  expect(url).toBe(settings.base + "/pincode/check.json");
+  expect(req.method).toBe("POST");
+  expect(JSON.parse(req.body).data.access_token).toBe(settings.accessToken);
+});
+it("handles application-level errors without passing through upstream text", async () => {
+  stub({ status: "error", status_code: 200, message: "private provider message" });
+  await expect(provider.getWarehouses()).rejects.toMatchObject({
+    statusCode: 502,
+    message: "Unexpected shipping provider response",
+  });
+});
+it("retains unmapped statuses and distinguishes return delivery", async () => {
+  const row = {
+    message: "success",
+    awb_no: "123",
+    current_status: "Future Status",
+    scan_details: [{ status: "RTO Delivered", scan_date_time: "2026-01-01 08:00:00" }],
+  };
+  stub({ status_code: 200, data: { 123: row } });
+  expect(await provider.trackShipment({ awb: "123" })).toMatchObject({
+    status: "unknown",
+    providerStatus: "Future Status",
+    history: [{ status: "rto_delivered" }],
+  });
+});
+it("rejects off-site labels and ambiguous item-level cancellation", async () => {
+  const fetch = stub({
+    status: "success",
+    status_code: 200,
+    file_name: "https://elsewhere.example/uploads/shipping/label.pdf",
+  });
+  await expect(provider.getShippingLabel({ awb: "123" })).rejects.toMatchObject({
+    statusCode: 502,
+  });
+  fetch.mockResolvedValue({
+    ok: true,
+    json: async () => ({ status: "success", status_code: 200, data: { 1: { status: "Error" } } }),
+  });
+  await expect(provider.cancelShipment({ awb: "123" })).rejects.toMatchObject({ statusCode: 502 });
+});
+it("sends collectable rupees and parcel units and rejects a missing AWB", async () => {
+  const call = stub({ status: "success", status_code: 200, data: { 1: { status: "Success" } } });
+  const order = {
+    orderNumber: "local-1",
+    createdAt: new Date(),
+    payment: { method: "cod" },
+    items: [{ name: "Shirt", quantity: 2, unitPrice: 240 }],
+    total: 530,
+    shipping: 50,
+    shippingAddress: {
+      phone: "+91 (99990) 00000",
+      fullName: "Recipient",
+      line1: "Example",
+      line2: "Flat 8",
+      city: "Mumbai",
+      state: "Maharashtra",
+      country: "IN",
+      postalCode: "400001",
+    },
+  };
+  await expect(
+    provider.createShipment({
+      order,
+      parcel: { weightKg: 0.5, lengthCm: 10, widthCm: 8, heightCm: 4 },
+      option: { courier: "Delhivery", service: "surface" },
+    })
+  ).rejects.toMatchObject({ statusCode: 502 });
+  const body = JSON.parse(call.mock.calls[0][1].body);
+  expect(body.data.pickup_address_id).toBe("12");
+  expect(body.data.shipments[0]).toMatchObject({
+    name: "Recipient",
+    add: "Example",
+    add2: "Flat 8",
+    pin: "400001",
+    city: "Mumbai",
+    state: "Maharashtra",
+    country: "India",
+    phone: "9999000000",
+    is_billing_same_as_shipping: "yes",
+    billing_name: "Recipient",
+    billing_add: "Example",
+    billing_add2: "Flat 8",
+    billing_pin: "400001",
+    billing_city: "Mumbai",
+    billing_state: "Maharashtra",
+    billing_country: "India",
+    billing_phone: "9999000000",
+    return_address_id: "14",
+    cod_amount: 530,
+    shipping_charges: 50,
+    total_amount: 530,
+    weight: 0.5,
+    shipment_height: 4,
+    products: [{ product_price: 240, product_quantity: 2 }],
+  });
+});
+
+it("requires live payment provenance for production prepaid fulfillment", () => {
+  const order = {
+    orderStatus: "placed",
+    stockDeducted: true,
+    shippingMode: "production",
+    payment: {
+      method: "razorpay",
+      status: "paid",
+      razorpayPaymentId: "paid-reference",
+      paidAt: new Date(),
+    },
+    shippingAddress: {
+      country: "India",
+      fullName: "Recipient",
+      phone: "9876500123",
+      postalCode: "400001",
+      city: "Mumbai",
+      line1: "Example",
+    },
+  };
+  for (const gatewayMode of [undefined, "test"]) {
+    order.payment.gatewayMode = gatewayMode;
+    expect(() => assertShippable(order, "production")).toThrow("captured payment");
+  }
+  order.payment.gatewayMode = "live";
+  expect(() => assertShippable(order, "production")).not.toThrow();
+  order.shippingMode = "mock";
+  expect(() => assertShippable(order, "production")).toThrow("environment mismatch");
+});
+
+it("rates the configured pickup location and filters couriers by payment method", async () => {
+  const success = (data) => ({
+    ok: true,
+    json: async () => ({ status: "success", status_code: 200, data }),
+  });
+  const call = jest
+    .spyOn(global, "fetch")
+    .mockResolvedValueOnce(
+      success([{ id: "12", company_name: "Warehouse", pincode: "400001", status: "approved" }])
+    )
+    .mockResolvedValueOnce(
+      success([
+        {
+          logistic_name: "Delhivery",
+          prepaid: "Y",
+          cod: "Y",
+          pickup: "Y",
+          rate: "32.46",
+          delivery_tat: "2",
+        },
+        { logistic_name: "Other", cod: "N", pickup: "Y", rate: 1 },
+      ])
+    );
+  const result = await provider.getShippingRates({
+    pincode: "560001",
+    method: "cod",
+    mrp: 260,
+    parcel: { weightKg: 0.75, lengthCm: 16, widthCm: 8, heightCm: 6 },
+  });
+  expect(result).toEqual([
+    { courier: "Delhivery", service: "", chargePaise: 3246, estimatedDelivery: "2" },
+  ]);
+  expect(JSON.parse(call.mock.calls[1][1].body).data).toMatchObject({
+    from_pincode: "400001",
+    to_pincode: "560001",
+    shipping_weight_kg: 0.75,
+    payment_method: "COD",
+    product_mrp: 260,
+  });
+});
+it("normalizes documented label links and leaves accepted cancellation pending tracking", async () => {
+  const call = stub({
+    status: "success",
+    status_code: 200,
+    file_name: "http://pre-alpha.ithinklogistics.com/uploads/shipping/abc.pdf",
+  });
+  expect(await provider.getShippingLabel({ awb: "123" })).toMatchObject({
+    contentType: "application/pdf",
+    url: "https://pre-alpha.ithinklogistics.com/uploads/shipping/abc.pdf",
+  });
+  call.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      status: "success",
+      status_code: 200,
+      data: { 1: { status: "Success", refnum: "ORD-1" } },
+    }),
+  });
+  expect(await provider.cancelShipment({ awb: "123", providerReference: "ORD-1" })).toEqual({
+    confirmed: false,
+  });
+});

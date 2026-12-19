@@ -4,6 +4,8 @@ const orderItemSchema = new mongoose.Schema(
   {
     product: { type: mongoose.Schema.Types.ObjectId, ref: "Product" },
     variantId: { type: mongoose.Schema.Types.ObjectId, ref: "ProductVariant" },
+    sku: String,
+    hsnCode: String,
     cartItemId: mongoose.Schema.Types.ObjectId,
     name: { type: String, required: true, trim: true },
     image: { type: String, default: "" },
@@ -33,6 +35,11 @@ const orderSchema = new mongoose.Schema(
     orderNumber: { type: String, required: true, unique: true, index: true },
     idempotencyKey: { type: String, trim: true },
     quoteId: String,
+    shippingBookingActive: Boolean,
+    shippingMode: String,
+    shippingPackage: { type: mongoose.Schema.Types.Mixed },
+    shippingOption: { type: mongoose.Schema.Types.Mixed },
+    codConfirmedAt: Date,
     checkoutAddressId: mongoose.Schema.Types.ObjectId,
     directVariantId: mongoose.Schema.Types.ObjectId,
     customer: {
@@ -49,6 +56,7 @@ const orderSchema = new mongoose.Schema(
     discount: { type: Number, default: 0, min: 0 },
     total: { type: Number, required: true, min: 0 },
     payment: {
+      gatewayMode: String,
       method: { type: String, default: "razorpay" },
       status: {
         type: String,

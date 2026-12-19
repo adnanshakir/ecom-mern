@@ -1,4 +1,5 @@
-﻿import dotenv from "dotenv";
+﻿import { shippingConfig } from "./shipping.js";
+import dotenv from "dotenv";
 import { fileURLToPath } from "node:url";
 
 // Development loads server/.env. Tests inject isolated values and production uses deployment secrets.
@@ -87,6 +88,7 @@ export function loadConfig(env = process.env) {
 
     // Use a proxy hop count only if the API cannot be reached around that proxy.
     trustedProxyHops: integer("TRUST_PROXY_HOPS", 0, 0, 5),
+    shipping: shippingConfig(env),
     shippingFeePaise: integer("SHIPPING_FEE_PAISE", 10000, 0, 100_000_000),
     lowStockThreshold: integer("LOW_STOCK_THRESHOLD", 10, 0, 1_000_000),
     csvImageOrigins: origins("CSV_IMAGE_IMPORT_ORIGINS", value("CSV_IMAGE_IMPORT_ORIGINS")),

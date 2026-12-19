@@ -4,6 +4,7 @@ import { normalizePhoneNumber } from "../utils/phoneUtils.js";
 
 Object.assign(process.env, {
   NODE_ENV: "test",
+  SHIPPING_MODE: "mock",
   BETTER_AUTH_SECRET: "test-secret-key-min-32-chars-long!",
   BETTER_AUTH_URL: "http://localhost:5000",
   JWT_SECRET: "test-jwt-secret-min-32-chars-long!",

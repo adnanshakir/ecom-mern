@@ -20,6 +20,7 @@ import { cartLineSchema } from "../../validations/customer/cart.validation.js";
 const router = express.Router();
 const checkoutSelection = cartLineSchema
   .partial()
+  .extend({ addressId: objectId.optional(), paymentMethod: z.enum(["prepaid", "cod"]).optional() })
   .refine(
     ({ variantId, quantity }) => (variantId === undefined) === (quantity === undefined),
     "Supply a variant and quantity together"

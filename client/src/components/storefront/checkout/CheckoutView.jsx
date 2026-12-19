@@ -43,7 +43,7 @@ const ADDRESS_FIELD_CONFIG = [
   { key: "city", placeholder: "City *" },
   { key: "state", placeholder: "State" },
   { key: "postalCode", placeholder: "Postal code *" },
-  { key: "phone", placeholder: "Phone" },
+  { key: "phone", placeholder: "Recipient mobile number *" },
 ];
 
 const getDefaultFullName = (currentUser) => {
@@ -186,7 +186,7 @@ export function CheckoutView() {
   const selectionKey = directCheckoutItem
     ? `${directCheckoutItem.variantId}:${directCheckoutItem.quantity}`
     : cartQuoteId || "cart";
-  const quoteKey = `${customerId}:${selectionKey}:${quoteAttempt}`;
+  const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${quoteAttempt}`;
   const quote = quoteResult?.key === quoteKey ? quoteResult.data : null;
   const quoteError = quoteResult?.key === quoteKey ? quoteResult.error : null;
   useEffect(() => {
@@ -197,7 +197,10 @@ export function CheckoutView() {
     )
       return;
     const controller = new AbortController();
-    quoteCheckoutRequest(directCheckoutItem, controller.signal)
+    quoteCheckoutRequest(
+      { ...directCheckoutItem, addressId: selectedAddressId || undefined },
+      controller.signal
+    )
       .then(({ data }) => {
         if (!controller.signal.aborted) setQuoteResult({ key: quoteKey, data: data.data });
       })
@@ -209,7 +212,7 @@ export function CheckoutView() {
           });
       });
     return () => controller.abort();
-  }, [authStatus, directCheckoutItem, quoteKey]);
+  }, [authStatus, directCheckoutItem, quoteKey, selectedAddressId]);
 
   const checkoutItems = quote?.items ?? [];
   const checkoutCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -340,13 +343,16 @@ export function CheckoutView() {
   const saveAddress = async (event) => {
     event.preventDefault();
     const nextAddress = { ...addressForm };
-    if (
-      !nextAddress.fullName?.trim() ||
-      !nextAddress.line1.trim() ||
-      !nextAddress.city.trim() ||
-      !nextAddress.postalCode.trim()
-    ) {
-      toast.error("Full name, house/street, city, and postal code are required");
+    if (!nextAddress.fullName?.trim() || !nextAddress.line1.trim() || !nextAddress.city.trim()) {
+      toast.error("Full name, house/street, and city are required");
+      return;
+    }
+    if (!/^[1-9]\d{5}$/.test(nextAddress.postalCode.trim())) {
+      toast.error("Enter a six-digit Indian pincode");
+      return;
+    }
+    if (!/^(?:\+?91)?[6-9]\d{9}$/.test(nextAddress.phone.replace(/[\s()-]/g, ""))) {
+      toast.error("Enter a valid Indian recipient mobile number");
       return;
     }
 
@@ -551,6 +557,11 @@ export function CheckoutView() {
         >
           {quoteError ? "Refresh checkout" : "Back to cart"}
         </Button>
+        {quoteError && selectedAddressId && (
+          <Button className="mt-4" onClick={() => setSelectedAddressId("")}>
+            Choose another address
+          </Button>
+        )}
       </div>
     );
   }

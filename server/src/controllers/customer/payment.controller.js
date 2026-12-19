@@ -11,6 +11,7 @@ import { createRazorpayOrder, fetchRazorpayPayment } from "../../utils/razorpay.
 import { REFUND_FAILED_MESSAGE, resolveOrderRefund } from "../../services/orderRefund.js";
 import { priceCart } from "../../services/cartPricing.js";
 import { config } from "../../config/config.js";
+import { normalizeShippingAddress } from "../../utils/shippingAddress.js";
 
 const MAX_RECEIPT_ATTEMPTS = 5;
 const REFUND_CLAIM_LEASE_MS = 120_000;
@@ -18,9 +19,9 @@ const FINALIZED_PAYMENT_STATUSES = ["paid", "refund_pending", "refunded"];
 const validGatewayId = (value) =>
   typeof value === "string" && value.trim().length > 0 && value.length <= 128;
 
-class InsufficientStockAtCaptureError extends Error {
+class InsufficientStockAtCaptureError extends ApiError {
   constructor(message = "Insufficient stock to fulfill captured order") {
-    super(message);
+    super(409, message);
     this.name = "InsufficientStockAtCaptureError";
   }
 }
@@ -28,7 +29,15 @@ class InsufficientStockAtCaptureError extends Error {
 const getOrderNumber = () =>
   `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
 
-const getCustomerName = (customer) => customer?.name || customer?.fullName || "";
+function checkoutAddress(profile, customer, addressId) {
+  const saved = profile.addresses.id(addressId);
+  if (!saved) throw new ApiError(400, "Delivery address not found");
+  const accountName = (customer?.name || customer?.fullName || "").trim();
+  return normalizeShippingAddress({
+    ...saved.toObject(),
+    fullName: saved.fullName?.trim() || (/\p{L}/u.test(accountName) ? accountName : ""),
+  });
+}
 
 const buildGatewayResponse = (order, razorpayOrder = null) => ({
   orderId: order._id,
@@ -45,6 +54,7 @@ const waitForIdempotentOrder = async (customerId, idempotencyKey) => {
     const existing = await Order.findOne({ customer: customerId, idempotencyKey });
     if (!existing) return null;
     if (
+      existing.codConfirmedAt ||
       existing.payment?.razorpayOrderId ||
       FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)
     ) {
@@ -59,16 +69,25 @@ const waitForIdempotentOrder = async (customerId, idempotencyKey) => {
   return latest;
 };
 
-const getCheckoutQuote = async (customerId, { variantId, quantity }) => {
+const getCheckoutQuote = async (customerId, { variantId, quantity }, delivery) => {
   const requestedItems = variantId
     ? [{ variantId, quantity }]
     : ((await Cart.findOne({ customer: customerId }).select("items").lean())?.items ?? []);
-  return priceCart(requestedItems);
+  return priceCart(requestedItems, delivery);
 };
 
 export const quoteCheckout = async (req, res, next) => {
   try {
-    res.json({ success: true, data: await getCheckoutQuote(req.customerProfile._id, req.body) });
+    const address =
+      req.body.addressId && checkoutAddress(req.customerProfile, req.customer, req.body.addressId);
+    res.json({
+      success: true,
+      data: await getCheckoutQuote(
+        req.customerProfile._id,
+        req.body,
+        address && { address, method: req.body.paymentMethod || "prepaid" }
+      ),
+    });
   } catch (error) {
     next(error);
   }
@@ -163,6 +182,70 @@ export const recoverRefundForOrder = async (order) => {
   }
 };
 
+async function fulfillInventory(current, session) {
+  const movements = [];
+  for (const item of current.items) {
+    if (
+      item.product &&
+      !(await Product.exists({ _id: item.product, status: "active" }).session(session))
+    ) {
+      throw new InsufficientStockAtCaptureError("A product is no longer available");
+    }
+    const previous = await ProductVariant.findOneAndUpdate(
+      { _id: item.variantId, isActive: true, stock: { $gte: item.quantity } },
+      { $inc: { stock: -item.quantity } },
+      { session, returnDocument: "before" }
+    );
+    if (!previous) {
+      throw new InsufficientStockAtCaptureError(
+        `Insufficient stock for ${item.name || "item"} when completing captured payment`
+      );
+    }
+    movements.push({
+      variant: previous._id,
+      product: previous.product,
+      type: "sale",
+      quantityChange: -item.quantity,
+      previousStock: previous.stock,
+      newStock: previous.stock - item.quantity,
+      reason: `Order fulfilled for ${current.orderNumber}`,
+      order: current._id,
+    });
+  }
+  await InventoryMovement.insertMany(movements, { session });
+
+  current.stockDeducted = true;
+  current.fulfillmentRecoveryNeeded = false;
+
+  const purchasedItems = new Map(
+    current.items
+      .filter((item) => item.cartItemId)
+      .map((item) => [String(item.cartItemId), item.quantity])
+  );
+  if (purchasedItems.size) {
+    const cart = await Cart.findOne({ customer: current.customer }).session(session);
+    if (
+      current.payment.method === "cod" &&
+      [...purchasedItems].some(([id, quantity]) => cart?.items.id(id)?.quantity !== quantity)
+    ) {
+      throw new ApiError(
+        409,
+        "Cart changed before COD confirmation. Review the updated cart.",
+        "QUOTE_CHANGED"
+      );
+    }
+    if (cart) {
+      for (const item of [...cart.items]) {
+        const purchased = purchasedItems.get(String(item._id));
+        if (!purchased || item.quantity < purchased) continue;
+        if (item.quantity === purchased) item.deleteOne();
+        else item.quantity -= purchased;
+      }
+      if (cart.isModified("items")) await cart.save({ session });
+    }
+  }
+}
+
 /**
  * Mark an order as paid after capture confirmation and deduct variant stock atomically.
  * Note: Stock is NOT reserved when creating the checkout order, so if stock drops before
@@ -182,61 +265,11 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
       if (!current) throw new ApiError(404, "Payment order not found");
       if (FINALIZED_PAYMENT_STATUSES.includes(current.payment.status)) return current;
 
-      const movements = [];
-      for (const item of current.items) {
-        if (
-          item.product &&
-          !(await Product.exists({ _id: item.product, status: "active" }).session(session))
-        ) {
-          throw new InsufficientStockAtCaptureError("A product is no longer available");
-        }
-        const previous = await ProductVariant.findOneAndUpdate(
-          { _id: item.variantId, isActive: true, stock: { $gte: item.quantity } },
-          { $inc: { stock: -item.quantity } },
-          { session, returnDocument: "before" }
-        );
-        if (!previous) {
-          throw new InsufficientStockAtCaptureError(
-            `Insufficient stock for ${item.name || "item"} when completing captured payment`
-          );
-        }
-        movements.push({
-          variant: previous._id,
-          product: previous.product,
-          type: "sale",
-          quantityChange: -item.quantity,
-          previousStock: previous.stock,
-          newStock: previous.stock - item.quantity,
-          reason: `Payment captured for ${current.orderNumber}`,
-          order: current._id,
-        });
-      }
-      await InventoryMovement.insertMany(movements, { session });
-
+      await fulfillInventory(current, session);
       current.payment.status = "paid";
       current.payment.razorpayPaymentId = paymentId;
       current.payment.paidAt = paidAt;
-      current.stockDeducted = true;
-      current.fulfillmentRecoveryNeeded = false;
       await current.save({ session });
-
-      const purchasedItems = new Map(
-        current.items
-          .filter((item) => item.cartItemId)
-          .map((item) => [String(item.cartItemId), item.quantity])
-      );
-      if (purchasedItems.size) {
-        const cart = await Cart.findOne({ customer: current.customer }).session(session);
-        if (cart) {
-          for (const item of [...cart.items]) {
-            const purchased = purchasedItems.get(String(item._id));
-            if (!purchased || item.quantity < purchased) continue;
-            if (item.quantity === purchased) item.deleteOne();
-            else item.quantity -= purchased;
-          }
-          if (cart.isModified("items")) await cart.save({ session });
-        }
-      }
       return current;
     });
     return completed.payment.status === "refund_pending"
@@ -273,6 +306,7 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
 export const createPaymentOrder = async (req, res, next) => {
   try {
     const { addressId, variantId, quantity, quoteId } = req.body;
+    const cod = req.body.paymentMethod === "cod";
     const rawKey = req.get("Idempotency-Key") ?? req.body?.idempotencyKey;
     let idempotencyKey;
     if (rawKey !== undefined && rawKey !== null) {
@@ -285,6 +319,8 @@ export const createPaymentOrder = async (req, res, next) => {
     if (idempotencyKey) {
       const existing = await waitForIdempotentOrder(req.customerProfile._id, idempotencyKey);
       if (existing) {
+        if ((existing.payment.method === "cod") !== cod)
+          throw new ApiError(409, "Checkout payment method changed");
         if (
           existing.checkoutAddressId &&
           (String(existing.checkoutAddressId) !== addressId ||
@@ -294,6 +330,11 @@ export const createPaymentOrder = async (req, res, next) => {
             (quoteId && existing.quoteId !== quoteId))
         )
           throw new ApiError(409, "Checkout details changed. Start a new payment.");
+        if (cod)
+          return res.json({
+            success: true,
+            data: { orderId: existing._id, paymentMethod: "cod", total: existing.total },
+          });
         if (FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)) {
           throw new ApiError(409, "Payment has already been completed for this checkout");
         }
@@ -304,9 +345,12 @@ export const createPaymentOrder = async (req, res, next) => {
       }
     }
 
-    const address = typeof addressId === "string" && req.customerProfile.addresses.id(addressId);
-    if (!address) throw new ApiError(400, "Delivery address not found");
-    const quote = await getCheckoutQuote(req.customerProfile._id, { variantId, quantity });
+    const address = checkoutAddress(req.customerProfile, req.customer, addressId);
+    const quote = await getCheckoutQuote(
+      req.customerProfile._id,
+      { variantId, quantity },
+      { address, method: cod ? "cod" : "prepaid" }
+    );
     if (quoteId && quoteId !== quote.pricing.quoteId) {
       throw new ApiError(
         409,
@@ -322,6 +366,8 @@ export const createPaymentOrder = async (req, res, next) => {
       product: item.variant.product._id,
       variantId: item.variantId,
       name: item.variant.product.name,
+      sku: item.variant.sku,
+      hsnCode: item.variant.hsnCode,
       image: item.variant.images[0]?.url || item.variant.product.images[0]?.url || "",
       variant: item.variant.options?.map(({ name, value }) => `${name}: ${value}`).join(", ") || "",
       quantity: item.quantity,
@@ -335,7 +381,7 @@ export const createPaymentOrder = async (req, res, next) => {
     let order = null;
     for (let attempt = 0; attempt < MAX_RECEIPT_ATTEMPTS; attempt++) {
       try {
-        order = await Order.create({
+        const orderData = {
           orderNumber: getOrderNumber(),
           ...(idempotencyKey ? { idempotencyKey } : {}),
           checkoutAddressId: addressId,
@@ -343,16 +389,35 @@ export const createPaymentOrder = async (req, res, next) => {
           quoteId: quote.pricing.quoteId,
           customer: req.customerProfile._id,
           items,
-          shippingAddress: {
-            ...address.toObject(),
-            fullName: address.fullName?.trim() || getCustomerName(req.customer),
-          },
+          shippingAddress: address,
           subtotal,
           shipping,
           total,
-          payment: { method: "razorpay", status: "pending", currency: "INR" },
+          codConfirmedAt: cod ? new Date() : undefined,
+          shippingMode: config.shipping.mode,
+          shippingPackage: quote.delivery.parcel,
+          shippingOption: quote.delivery.options[0],
+          payment: {
+            method: cod ? "cod" : "razorpay",
+            gatewayMode: cod ? undefined : config.razorpay.mode,
+            status: "pending",
+            currency: "INR",
+          },
           stockDeducted: false,
-        });
+        };
+        if (cod) {
+          order = await mongoose.connection.transaction(async (session) => {
+            const [current] = await Order.create([orderData], { session });
+            await fulfillInventory(current, session);
+            await current.save({ session });
+            return current;
+          });
+          return res.status(201).json({
+            success: true,
+            data: { orderId: order._id, paymentMethod: "cod", total: order.total },
+          });
+        }
+        order = await Order.create(orderData);
         break;
       } catch (err) {
         if (err?.code === 11000) {
@@ -372,12 +437,18 @@ export const createPaymentOrder = async (req, res, next) => {
             const existing = await waitForIdempotentOrder(req.customerProfile._id, idempotencyKey);
             if (existing) {
               if (
+                (existing.payment.method === "cod") !== cod ||
                 existing.quoteId !== quote.pricing.quoteId ||
                 String(existing.checkoutAddressId) !== addressId ||
                 String(existing.directVariantId || "") !== (variantId || "")
               ) {
                 throw new ApiError(409, "Checkout details changed. Start a new payment.");
               }
+              if (cod)
+                return res.json({
+                  success: true,
+                  data: { orderId: existing._id, paymentMethod: "cod", total: existing.total },
+                });
               if (FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)) {
                 throw new ApiError(409, "Payment has already been completed for this checkout");
               }
@@ -616,11 +687,14 @@ export const getCustomerOrders = async (req, res, next) => {
   try {
     const orders = await Order.find({
       customer: req.customerProfile._id,
-      "payment.status": { $in: FINALIZED_PAYMENT_STATUSES },
+      $or: [
+        { "payment.status": { $in: FINALIZED_PAYMENT_STATUSES } },
+        { codConfirmedAt: { $type: "date" } },
+      ],
     })
       .sort({ createdAt: -1 })
       .select(
-        "orderNumber items.name items.image items.variant items.quantity items.unitPrice shippingAddress subtotal shipping tax discount total payment.status payment.currency payment.paidAt payment.refundedAt orderStatus createdAt"
+        "orderNumber items.name items.image items.variant items.quantity items.unitPrice shippingAddress subtotal shipping tax discount total payment.method payment.status payment.currency payment.paidAt payment.refundedAt orderStatus createdAt"
       )
       .lean();
     const data = orders.map((order) => ({

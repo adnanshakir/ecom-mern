@@ -194,14 +194,14 @@ export const updateCustomerProfile = async (req, res, next) => {
         // Single address passed - update or append primary address
         const formattedAddress = {
           label: address.label || "Home",
-          fullName: (address.fullName || "").trim(),
+          fullName: (address.fullName ?? profileDoc.addresses[0]?.fullName ?? "").trim(),
           line1: (address.line1 || "").trim(),
           line2: (address.line2 || "").trim(),
           city: (address.city || "").trim(),
           state: (address.state || "").trim(),
           postalCode: (address.postalCode || "").trim(),
           country: address.country || "India",
-          phone: address.phone || "",
+          phone: address.phone ?? profileDoc.addresses[0]?.phone ?? "",
           isDefault: true,
         };
 

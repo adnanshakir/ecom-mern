@@ -1,13 +1,14 @@
+import { shippingRates } from "./shippingQuotes.js";
 import crypto from "node:crypto";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { config } from "../config/config.js";
 
 const publicImages = (images) => (images || []).map(({ url }) => ({ url }));
 
-export async function priceCart(requestedItems) {
+export async function priceCart(requestedItems, delivery) {
   const variants = await ProductVariant.find(
     { _id: { $in: requestedItems.map((item) => item.variantId ?? item.variant) }, isActive: true },
-    "sku price salePrice stock images options product"
+    "sku hsnCode price salePrice stock images options product"
   )
     .populate({ path: "product", match: { status: "active" }, select: "name slug images" })
     .lean();
@@ -55,6 +56,7 @@ export async function priceCart(requestedItems) {
       variant: {
         _id: variant._id,
         sku: variant.sku,
+        hsnCode: variant.hsnCode,
         price: variant.price,
         salePrice: variant.salePrice,
         stock: variant.stock,
@@ -64,7 +66,12 @@ export async function priceCart(requestedItems) {
       },
     };
   });
-  const shippingPaise = items.length ? config.shippingFeePaise : 0;
+  const deliveryQuote =
+    delivery && items.length && !hasUnavailableItems
+      ? await shippingRates(items, delivery.address, delivery.method)
+      : null;
+  const shippingPaise =
+    deliveryQuote?.options[0].chargePaise ?? (items.length ? config.shippingFeePaise : 0);
   const totalPaise = subtotalPaise + shippingPaise;
   // The quote ID identifies the priced items for stale checkout detection.
   const quoteId = crypto
@@ -85,6 +92,7 @@ export async function priceCart(requestedItems) {
     .digest("hex");
   return {
     items,
+    ...(deliveryQuote && { delivery: deliveryQuote }),
     pricing: {
       quoteId,
       currency: "INR",

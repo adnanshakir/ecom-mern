@@ -1,0 +1,37 @@
+import mongoose from "mongoose";
+
+// The built-in unique _id index is the booking lock, even with autoIndex disabled.
+const shipmentSchema = new mongoose.Schema(
+  {
+    _id: { type: mongoose.Schema.Types.ObjectId, ref: "Order" },
+    mode: { type: String, required: true },
+    provider: String,
+    status: String,
+    providerStatus: String,
+    awb: String,
+    courier: String,
+    providerReference: String,
+    charges: Number,
+    package: mongoose.Schema.Types.Mixed,
+    shippingAddress: mongoose.Schema.Types.Mixed,
+    pickupId: String,
+    returnId: String,
+    history: [{ _id: false, status: String, providerStatus: String, at: String, location: String }],
+    bookedAt: Date,
+    cancelledAt: Date,
+    deliveredAt: Date,
+    lastSyncAt: Date,
+    estimatedDelivery: String,
+    failureReason: String,
+    retryCount: { type: Number, default: 0 },
+    cancellationPending: Boolean,
+    mockFault: String,
+  },
+  { timestamps: true, optimisticConcurrency: true }
+);
+shipmentSchema.index(
+  { mode: 1, awb: 1 },
+  { unique: true, partialFilterExpression: { awb: { $type: "string" } } }
+);
+
+export default mongoose.model("Shipment", shipmentSchema);
