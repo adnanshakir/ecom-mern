@@ -79,6 +79,13 @@ export const updateUser = async (req, res, next) => {
     });
     if (!user) throw new ApiError(404, "User not found");
 
+    if (updates.isActive === false) {
+      await RefreshToken.updateMany(
+        { user: user._id, revoked: false },
+        { $set: { revoked: true, revokedReason: "replaced", revokedAt: new Date() } }
+      );
+    }
+
     await logActivity({
       userId: req.user.id,
       action: "update",

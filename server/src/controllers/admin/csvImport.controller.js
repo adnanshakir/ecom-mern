@@ -19,38 +19,68 @@ import { adjustStock } from "../../utils/inventory.js";
 import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
 import imagekit from "../../utils/imagekit.js";
 import { notifyRestock } from "../../services/notificationTriggers.js";
+import { config } from "../../config/config.js";
 
-async function uploadExternalImageToImageKit(imageUrl) {
+const MAX_IMPORT_IMAGE_SIZE = 5 * 1024 * 1024;
+
+async function prepareImportImage(rawUrl, errors, label = "Image") {
+  let url;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    errors.push(`${label} skipped because its URL is invalid`);
+    return null;
+  }
+  if (url.protocol !== "https:" || url.username || url.password) {
+    errors.push(`${label} skipped because its URL must use HTTPS without credentials`);
+    return null;
+  }
+  if (!config.csvImageOrigins.includes(url.origin)) {
+    return { url: url.href, fileId: null, source: "external" };
+  }
+
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 8000);
-
   try {
-    const response = await fetch(imageUrl, { signal: controller.signal });
+    const response = await fetch(url.href, { signal: controller.signal, redirect: "error" });
+    const contentType = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    const extension = new Map([
+      ["image/jpeg", "jpg"],
+      ["image/png", "png"],
+      ["image/webp", "webp"],
+      ["image/gif", "gif"],
+    ]).get(contentType);
+    if (
+      !response.ok ||
+      !response.body ||
+      !extension ||
+      Number(response.headers.get("content-length")) > MAX_IMPORT_IMAGE_SIZE
+    ) {
+      throw new Error("Unsupported image response");
+    }
+
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > MAX_IMPORT_IMAGE_SIZE) throw new Error("Image exceeds the size limit");
+      chunks.push(chunk);
+    }
     clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status} ${response.statusText}`);
-    }
-
-    const contentType = response.headers.get("content-type");
-    if (contentType && !contentType.includes("image") && !contentType.includes("octet-stream")) {
-      throw new Error(`Invalid content-type: ${contentType}`);
-    }
-
-    const arrayBuffer = await response.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    const fileName = imageUrl.split("/").pop()?.split("?")[0] || "imported-image.jpg";
-
     const result = await imagekit.upload({
-      file: buffer.toString("base64"),
-      fileName: fileName.includes(".") ? fileName : `${fileName}.jpg`,
+      file: Buffer.concat(chunks, size).toString("base64"),
+      fileName: `imported-image.${extension}`,
       folder: "/ecommerce-admin/products",
     });
-
-    return result;
-  } catch (err) {
+    return { url: result.url, fileId: result.fileId, source: "imagekit" };
+  } catch {
+    errors.push(
+      `${label} at ${url.origin}${url.pathname} could not be re-uploaded to ImageKit, stored as an external link instead`
+    );
+    return { url: url.href, fileId: null, source: "external" };
+  } finally {
     clearTimeout(timeoutId);
-    throw err;
+    controller.abort();
   }
 }
 
@@ -146,27 +176,8 @@ export const confirmCsvImport = async (req, res, next) => {
       const resolvedProductImages = await Promise.all(
         (item.product.images || []).map(async (img) => {
           if (!img.url) return null;
-          try {
-            const uploaded = await uploadExternalImageToImageKit(img.url);
-            return {
-              url: uploaded.url,
-              fileId: uploaded.fileId,
-              source: "imagekit",
-              position: img.position || 0,
-              altText: img.altText || "",
-            };
-          } catch (uploadErr) {
-            errors.push(
-              `Image at ${img.url} could not be re-uploaded to ImageKit, stored as an external link instead`
-            );
-            return {
-              url: img.url,
-              fileId: null,
-              source: "external",
-              position: img.position || 0,
-              altText: img.altText || "",
-            };
-          }
+          const image = await prepareImportImage(img.url, errors);
+          return image && { ...image, position: img.position || 0, altText: img.altText || "" };
         })
       );
 
@@ -174,31 +185,15 @@ export const confirmCsvImport = async (req, res, next) => {
       const resolvedVariantImagesList = await Promise.all(
         (item.variants || []).map(async (v) => {
           if (!v.image) return [];
-          try {
-            const uploaded = await uploadExternalImageToImageKit(v.image);
-            return [{ url: uploaded.url, fileId: uploaded.fileId }];
-          } catch (uploadErr) {
-            errors.push(
-              `Image at ${v.image} could not be re-uploaded to ImageKit, stored as an external link instead`
-            );
-            return [{ url: v.image }];
-          }
+          const image = await prepareImportImage(v.image, errors);
+          return image ? [{ url: image.url, fileId: image.fileId }] : [];
         })
       );
 
       // Process category image if present
-      let preparedCategoryImage = null;
-      if (item.product?.categoryImage) {
-        try {
-          const uploaded = await uploadExternalImageToImageKit(item.product.categoryImage);
-          preparedCategoryImage = { url: uploaded.url, fileId: uploaded.fileId };
-        } catch (uploadErr) {
-          errors.push(
-            `Category image at ${item.product.categoryImage} could not be re-uploaded to ImageKit, stored as an external link instead`
-          );
-          preparedCategoryImage = { url: item.product.categoryImage, fileId: null };
-        }
-      }
+      const preparedCategoryImage = item.product?.categoryImage
+        ? await prepareImportImage(item.product.categoryImage, errors, "Category image")
+        : null;
 
       return {
         item,

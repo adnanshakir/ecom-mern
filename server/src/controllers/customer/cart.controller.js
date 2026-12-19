@@ -1,14 +1,27 @@
 import Cart from "../../models/customer/cart.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
 import ApiError from "../../utils/apiError.js";
+import { MAX_CART_MERGE_ITEMS } from "../../validations/customer/cart.validation.js";
+import { priceCart } from "../../services/cartPricing.js";
 
 // Shared populate chain — used by every cart endpoint that returns the populated cart.
-const populateCart = (cartId) =>
-  Cart.findById(cartId).populate({
-    path: "items.variant",
-    select: "sku price salePrice stock images product",
-    populate: { path: "product", select: "name slug images" },
-  });
+const populateCart = async (cartId) => {
+  const cart = await Cart.findById(cartId).select("items __v").lean();
+  return { _id: cartId, revision: cart?.__v ?? 0, ...(await priceCart(cart?.items ?? [])) };
+};
+
+export const quoteGuestCart = async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await priceCart(req.body.items) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const findCartVariant = (variantId) =>
+  ProductVariant.findById(variantId)
+    .select("isActive stock sku product")
+    .populate("product", "name status");
 
 // ---------------- GET /api/customers/cart ----------------
 export const getCart = async (req, res, next) => {
@@ -25,15 +38,19 @@ export const addToCart = async (req, res, next) => {
   try {
     const { variantId, quantity } = req.body;
 
-    const variant = await ProductVariant.findById(variantId);
+    const variant = await findCartVariant(variantId);
     if (!variant) throw new ApiError(404, "Variant not found");
-    if (!variant.isActive) throw new ApiError(400, "This variant is no longer available");
+    if (!variant.isActive || variant.product?.status !== "active")
+      throw new ApiError(400, "This variant is no longer available");
 
     for (let attempt = 0; attempt < MAX_CART_WRITE_ATTEMPTS; attempt++) {
       const cart = await findOrCreateCustomerCart(req.customerProfile._id);
       const item = cart.items.find((entry) => entry.variant.equals(variant._id));
       const desired = (item?.quantity ?? 0) + quantity;
-      const clamped = Math.min(desired, variant.stock);
+      const clamped = Math.min(desired, Math.floor(variant.stock), 1_000_000);
+      if (!item && clamped > 0 && cart.items.length >= MAX_CART_MERGE_ITEMS) {
+        throw new ApiError(400, "Your cart is full");
+      }
       if (item && clamped > 0) item.quantity = clamped;
       else if (item) item.deleteOne();
       else if (clamped > 0) cart.items.push({ variant: variant._id, quantity: clamped });
@@ -77,12 +94,13 @@ export const updateCartItem = async (req, res, next) => {
       return res.status(200).json({ success: true, data: populated });
     }
 
-    const variant = await ProductVariant.findById(variantId);
+    const variant = await findCartVariant(variantId);
     if (!variant) throw new ApiError(404, "Variant not found");
-    if (!variant.isActive) throw new ApiError(400, "This variant is no longer available");
+    if (!variant.isActive || variant.product?.status !== "active")
+      throw new ApiError(400, "This variant is no longer available");
 
     let message = null;
-    const clamped = Math.min(quantity, variant.stock);
+    const clamped = Math.min(quantity, Math.floor(variant.stock));
     if (clamped < quantity) {
       message = `Only ${variant.stock} in stock — quantity adjusted to ${clamped}.`;
     }
@@ -131,7 +149,7 @@ export const clearCart = async (req, res, next) => {
     cart.items = [];
     await cart.save();
 
-    res.status(200).json({ success: true, data: cart });
+    res.status(200).json({ success: true, data: await populateCart(cart._id) });
   } catch (err) {
     next(err);
   }
@@ -152,6 +170,7 @@ const findOrCreateCustomerCart = async (customerId, projection = "") => {
 
 const computeMergedCartState = async (baseItems, incomingItems) => {
   const nextItems = baseItems.map((ci) => ({
+    _id: ci._id,
     variant: ci.variant,
     quantity: ci.quantity,
   }));
@@ -164,14 +183,23 @@ const computeMergedCartState = async (baseItems, incomingItems) => {
   for (const item of incomingItems) {
     if (!item?.variantId) continue;
     const requestedQuantity = Math.max(1, Number(item.quantity) || 1);
-    const variant = await ProductVariant.findById(item.variantId).populate("product", "name");
-    if (!variant || !variant.isActive || variant.stock <= 0) {
+    const variant = await findCartVariant(item.variantId);
+    if (
+      !variant ||
+      !variant.isActive ||
+      variant.product?.status !== "active" ||
+      variant.stock <= 0
+    ) {
       skippedItems.push({
         variantId: item.variantId.toString(),
-        sku: variant?.sku || "",
-        productName: variant?.product?.name || "",
+        sku: variant?.isActive && variant.product?.status === "active" ? variant.sku : "",
+        productName: variant?.product?.status === "active" ? variant.product.name : "",
         requestedQuantity,
-        reason: !variant ? "not_found" : !variant.isActive ? "inactive" : "out_of_stock",
+        reason: !variant
+          ? "not_found"
+          : !variant.isActive || variant.product?.status !== "active"
+            ? "inactive"
+            : "out_of_stock",
       });
       continue;
     }
@@ -182,9 +210,10 @@ const computeMergedCartState = async (baseItems, incomingItems) => {
 
     if (existingItem) {
       const desired = existingItem.quantity + requestedQuantity;
-      existingItem.quantity = Math.min(desired, variant.stock);
+      existingItem.quantity = Math.min(desired, Math.floor(variant.stock), 1_000_000);
     } else {
-      const clamped = Math.min(requestedQuantity, variant.stock);
+      if (nextItems.length >= MAX_CART_MERGE_ITEMS) throw new ApiError(400, "Your cart is full");
+      const clamped = Math.min(requestedQuantity, Math.floor(variant.stock));
       if (clamped > 0) {
         nextItems.push({ variant: item.variantId, quantity: clamped });
       }

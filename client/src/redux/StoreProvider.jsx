@@ -21,10 +21,16 @@ export default function StoreProvider({ children }) {
     // Restore customer session via Better Auth cookie — then hydrate cart + wishlist if authenticated,
     // otherwise load guest cart + wishlist from localStorage.
     store.dispatch(restoreCustomerSession()).then((result) => {
-      if (restoreCustomerSession.fulfilled.match(result) && result.payload) {
+      const current = store.getState().customerAuth;
+      if (
+        restoreCustomerSession.fulfilled.match(result) &&
+        result.payload &&
+        current.status === "authenticated" &&
+        current.user?.id === result.payload.id
+      ) {
         store.dispatch(fetchCart());
         store.dispatch(fetchWishlist());
-      } else {
+      } else if (current.authReady && current.status === "unauthenticated") {
         store.dispatch(loadGuestCart());
         store.dispatch(loadGuestWishlist());
       }
@@ -45,12 +51,24 @@ export default function StoreProvider({ children }) {
       }
     };
 
+    let previousStatus = store.getState().customerAuth.status;
+    const unsubscribe = store.subscribe(() => {
+      const status = store.getState().customerAuth.status;
+      if (status === previousStatus) return;
+      const wasAuthenticated = previousStatus === "authenticated";
+      previousStatus = status;
+      if (wasAuthenticated && status === "unauthenticated") {
+        store.dispatch(loadGuestCart());
+        store.dispatch(loadGuestWishlist());
+      }
+    });
     window.addEventListener("guestCartChanged", handleGuestCartUpdate);
     window.addEventListener("guestWishlistChanged", handleGuestWishlistUpdate);
     window.addEventListener("storage", handleGuestCartUpdate);
     window.addEventListener("storage", handleGuestWishlistUpdate);
 
     return () => {
+      unsubscribe();
       window.removeEventListener("guestCartChanged", handleGuestCartUpdate);
       window.removeEventListener("guestWishlistChanged", handleGuestWishlistUpdate);
       window.removeEventListener("storage", handleGuestCartUpdate);

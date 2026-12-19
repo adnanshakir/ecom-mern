@@ -9,10 +9,9 @@ import { config } from "../config/config.js";
  * Checks if Master OTP is enabled via environment variables and if the submitted code matches.
  *
  * @param {string} submittedCode - The OTP code provided by the user.
- * @param {string} [targetIdentifier] - Optional phone/email identifier for audit logging.
  * @returns {boolean} True if Master OTP is enabled and code matches; false otherwise.
  */
-export function isMasterOtpMatch(submittedCode, targetIdentifier) {
+export function isMasterOtpMatch(submittedCode) {
   const isAllowed = config.masterOtp.isAllowed;
   const masterCode = config.masterOtp.masterCode;
 
@@ -24,14 +23,5 @@ export function isMasterOtpMatch(submittedCode, targetIdentifier) {
     return false;
   }
 
-  if (submittedCode.trim() === masterCode.trim()) {
-    console.log(
-      `\n========================================================\n` +
-        `[MASTER OTP USED] target: ${targetIdentifier || "unknown"}, timestamp: ${new Date().toISOString()}\n` +
-        `========================================================\n`
-    );
-    return true;
-  }
-
-  return false;
+  return submittedCode.trim() === masterCode;
 }

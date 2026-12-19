@@ -1,7 +1,7 @@
 import { betterAuth } from "better-auth/minimal";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { phoneNumber } from "better-auth/plugins/phone-number";
-import { emailOTP } from "better-auth/plugins";
+import { emailOTP } from "better-auth/plugins/email-otp";
 import { toNodeHandler } from "better-auth/node";
 import { APIError } from "better-auth/api";
 import mongoose from "mongoose";
@@ -54,12 +54,24 @@ export async function createCustomerAuth() {
 
   customerAuthInstance = betterAuth({
     logger: {
-      level: config.isProduction ? "error" : "debug",
+      level: config.isProduction ? "error" : "warn",
       disabled: false,
     },
     basePath: "/api/v1/customers/auth",
     baseURL,
     secret: config.betterAuth.secret,
+    disabledPaths: [
+      "/sign-in/phone-number",
+      "/phone-number/request-password-reset",
+      "/phone-number/reset-password",
+      "/email-otp/request-password-reset",
+      "/forget-password/email-otp",
+      "/email-otp/reset-password",
+    ],
+    rateLimit: {
+      enabled: !config.isTest,
+      storage: config.isProduction ? "database" : "memory",
+    },
     database: mongodbAdapter(db, {
       client,
       transaction: true,
@@ -91,6 +103,7 @@ export async function createCustomerAuth() {
     },
     session: {
       modelName: "customerSession",
+      cookieCache: { enabled: false },
     },
     account: {
       modelName: "customerAccount",
@@ -99,6 +112,8 @@ export async function createCustomerAuth() {
       modelName: "customerVerification",
     },
     advanced: {
+      useSecureCookies: config.isProduction,
+      ipAddress: { ipAddressHeaders: ["x-storefront-client-ip"] },
       defaultCookieAttributes: {
         sameSite: config.isProduction ? "none" : "lax",
         secure: config.isProduction,
@@ -106,6 +121,22 @@ export async function createCustomerAuth() {
     },
     hooks: {
       before: async (ctx) => {
+        if (
+          config.isProduction &&
+          [
+            "/phone-number/send-otp",
+            "/phone-number/verify",
+            "/email-otp/send-verification-otp",
+            "/sign-in/email-otp",
+            "/email-otp/verify-email",
+            "/email-otp/request-email-change",
+            "/email-otp/change-email",
+          ].includes(ctx.path)
+        ) {
+          throw new APIError("SERVICE_UNAVAILABLE", {
+            message: "Verification delivery is unavailable",
+          });
+        }
         if (ctx.body && typeof ctx.body === "object") {
           if (ctx.body.phoneNumber) {
             ctx.body.phoneNumber = normalizePhoneNumber(ctx.body.phoneNumber);
@@ -129,19 +160,8 @@ export async function createCustomerAuth() {
         allowedAttempts: 5,
         // DEVELOPMENT MODE: Logging phone OTP code to terminal during dev phase.
         // Later on, this will be replaced with an SMS gateway integration (e.g. MSG91 / Twilio).
-        sendOTP: async (data, _request) => {
-          const targetPhone = data.phoneNumber || data.phone || data;
-          const otpCode = data.code || data.otp;
-
-          if (config.isProduction) {
-            // TODO(MSG91): Implement MSG91 SMS gateway integration for production
-            throw new Error("MSG91 SMS gateway not configured for production environment yet.");
-          }
-          console.log("\n========================================================");
-          console.log("[DEV OTP LOG - PHONE SMS]");
-          console.log(`Target Phone : ${targetPhone}`);
-          console.log(`OTP Code     : ${otpCode}`);
-          console.log("========================================================\n");
+        sendOTP: async ({ code }) => {
+          if (config.logDevelopmentOtp) console.info("[Local SMS verification code]", code);
         },
         // Indian phone validation: accept supported 10- or 12-digit inputs with optional + prefix
         // (local digits matching ^[6-9]\d{9}$) and normalize to canonical E.164 (+91XXXXXXXXXX).
@@ -175,22 +195,8 @@ export async function createCustomerAuth() {
         },
         // DEVELOPMENT MODE: Logging email OTP code to terminal during dev phase.
         // Later on, this will be replaced with an email provider integration (e.g. Resend / SendGrid).
-        sendVerificationOTP: async (data, _request) => {
-          const targetEmail = data.email;
-          const otpCode = data.otp || data.code;
-          const otpType = data.type || "email-verification";
-
-          if (config.isProduction) {
-            // TODO(email-provider): same pattern as phone SMS — provider not chosen yet
-            throw new Error("Email provider not configured for production environment yet.");
-          }
-
-          console.log("\n========================================================");
-          console.log("[DEV OTP LOG - EMAIL]");
-          console.log(`Target Email : ${targetEmail}`);
-          console.log(`OTP Code     : ${otpCode}`);
-          console.log(`OTP Type     : ${otpType}`);
-          console.log("========================================================\n");
+        sendVerificationOTP: async ({ otp, type }) => {
+          if (config.logDevelopmentOtp) console.info("[Local email verification code]", type, otp);
         },
       }),
     ],

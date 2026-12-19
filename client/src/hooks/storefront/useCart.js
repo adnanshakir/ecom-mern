@@ -1,82 +1,64 @@
 "use client";
 
 import { useDispatch, useSelector } from "react-redux";
+import { toast } from "sonner";
 import {
   addToCart,
   updateCartItem,
   removeCartItem,
   clearCart,
-  addGuestCartItem,
-  updateGuestCartItem,
-  removeGuestCartItem,
-  clearGuestCartAction,
-  selectCartItems,
+  updateGuestCart,
+  loadGuestCart,
+  refreshCustomerCart,
   selectCartCount,
-  selectCartStatus,
-  selectCartPendingVariants,
 } from "@/redux/slices/cartSlice";
 
-/**
- * useCart — provides cart state and all cart mutation actions for both
- * authenticated and guest customers.
- */
 export function useCart() {
   const dispatch = useDispatch();
-  const items = useSelector(selectCartItems);
+  const { items, pricing, status, error, requests } = useSelector((state) => state.cart);
   const count = useSelector(selectCartCount);
-  const status = useSelector(selectCartStatus);
-  const pendingVariants = useSelector(selectCartPendingVariants);
+  const isAuthenticated = useSelector((state) => state.customerAuth.status === "authenticated");
 
-  const authStatus = useSelector((state) => state.customerAuth.status);
-  const isAuthenticated = authStatus === "authenticated";
-
-  const addItem = async (variantId, quantity = 1, variantSnapshot = null) => {
-    if (isAuthenticated) {
-      return dispatch(addToCart({ variantId, quantity }));
-    } else {
-      // Guest mode: save to localStorage
-      const variant = variantSnapshot?.variant || {
-        _id: variantId,
-        sku: variantSnapshot?.sku || "",
-        price: variantSnapshot?.price || 0,
-        salePrice: variantSnapshot?.salePrice,
-        stock: variantSnapshot?.stock || 999,
-        product: variantSnapshot?.product || { name: "Product", slug: "", images: [] },
-      };
-
-      dispatch(addGuestCartItem({ variant, quantity }));
-      return { payload: { items } };
-    }
+  const mutate = async (action) => {
+    const result = await dispatch(action);
+    if (result.error) toast.error(result.payload || "Unable to update the cart.");
+    return result;
   };
 
+  const addItem = (variantId, quantity = 1) =>
+    mutate(
+      isAuthenticated
+        ? addToCart({ variantId, quantity })
+        : updateGuestCart({ type: "add", variantId, quantity })
+    );
   const updateItem = async (variantId, quantity) => {
-    if (isAuthenticated) {
-      return dispatch(updateCartItem({ variantId, quantity }));
-    } else {
-      dispatch(updateGuestCartItem({ variantId, quantity }));
-      return { payload: items };
-    }
+    const result = await mutate(
+      isAuthenticated
+        ? updateCartItem({ variantId, quantity })
+        : updateGuestCart({ type: "set", variantId, quantity })
+    );
+    if (result.payload?.message) toast.warning(result.payload.message);
   };
+  const removeItem = (variantId) =>
+    mutate(
+      isAuthenticated ? removeCartItem(variantId) : updateGuestCart({ type: "remove", variantId })
+    );
+  const clear = () => mutate(isAuthenticated ? clearCart() : updateGuestCart({ type: "clear" }));
+  const refresh = () => dispatch(isAuthenticated ? refreshCustomerCart() : loadGuestCart());
+  const isPending = (variantId) =>
+    status === "loading" || Object.values(requests).includes(variantId);
 
-  const removeItem = async (variantId) => {
-    if (isAuthenticated) {
-      return dispatch(removeCartItem(variantId));
-    } else {
-      dispatch(removeGuestCartItem(variantId));
-      return { payload: items };
-    }
+  return {
+    items,
+    count,
+    pricing,
+    status,
+    error,
+    refresh,
+    addItem,
+    updateItem,
+    removeItem,
+    clear,
+    isPending,
   };
-
-  const clear = async () => {
-    if (isAuthenticated) {
-      return dispatch(clearCart());
-    } else {
-      dispatch(clearGuestCartAction());
-      return { payload: [] };
-    }
-  };
-
-  const isPending = (variantId) => pendingVariants.includes(variantId);
-
-  return { items, count, status, addItem, updateItem, removeItem, clear, isPending };
 }

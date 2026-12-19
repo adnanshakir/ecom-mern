@@ -4,6 +4,7 @@ const orderItemSchema = new mongoose.Schema(
   {
     product: { type: mongoose.Schema.Types.ObjectId, ref: "Product" },
     variantId: { type: mongoose.Schema.Types.ObjectId, ref: "ProductVariant" },
+    cartItemId: mongoose.Schema.Types.ObjectId,
     name: { type: String, required: true, trim: true },
     image: { type: String, default: "" },
     variant: { type: String, default: "" },
@@ -31,6 +32,9 @@ const orderSchema = new mongoose.Schema(
   {
     orderNumber: { type: String, required: true, unique: true, index: true },
     idempotencyKey: { type: String, trim: true },
+    quoteId: String,
+    checkoutAddressId: mongoose.Schema.Types.ObjectId,
+    directVariantId: mongoose.Schema.Types.ObjectId,
     customer: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "CustomerProfile",

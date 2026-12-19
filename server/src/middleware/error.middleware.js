@@ -2,15 +2,19 @@ import { config } from "../config/config.js";
 import ApiError from "../utils/apiError.js";
 
 export const notFound = (req, res, next) => {
-  const error = new Error(`Route not found - ${req.originalUrl}`);
-  error.statusCode = 404;
-
-  next(error);
+  next(new ApiError(404, "Route not found"));
 };
 
 export const errorHandler = (err, req, res, next) => {
-  let statusCode = err.statusCode || 500;
-  let message = err.message || "Internal Server Error";
+  if (res.headersSent) return next(err);
+  let statusCode =
+    Number.isInteger(err.statusCode) && err.statusCode >= 400 && err.statusCode < 600
+      ? err.statusCode
+      : 500;
+  let message =
+    err instanceof ApiError && statusCode !== 500 ? err.message : "Internal Server Error";
+  if (err.type === "entity.parse.failed") message = "Invalid request body";
+  if (err.type === "entity.too.large") message = "Request body exceeds the size limit";
 
   // Handle Multer upload errors (e.g. file size limit exceeded)
   if (err.name === "MulterError" || err.code === "LIMIT_FILE_SIZE") {
@@ -25,7 +29,14 @@ export const errorHandler = (err, req, res, next) => {
   // Handle Mongoose CastError (e.g. invalid ObjectId format)
   if (err.name === "CastError") {
     statusCode = 400;
-    message = `Invalid format for field '${err.path}': ${err.value}`;
+    message = `Invalid format for field '${err.path}'`;
+  }
+  if (err.name === "ValidationError") {
+    statusCode = 400;
+    const fields = Object.keys(err.errors || {})
+      .slice(0, 5)
+      .join(", ");
+    message = fields ? `Invalid fields: ${fields}` : "Invalid request fields";
   }
 
   if (err.name === "VersionError") {
@@ -40,16 +51,18 @@ export const errorHandler = (err, req, res, next) => {
     message = `Duplicate value for ${field}. Please use another value.`;
   }
 
-  if (!config.isProduction) {
-    console.error(err);
+  if (statusCode >= 500 && !config.isTest) {
+    console.error("Request failed", {
+      method: req.method,
+      status: statusCode,
+      type: err.name,
+      code: err.code,
+    });
   }
 
   res.status(statusCode).json({
     success: false,
     message,
     ...(err instanceof ApiError && err.code && { code: err.code }),
-    ...(!config.isProduction && {
-      stack: err.stack,
-    }),
   });
 };

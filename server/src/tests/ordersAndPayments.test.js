@@ -146,6 +146,83 @@ afterEach(async () => {
 });
 
 describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => {
+  it("requires the customer to review a changed price before opening Razorpay", async () => {
+    const quote = await request(app)
+      .post("/api/customers/payments/quote")
+      .set("Cookie", customerCookies)
+      .send({});
+    expect(quote.status).toBe(200);
+    await ProductVariant.findByIdAndUpdate(variantA._id, { salePrice: 900 });
+    global.fetch = jest.fn();
+    const response = await request(app)
+      .post("/api/customers/payments/orders")
+      .set("Cookie", customerCookies)
+      .send({ addressId, quoteId: quote.body.data.pricing.quoteId, total: 1 });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("QUOTE_CHANGED");
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
+  it("finalizes a captured webhook once and preserves cart items added while paying", async () => {
+    const razorpayOrderId = "order_webhook_test";
+    const paymentId = "pay_webhook_test";
+    const previousSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    process.env.RAZORPAY_WEBHOOK_SECRET = "test-webhook-signing-secret";
+    try {
+      global.fetch = jest.fn(async (url, options) => ({
+        ok: true,
+        json: async () =>
+          url.endsWith("/orders")
+            ? { id: razorpayOrderId, amount: JSON.parse(options.body).amount, currency: "INR" }
+            : {
+                id: paymentId,
+                order_id: razorpayOrderId,
+                amount: 370000,
+                currency: "INR",
+                status: "captured",
+              },
+      }));
+
+      const order = await request(app)
+        .post("/api/customers/payments/orders")
+        .set("Cookie", customerCookies)
+        .send({ addressId });
+      expect(order.status).toBe(201);
+      const add = await request(app)
+        .post("/api/customers/cart/items")
+        .set("Cookie", customerCookies)
+        .send({ variantId: String(variantA._id), quantity: 1 });
+      expect(add.status).toBe(200);
+
+      const event = JSON.stringify({
+        event: "payment.captured",
+        payload: { payment: { entity: { id: paymentId, order_id: razorpayOrderId } } },
+      });
+      const signature = crypto
+        .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET)
+        .update(event)
+        .digest("hex");
+      for (const expectedStatus of [400, 204, 204]) {
+        const webhook = await request(app)
+          .post("/api/webhooks/razorpay")
+          .set("Content-Type", "application/json")
+          .set("X-Razorpay-Signature", expectedStatus === 400 ? "invalid" : signature)
+          .send(event);
+        expect(webhook.status).toBe(expectedStatus);
+      }
+      const completed = await Order.findById(order.body.data.orderId);
+      expect(completed.payment.status).toBe("paid");
+      expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
+      const cart = await Cart.findOne({ customer: customerProfile._id });
+      expect(cart.items).toHaveLength(1);
+      expect(cart.items[0].variant.equals(variantA._id)).toBe(true);
+      expect(cart.items[0].quantity).toBe(1);
+    } finally {
+      if (previousSecret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
+      else process.env.RAZORPAY_WEBHOOK_SECRET = previousSecret;
+    }
+  });
   it("creates only one Order and one Razorpay gateway order on repeated or concurrent idempotency key calls", async () => {
     let razorpayCalls = 0;
     const seenReceipts = [];

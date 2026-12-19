@@ -13,17 +13,26 @@ const customerAxios = axios.create({
   timeout: 15000,
 });
 
-// Response interceptor: on 401 Unauthorized, immediately clear local customer auth state
+customerAxios.interceptors.request.use((request) => {
+  const auth = store?.getState()?.customerAuth;
+  if (auth?.user) request.customerAuthEpoch = auth.authEpoch;
+  return request;
+});
+
+// Ignore expired requests from a previous session and incorrect deletion codes.
 customerAxios.interceptors.response.use(
   (response) => response,
   (error) => {
-    if (error.response?.status === 401) {
-      if (store) {
-        // Dynamic import to prevent circular dependency
-        import("@/redux/slices/customerAuthSlice").then(({ clearCustomerAuth }) => {
+    const authEpoch = error.config?.customerAuthEpoch;
+    if (
+      error.response?.status === 401 &&
+      error.response.data?.code !== "OTP_INVALID" &&
+      authEpoch !== undefined
+    ) {
+      import("@/redux/slices/customerAuthSlice").then(({ clearCustomerAuth }) => {
+        if (store?.getState().customerAuth.authEpoch === authEpoch)
           store.dispatch(clearCustomerAuth());
-        });
-      }
+      });
     }
     return Promise.reject(error);
   }

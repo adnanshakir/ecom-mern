@@ -3,13 +3,15 @@ import mongoose from "mongoose";
 import Cart from "../../models/customer/cart.model.js";
 import Order from "../../models/customer/order.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
+import Product from "../../models/admin/product.model.js";
 import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
 import ApiError from "../../utils/apiError.js";
 import { cleanupLegacyOrderIndexes } from "../../config/db.js";
 import { createRazorpayOrder, fetchRazorpayPayment } from "../../utils/razorpay.js";
 import { REFUND_FAILED_MESSAGE, resolveOrderRefund } from "../../services/orderRefund.js";
+import { priceCart } from "../../services/cartPricing.js";
+import { config } from "../../config/config.js";
 
-const SHIPPING = 100;
 const MAX_RECEIPT_ATTEMPTS = 5;
 const REFUND_CLAIM_LEASE_MS = 120_000;
 const FINALIZED_PAYMENT_STATUSES = ["paid", "refund_pending", "refunded"];
@@ -30,7 +32,7 @@ const getCustomerName = (customer) => customer?.name || customer?.fullName || ""
 
 const buildGatewayResponse = (order, razorpayOrder = null) => ({
   orderId: order._id,
-  keyId: process.env.RAZORPAY_KEY_ID,
+  keyId: config.razorpay.keyId,
   amount: razorpayOrder?.amount ?? Math.round(order.total * 100),
   currency: razorpayOrder?.currency || order.payment?.currency || "INR",
   razorpayOrderId: razorpayOrder?.id || order.payment?.razorpayOrderId,
@@ -57,41 +59,19 @@ const waitForIdempotentOrder = async (customerId, idempotencyKey) => {
   return latest;
 };
 
-const getCheckoutItems = async (customerId, checkoutItem) => {
-  const ids = checkoutItem
-    ? [{ variant: checkoutItem.variantId, quantity: checkoutItem.quantity }]
-    : (await Cart.findOne({ customer: customerId }))?.items || [];
-  if (!ids.length) throw new ApiError(400, "Your cart is empty");
+const getCheckoutQuote = async (customerId, { variantId, quantity }) => {
+  const requestedItems = variantId
+    ? [{ variantId, quantity }]
+    : ((await Cart.findOne({ customer: customerId }).select("items").lean())?.items ?? []);
+  return priceCart(requestedItems);
+};
 
-  const items = [];
-  for (const requested of ids) {
-    if (!mongoose.isObjectIdOrHexString(requested.variant))
-      throw new ApiError(400, "Invalid product variant");
-    const variant = await ProductVariant.findById(requested.variant).populate(
-      "product",
-      "name images status"
-    );
-    if (!variant?.isActive || variant.product?.status !== "active")
-      throw new ApiError(400, "A product in your cart is no longer available");
-    if (
-      !Number.isInteger(requested.quantity) ||
-      requested.quantity < 1 ||
-      requested.quantity > variant.stock
-    ) {
-      throw new ApiError(400, `${variant.product?.name || "Product"} has insufficient stock`);
-    }
-    const unitPrice = variant.salePrice ?? variant.price;
-    items.push({
-      product: variant.product?._id,
-      variantId: variant._id,
-      name: variant.product?.name || "Item",
-      image: variant.images?.[0]?.url || variant.product?.images?.[0]?.url || "",
-      variant: variant.options?.map((option) => `${option.name}: ${option.value}`).join(", ") || "",
-      quantity: requested.quantity,
-      unitPrice,
-    });
+export const quoteCheckout = async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await getCheckoutQuote(req.customerProfile._id, req.body) });
+  } catch (error) {
+    next(error);
   }
-  return items;
 };
 
 /**
@@ -204,6 +184,12 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
 
       const movements = [];
       for (const item of current.items) {
+        if (
+          item.product &&
+          !(await Product.exists({ _id: item.product, status: "active" }).session(session))
+        ) {
+          throw new InsufficientStockAtCaptureError("A product is no longer available");
+        }
         const previous = await ProductVariant.findOneAndUpdate(
           { _id: item.variantId, isActive: true, stock: { $gte: item.quantity } },
           { $inc: { stock: -item.quantity } },
@@ -233,6 +219,24 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
       current.stockDeducted = true;
       current.fulfillmentRecoveryNeeded = false;
       await current.save({ session });
+
+      const purchasedItems = new Map(
+        current.items
+          .filter((item) => item.cartItemId)
+          .map((item) => [String(item.cartItemId), item.quantity])
+      );
+      if (purchasedItems.size) {
+        const cart = await Cart.findOne({ customer: current.customer }).session(session);
+        if (cart) {
+          for (const item of [...cart.items]) {
+            const purchased = purchasedItems.get(String(item._id));
+            if (!purchased || item.quantity < purchased) continue;
+            if (item.quantity === purchased) item.deleteOne();
+            else item.quantity -= purchased;
+          }
+          if (cart.isModified("items")) await cart.save({ session });
+        }
+      }
       return current;
     });
     return completed.payment.status === "refund_pending"
@@ -268,6 +272,7 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
 
 export const createPaymentOrder = async (req, res, next) => {
   try {
+    const { addressId, variantId, quantity, quoteId } = req.body;
     const rawKey = req.get("Idempotency-Key") ?? req.body?.idempotencyKey;
     let idempotencyKey;
     if (rawKey !== undefined && rawKey !== null) {
@@ -280,6 +285,15 @@ export const createPaymentOrder = async (req, res, next) => {
     if (idempotencyKey) {
       const existing = await waitForIdempotentOrder(req.customerProfile._id, idempotencyKey);
       if (existing) {
+        if (
+          existing.checkoutAddressId &&
+          (String(existing.checkoutAddressId) !== addressId ||
+            (existing.directVariantId ? String(existing.directVariantId) : undefined) !==
+              variantId ||
+            (variantId && existing.items[0]?.quantity !== quantity) ||
+            (quoteId && existing.quoteId !== quoteId))
+        )
+          throw new ApiError(409, "Checkout details changed. Start a new payment.");
         if (FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)) {
           throw new ApiError(409, "Payment has already been completed for this checkout");
         }
@@ -290,14 +304,33 @@ export const createPaymentOrder = async (req, res, next) => {
       }
     }
 
-    const { addressId, variantId, quantity } = req.body || {};
     const address = typeof addressId === "string" && req.customerProfile.addresses.id(addressId);
     if (!address) throw new ApiError(400, "Delivery address not found");
-    const items = await getCheckoutItems(
-      req.customerProfile._id,
-      variantId === undefined ? null : { variantId, quantity }
-    );
-    const subtotal = items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0);
+    const quote = await getCheckoutQuote(req.customerProfile._id, { variantId, quantity });
+    if (quoteId && quoteId !== quote.pricing.quoteId) {
+      throw new ApiError(
+        409,
+        "Cart prices or availability changed. Review your updated checkout.",
+        "QUOTE_CHANGED"
+      );
+    }
+    if (!quote.items.length) throw new ApiError(400, "Your cart is empty");
+    if (!quote.pricing.canCheckout)
+      throw new ApiError(400, "Some items are unavailable in the requested quantities");
+    const items = quote.items.map((item) => ({
+      cartItemId: item._id,
+      product: item.variant.product._id,
+      variantId: item.variantId,
+      name: item.variant.product.name,
+      image: item.variant.images[0]?.url || item.variant.product.images[0]?.url || "",
+      variant: item.variant.options?.map(({ name, value }) => `${name}: ${value}`).join(", ") || "",
+      quantity: item.quantity,
+      unitPrice: item.unitPrice,
+    }));
+    const { subtotal, shipping, total, totalPaise } = quote.pricing;
+    if (!Number.isSafeInteger(totalPaise) || totalPaise < 100) {
+      throw new ApiError(400, "Checkout amount is outside the supported payment range");
+    }
 
     let order = null;
     for (let attempt = 0; attempt < MAX_RECEIPT_ATTEMPTS; attempt++) {
@@ -305,6 +338,9 @@ export const createPaymentOrder = async (req, res, next) => {
         order = await Order.create({
           orderNumber: getOrderNumber(),
           ...(idempotencyKey ? { idempotencyKey } : {}),
+          checkoutAddressId: addressId,
+          directVariantId: variantId,
+          quoteId: quote.pricing.quoteId,
           customer: req.customerProfile._id,
           items,
           shippingAddress: {
@@ -312,8 +348,8 @@ export const createPaymentOrder = async (req, res, next) => {
             fullName: address.fullName?.trim() || getCustomerName(req.customer),
           },
           subtotal,
-          shipping: SHIPPING,
-          total: subtotal + SHIPPING,
+          shipping,
+          total,
           payment: { method: "razorpay", status: "pending", currency: "INR" },
           stockDeducted: false,
         });
@@ -335,6 +371,13 @@ export const createPaymentOrder = async (req, res, next) => {
           if (isIdempotencyConflict) {
             const existing = await waitForIdempotentOrder(req.customerProfile._id, idempotencyKey);
             if (existing) {
+              if (
+                existing.quoteId !== quote.pricing.quoteId ||
+                String(existing.checkoutAddressId) !== addressId ||
+                String(existing.directVariantId || "") !== (variantId || "")
+              ) {
+                throw new ApiError(409, "Checkout details changed. Start a new payment.");
+              }
               if (FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)) {
                 throw new ApiError(409, "Payment has already been completed for this checkout");
               }
@@ -361,10 +404,14 @@ export const createPaymentOrder = async (req, res, next) => {
     }
 
     try {
-      const razorpayOrder = await createRazorpayOrder(
-        Math.round(order.total * 100),
-        order.orderNumber
-      );
+      const razorpayOrder = await createRazorpayOrder(totalPaise, order.orderNumber);
+      if (
+        !validGatewayId(razorpayOrder?.id) ||
+        razorpayOrder.amount !== totalPaise ||
+        razorpayOrder.currency !== "INR"
+      ) {
+        throw new ApiError(502, "Payment gateway returned an unexpected order");
+      }
       order.payment.razorpayOrderId = razorpayOrder.id;
       if (razorpayOrder.currency) order.payment.currency = razorpayOrder.currency;
       await order.save();
@@ -437,7 +484,7 @@ export const verifyPayment = async (req, res, next) => {
       });
     }
 
-    const secret = process.env.RAZORPAY_KEY_SECRET;
+    const secret = config.razorpay.keySecret;
     if (!secret) throw new ApiError(503, "Payment gateway is not configured");
     if (typeof signature !== "string" || !/^[0-9a-f]{64}$/i.test(signature)) {
       throw new ApiError(400, "Invalid payment signature");
@@ -570,8 +617,61 @@ export const getCustomerOrders = async (req, res, next) => {
     const orders = await Order.find({
       customer: req.customerProfile._id,
       "payment.status": { $in: FINALIZED_PAYMENT_STATUSES },
-    }).sort({ createdAt: -1 });
-    res.json({ success: true, data: orders });
+    })
+      .sort({ createdAt: -1 })
+      .select(
+        "orderNumber items.name items.image items.variant items.quantity items.unitPrice shippingAddress subtotal shipping tax discount total payment.status payment.currency payment.paidAt payment.refundedAt orderStatus createdAt"
+      )
+      .lean();
+    const data = orders.map((order) => ({
+      ...order,
+      items: order.items.map((item) => ({
+        ...item,
+        lineTotal: Math.round(item.unitPrice * item.quantity * 100) / 100,
+      })),
+    }));
+    res.json({ success: true, data });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const handleRazorpayWebhook = async (req, res, next) => {
+  try {
+    const { webhookSecret } = config.razorpay;
+    if (!webhookSecret) throw new ApiError(503, "Webhook is unavailable");
+    const signature = req.get("X-Razorpay-Signature");
+    if (!Buffer.isBuffer(req.body) || !/^[a-f\d]{64}$/i.test(signature ?? "")) {
+      throw new ApiError(400, "Invalid webhook signature");
+    }
+    const expected = crypto.createHmac("sha256", webhookSecret).update(req.body).digest();
+    if (!crypto.timingSafeEqual(expected, Buffer.from(signature, "hex"))) {
+      throw new ApiError(400, "Invalid webhook signature");
+    }
+    let event;
+    try {
+      event = JSON.parse(req.body.toString("utf8"));
+    } catch {
+      throw new ApiError(400, "Invalid webhook body");
+    }
+    if (!event || typeof event !== "object") throw new ApiError(400, "Invalid webhook body");
+    if (["payment.captured", "order.paid"].includes(event.event)) {
+      const payment = event.payload?.payment?.entity;
+      if (validGatewayId(payment?.order_id) && validGatewayId(payment?.id)) {
+        const order = await Order.findOne({ "payment.razorpayOrderId": payment.order_id });
+        if (order && !["paid", "refunded"].includes(order.payment.status)) {
+          const { gatewayState, paidAt } = await evaluateCapturedPayment(
+            order,
+            payment.order_id,
+            payment.id
+          );
+          if (gatewayState !== "captured")
+            throw new ApiError(502, "Capture could not be confirmed");
+          await markOrderPaid(order, payment.id, paidAt);
+        }
+      }
+    }
+    res.sendStatus(204);
   } catch (error) {
     next(error);
   }

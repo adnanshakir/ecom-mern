@@ -1,5 +1,4 @@
-
- import request from "supertest";
+import request from "supertest";
 import { jest } from "@jest/globals";
 import app from "../app.js";
 import User from "../models/admin/user.model.js";
@@ -26,7 +25,12 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await User.create({ name: "Admin", email: "admin@test.com", password: "Test1234!", role: "admin" });
+  await User.create({
+    name: "Admin",
+    email: "admin@test.com",
+    password: "Test1234!",
+    role: "admin",
+  });
 
   const loginRes = await request(app)
     .post("/api/auth/login")
@@ -220,10 +224,11 @@ describe("POST /api/products/import/confirm", () => {
     await Brand.create({ name: "Nike", slug: "nike" });
 
     // CSV uses all-lowercase at both levels
-    const lowercaseCategoryCsv = [
-      "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description",
-      "Blue Cap,blue-cap,Another cap,Nike,apparel > headwear,CAP-BLUE-001,222,Color,Blue,399,,10,100,Blue Cap,A blue cap",
-    ].join("\n") + "\n";
+    const lowercaseCategoryCsv =
+      [
+        "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description",
+        "Blue Cap,blue-cap,Another cap,Nike,apparel > headwear,CAP-BLUE-001,222,Color,Blue,399,,10,100,Blue Cap,A blue cap",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -255,11 +260,12 @@ describe("POST /api/products/import/confirm", () => {
     // newly-created category before attempting a second create.
     const header =
       "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description";
-    const intraCsv = [
-      header,
-      "Red Cap,red-cap,A cap,Nike,Apparel > Headwear,CAP-RED-001,111,Color,Red,499,,10,100,,",
-      "Blue Cap,blue-cap,Another cap,Nike,APPAREL > HEADWEAR,CAP-BLUE-001,222,Color,Blue,399,,10,100,,",
-    ].join("\n") + "\n";
+    const intraCsv =
+      [
+        header,
+        "Red Cap,red-cap,A cap,Nike,Apparel > Headwear,CAP-RED-001,111,Color,Red,499,,10,100,,",
+        "Blue Cap,blue-cap,Another cap,Nike,APPAREL > HEADWEAR,CAP-BLUE-001,222,Color,Blue,399,,10,100,,",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -292,11 +298,12 @@ describe("POST /api/products/import/confirm", () => {
 
     const header =
       "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description";
-    const intraCsv = [
-      header,
-      "Red Cap,red-cap,A cap,Nike,Apparel > Headwear,CAP-RED-001,111,Color,Red,499,,10,100,,",
-      "Blue Cap,blue-cap,Another cap,NIKE,Apparel > Headwear,CAP-BLUE-001,222,Color,Blue,399,,10,100,,",
-    ].join("\n") + "\n";
+    const intraCsv =
+      [
+        header,
+        "Red Cap,red-cap,A cap,Nike,Apparel > Headwear,CAP-RED-001,111,Color,Red,499,,10,100,,",
+        "Blue Cap,blue-cap,Another cap,NIKE,Apparel > Headwear,CAP-BLUE-001,222,Color,Blue,399,,10,100,,",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -329,10 +336,11 @@ describe("POST /api/products/import/confirm", () => {
 
     const header =
       "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description";
-    const csv = [
-      header,
-      "Blue Shirt,blue-shirt,A shirt,Nike,Apparel > Clothing,SHIRT-BLUE-001,333,Color,Blue,299,,5,200,,",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "Blue Shirt,blue-shirt,A shirt,Nike,Apparel > Clothing,SHIRT-BLUE-001,333,Color,Blue,299,,5,200,,",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -361,11 +369,11 @@ describe("POST /api/products/import/confirm", () => {
   });
 
   it("uploads product-level image URL to ImageKit and stores source: imagekit and fileId", async () => {
-    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue({
-      ok: true,
-      headers: new Headers({ "content-type": "image/jpeg" }),
-      arrayBuffer: async () => Buffer.from("fake-image-bytes"),
-    });
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockImplementation(
+        async () => new Response("fake-image-bytes", { headers: { "content-type": "image/jpeg" } })
+      );
 
     const uploadSpy = jest.spyOn(imagekit, "upload").mockResolvedValue({
       url: "https://ik.imagekit.io/test/uploaded-img.jpg",
@@ -374,10 +382,11 @@ describe("POST /api/products/import/confirm", () => {
 
     const header =
       "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description,Image Src,Image position,Image alt text";
-    const csv = [
-      header,
-      "Red Cap,red-cap,A cap,Nike,Apparel > Headwear,CAP-RED-001,111,Color,Red,499,,20,150,,,https://cdn.example.com/red-cap.jpg,1,Red cap image",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "Red Cap,red-cap,A cap,Nike,Apparel > Headwear,CAP-RED-001,111,Color,Red,499,,20,150,,,https://cdn.example.com/red-cap.jpg,1,Red cap image",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -398,9 +407,43 @@ describe("POST /api/products/import/confirm", () => {
     expect(product.images[0].url).toBe("https://ik.imagekit.io/test/uploaded-img.jpg");
     expect(product.images[0].fileId).toBe("file_ik_999");
     expect(product.images[0].source).toBe("imagekit");
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "https://cdn.example.com/red-cap.jpg",
+      expect.objectContaining({
+        redirect: "error",
+      })
+    );
 
     fetchSpy.mockRestore();
     uploadSpy.mockRestore();
+  });
+
+  it("keeps images from unconfigured HTTPS origins as links without downloading them", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch");
+    try {
+      const csv =
+        [
+          "Title,URL handle,Vendor,Product category,SKU,Price,Image Src",
+          "Supplier Cap,supplier-cap,Nike,Apparel,SUPPLIER-CAP-001,500,https://supplier.example.com/cap.jpg",
+        ].join("\n") + "\n";
+      const preview = await request(app)
+        .post("/api/products/import/preview")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .attach("file", Buffer.from(csv), "supplier.csv");
+      expect(preview.status).toBe(200);
+      const result = await request(app)
+        .post("/api/products/import/confirm")
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ fileName: "supplier.csv", products: preview.body.data.products });
+      expect(result.status).toBe(201);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect((await Product.findOne({ slug: "supplier-cap" })).images[0]).toMatchObject({
+        url: "https://supplier.example.com/cap.jpg",
+        source: "external",
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 
   it("falls back to storing external image URL when ImageKit upload fails", async () => {
@@ -413,10 +456,11 @@ describe("POST /api/products/import/confirm", () => {
 
     const header =
       "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description,Image Src,Image position,Image alt text";
-    const csv = [
-      header,
-      "Blue Cap,blue-cap,A cap,Nike,Apparel > Headwear,CAP-BLUE-001,111,Color,Blue,499,,20,150,,,https://cdn.example.com/dead-image.jpg,1,Dead cap image",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "Blue Cap,blue-cap,A cap,Nike,Apparel > Headwear,CAP-BLUE-001,111,Color,Blue,499,,20,150,,,https://cdn.example.com/dead-image.jpg,1,Dead cap image",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -445,11 +489,11 @@ describe("POST /api/products/import/confirm", () => {
   });
 
   it("handles variant-level Variant Image column", async () => {
-    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue({
-      ok: true,
-      headers: new Headers({ "content-type": "image/jpeg" }),
-      arrayBuffer: async () => Buffer.from("fake-image-bytes"),
-    });
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockImplementation(
+        async () => new Response("fake-image-bytes", { headers: { "content-type": "image/jpeg" } })
+      );
 
     const uploadSpy = jest.spyOn(imagekit, "upload").mockResolvedValue({
       url: "https://ik.imagekit.io/test/uploaded-var-img.jpg",
@@ -458,10 +502,11 @@ describe("POST /api/products/import/confirm", () => {
 
     const header =
       "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description,Image Src,Image position,Image alt text,Variant Image";
-    const csv = [
-      header,
-      "Green Cap,green-cap,A cap,Nike,Apparel > Headwear,CAP-GRN-001,111,Color,Green,499,,20,150,,,,,,https://cdn.example.com/variant-green.jpg",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "Green Cap,green-cap,A cap,Nike,Apparel > Headwear,CAP-GRN-001,111,Color,Green,499,,20,150,,,,,,https://cdn.example.com/variant-green.jpg",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -484,11 +529,11 @@ describe("POST /api/products/import/confirm", () => {
   });
 
   it("extracts category image URL from CSV, uploads to ImageKit, and attaches it to the created category", async () => {
-    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue({
-      ok: true,
-      headers: new Headers({ "content-type": "image/jpeg" }),
-      arrayBuffer: async () => Buffer.from("fake-image-bytes"),
-    });
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockImplementation(
+        async () => new Response("fake-image-bytes", { headers: { "content-type": "image/jpeg" } })
+      );
 
     const uploadSpy = jest.spyOn(imagekit, "upload").mockResolvedValue({
       url: "https://ik.imagekit.io/test/uploaded-cat-img.jpg",
@@ -497,10 +542,11 @@ describe("POST /api/products/import/confirm", () => {
 
     const header =
       "Title,URL handle,Description,Vendor,Product category,Category image URL,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description";
-    const csv = [
-      header,
-      "Yellow Cap,yellow-cap,A cap,Nike,Apparel > Headwear,https://cdn.example.com/headwear-banner.jpg,CAP-YEL-001,111,Color,Yellow,499,,20,150,,",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "Yellow Cap,yellow-cap,A cap,Nike,Apparel > Headwear,https://cdn.example.com/headwear-banner.jpg,CAP-YEL-001,111,Color,Yellow,499,,20,150,,",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -531,10 +577,11 @@ describe("POST /api/products/import/confirm", () => {
   it("correctly assigns higher price as regular price and lower price as sale price (prevents swapping)", async () => {
     const header =
       "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams)";
-    const csv = [
-      header,
-      "Swapped Price Shoe,swapped-shoe,Desc,Nike,Apparel > Shoes,SKU-SWAP-001,111,Color,Black,4499,5499,10,500",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "Swapped Price Shoe,swapped-shoe,Desc,Nike,Apparel > Shoes,SKU-SWAP-001,111,Color,Black,4499,5499,10,500",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -561,10 +608,11 @@ describe("POST /api/products/import/confirm", () => {
   it("parses Cost per item and stores it as costPrice on variant", async () => {
     const header =
       "Title,URL handle,Description,Vendor,Product category,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Cost per item,Inventory quantity";
-    const csv = [
-      header,
-      "Cost Item Jacket,cost-jacket,Desc,Nike,Apparel > Jackets,SKU-COST-001,111,Color,Black,4499,5499,2800,10",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "Cost Item Jacket,cost-jacket,Desc,Nike,Apparel > Jackets,SKU-COST-001,111,Color,Black,4499,5499,2800,10",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -594,10 +642,11 @@ describe("POST /api/products/import/confirm", () => {
 
     const header =
       "Title,URL handle,Description,Vendor,Product category,Category image URL,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity";
-    const csv = [
-      header,
-      "New Apparel Item,new-apparel-item,Desc,Nike,Apparel > Shirts,https://cdn.example.com/new-apparel-banner.jpg,SKU-CAT-EXIST-01,111,Color,Red,1999,,10",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "New Apparel Item,new-apparel-item,Desc,Nike,Apparel > Shirts,https://cdn.example.com/new-apparel-banner.jpg,SKU-CAT-EXIST-01,111,Color,Red,1999,,10",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")
@@ -671,11 +720,11 @@ describe("POST /api/products/import/:id/rollback", () => {
   });
 
   it("deletes uploaded category and product images from ImageKit during rollback", async () => {
-    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue({
-      ok: true,
-      headers: new Headers({ "content-type": "image/jpeg" }),
-      arrayBuffer: async () => Buffer.from("fake-image-bytes"),
-    });
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockImplementation(
+        async () => new Response("fake-image-bytes", { headers: { "content-type": "image/jpeg" } })
+      );
 
     const uploadSpy = jest.spyOn(imagekit, "upload").mockResolvedValue({
       url: "https://ik.imagekit.io/test/uploaded-rollback.jpg",
@@ -686,10 +735,11 @@ describe("POST /api/products/import/:id/rollback", () => {
 
     const header =
       "Title,URL handle,Description,Vendor,Product category,Category image URL,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Inventory quantity,Weight value (grams),SEO title,SEO description";
-    const csv = [
-      header,
-      "Rollback Product,rollback-prod,Desc,Nike,Apparel > Hats,https://cdn.example.com/hats.jpg,SKU-RB-001,111,Color,Red,100,,10,50,,",
-    ].join("\n") + "\n";
+    const csv =
+      [
+        header,
+        "Rollback Product,rollback-prod,Desc,Nike,Apparel > Hats,https://cdn.example.com/hats.jpg,SKU-RB-001,111,Color,Red,100,,10,50,,",
+      ].join("\n") + "\n";
 
     const previewRes = await request(app)
       .post("/api/products/import/preview")

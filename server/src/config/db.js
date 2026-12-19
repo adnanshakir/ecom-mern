@@ -59,7 +59,7 @@ export const connectDB = async () => {
     console.log("MongoDB Connected");
   } catch (error) {
     console.error("MongoDB Connection Failed");
-    console.error(error.message);
+    console.error({ type: error.name, code: error.code });
 
     process.exit(1);
   }

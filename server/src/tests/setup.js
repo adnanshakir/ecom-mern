@@ -12,6 +12,7 @@ Object.assign(process.env, {
   IMAGEKIT_PUBLIC_KEY: "test_pub_key",
   IMAGEKIT_PRIVATE_KEY: "test_priv_key",
   IMAGEKIT_URL_ENDPOINT: "https://ik.imagekit.io/test",
+  CSV_IMAGE_IMPORT_ORIGINS: "https://cdn.example.com",
   PORT: "5000",
   MONGO_URI: "mongodb://localhost:27017/test",
   FIREBASE_SERVICE_ACCOUNT_B64: "",

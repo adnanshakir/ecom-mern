@@ -2,6 +2,34 @@ import mongoose from "mongoose";
 import CustomerProfile from "../../models/customer/customer.model.js";
 import ApiError from "../../utils/apiError.js";
 
+function validateAddress(addr) {
+  if (!addr || typeof addr !== "object" || Array.isArray(addr)) {
+    throw new ApiError(400, "Each address must be an object");
+  }
+  const limits = {
+    _id: 24,
+    label: 40,
+    fullName: 120,
+    line1: 250,
+    line2: 250,
+    city: 100,
+    state: 100,
+    postalCode: 24,
+    country: 100,
+    phone: 40,
+  };
+  for (const [field, limit] of Object.entries(limits)) {
+    if (addr[field] === undefined) continue;
+    if (typeof addr[field] !== "string") {
+      throw new ApiError(400, `Address field "${field}" must be a string`);
+    }
+    if (addr[field].length > limit) throw new ApiError(400, `Address field "${field}" is too long`);
+  }
+  if (addr.isDefault !== undefined && typeof addr.isDefault !== "boolean") {
+    throw new ApiError(400, 'Address field "isDefault" must be a boolean');
+  }
+}
+
 /**
  * Helper to look up a customerUser document by id, _id (string), or _id (ObjectId)
  */
@@ -28,7 +56,7 @@ export const getCustomerProfile = async (req, res, next) => {
       throw new ApiError(500, "Database connection unavailable");
     }
 
-    let userDoc = await findCustomerUserDoc(db, authUserId);
+    const userDoc = await findCustomerUserDoc(db, authUserId);
     const profileDoc = await CustomerProfile.findOne({ authUserId });
 
     const responseData = {
@@ -61,7 +89,7 @@ export const updateCustomerProfile = async (req, res, next) => {
       throw new ApiError(401, "Unauthorized: Invalid customer session");
     }
 
-    const { name, email, address, addresses } = req.body;
+    const { name, email, address, addresses } = req.body || {};
     const maxAddresses = 20;
     if (addresses !== undefined && !Array.isArray(addresses)) {
       throw new ApiError(400, "Addresses must be an array");
@@ -69,6 +97,14 @@ export const updateCustomerProfile = async (req, res, next) => {
     if (addresses?.length > maxAddresses) {
       throw new ApiError(400, `You can save up to ${maxAddresses} addresses`);
     }
+    if (addresses !== undefined) {
+      for (const savedAddress of addresses) validateAddress(savedAddress);
+      const ids = addresses.map(({ _id }) => _id?.toLowerCase()).filter(Boolean);
+      if (new Set(ids).size !== ids.length) throw new ApiError(400, "Duplicate address IDs");
+      if (addresses.filter(({ isDefault }) => isDefault).length > 1) {
+        throw new ApiError(400, "Select one default address");
+      }
+    } else if (address !== undefined) validateAddress(address);
     const db = mongoose.connection.db;
     if (!db) {
       throw new ApiError(500, "Database connection unavailable");
@@ -79,7 +115,7 @@ export const updateCustomerProfile = async (req, res, next) => {
 
     // Validate and handle name update
     if (name !== undefined) {
-      if (typeof name !== "string") {
+      if (typeof name !== "string" || name.length > 120) {
         throw new ApiError(400, "Invalid name format");
       }
       updatesToUser.name = name.trim();
@@ -87,7 +123,7 @@ export const updateCustomerProfile = async (req, res, next) => {
 
     // Validate and handle email update
     if (email !== undefined) {
-      if (typeof email !== "string") {
+      if (typeof email !== "string" || email.length > 254) {
         throw new ApiError(400, "Invalid email format");
       }
       const trimmedEmail = email.trim().toLowerCase();
@@ -130,34 +166,6 @@ export const updateCustomerProfile = async (req, res, next) => {
           );
       }
 
-      // Handle Address updates in CustomerProfile
-      if (Array.isArray(addresses)) {
-        for (const addr of addresses) {
-          if (!addr || typeof addr !== "object" || Array.isArray(addr)) {
-            throw new ApiError(400, "Each address must be an object");
-          }
-
-          for (const field of [
-            "_id",
-            "label",
-            "fullName",
-            "line1",
-            "line2",
-            "city",
-            "state",
-            "postalCode",
-            "country",
-            "phone",
-          ]) {
-            if (addr[field] !== undefined && typeof addr[field] !== "string") {
-              throw new ApiError(400, `Address field "${field}" must be a string`);
-            }
-          }
-          if (addr.isDefault !== undefined && typeof addr.isDefault !== "boolean") {
-            throw new ApiError(400, 'Address field "isDefault" must be a boolean');
-          }
-        }
-      }
       profileDoc = await CustomerProfile.findOne({ authUserId }).session(
         inTransaction && session ? session : null
       );
