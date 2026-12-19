@@ -12,6 +12,7 @@ const refreshTokenSchema = new mongoose.Schema(
       required: true,
       unique: true,
     },
+    sessionId: mongoose.Schema.Types.ObjectId,
     expiresAt: {
       type: Date,
       required: true,

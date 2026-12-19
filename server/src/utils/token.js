@@ -7,11 +7,16 @@ export const getRefreshTokenExpiryDate = () => {
   return new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 };
 
-export const generateAccessToken = (user) => {
+export const generateAccessToken = (user, sessionId) => {
   return jwt.sign(
-    { id: user._id.toString(), role: user.role, name: user.name },
+    {
+      id: user._id.toString(),
+      role: user.role,
+      name: user.name,
+      ...(sessionId && { sid: String(sessionId) }),
+    },
     config.jwtSecret.secret,
-    { expiresIn: config.jwtSecret.accessExpiry }
+    { expiresIn: config.jwtSecret.accessExpiry, algorithm: "HS256" }
   );
 };
 

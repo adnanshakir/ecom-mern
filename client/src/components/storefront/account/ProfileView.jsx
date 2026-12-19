@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, AlertCircle } from "lucide-react";
 
 import { customerSignOut } from "@/redux/slices/customerAuthSlice";
-import { resetCart } from "@/redux/slices/cartSlice";
 import { resetWishlist } from "@/redux/slices/wishlistSlice";
 
 import { ProfileHeader } from "./ProfileHeader";
@@ -51,7 +50,6 @@ export function ProfileView() {
 
   const handleLogout = async () => {
     await dispatch(customerSignOut());
-    dispatch(resetCart());
     dispatch(resetWishlist());
     router.push("/");
   };

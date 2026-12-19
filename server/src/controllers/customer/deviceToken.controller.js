@@ -1,9 +1,9 @@
 import DeviceToken from "../../models/customer/deviceToken.model.js";
 
-export const registerDevice = async (req, res) => {
+export const registerDevice = async (req, res, next) => {
   try {
-    const { token, platform = "android" } = req.body;
-    if (typeof token !== "string" || !token.trim()) {
+    const { token, platform = "android" } = req.body || {};
+    if (typeof token !== "string" || !token.trim() || token.length > 4096) {
       return res.status(400).json({ message: "Token is required" });
     }
     const trimmedToken = token.trim();
@@ -21,16 +21,18 @@ export const registerDevice = async (req, res) => {
       { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
     );
 
-    res.status(200).json({ success: true, deviceToken: device });
+    res
+      .status(200)
+      .json({ success: true, deviceToken: { _id: device._id, platform: device.platform } });
   } catch (e) {
-    res.status(500).json({ message: e.message });
+    next(e);
   }
 };
 
-export const unregisterDevice = async (req, res) => {
+export const unregisterDevice = async (req, res, next) => {
   try {
-    const { token } = req.body;
-    if (typeof token !== "string" || !token.trim()) {
+    const { token } = req.body || {};
+    if (typeof token !== "string" || !token.trim() || token.length > 4096) {
       return res.status(400).json({ message: "Token is required" });
     }
     const trimmedToken = token.trim();
@@ -41,7 +43,7 @@ export const unregisterDevice = async (req, res) => {
     await DeviceToken.deleteOne({ token: trimmedToken, customer: customerId });
     res.status(200).json({ success: true, message: "Device token deleted" });
   } catch (e) {
-    res.status(500).json({ message: e.message });
+    next(e);
   }
 };
 

@@ -100,6 +100,17 @@ const baseVariantSchema = z.object({
     .int()
     .min(0, "Stock cannot be negative"),
 
+  dimensionsCm: z
+    .object({
+      length: z.number().positive(),
+      width: z.number().positive(),
+      height: z.number().positive(),
+    })
+    .optional(),
+  hsnCode: z
+    .string()
+    .regex(/^\d{4,8}$/)
+    .optional(),
   weight: z
     .object({
       value: z.number().positive("Weight must be greater than 0"),

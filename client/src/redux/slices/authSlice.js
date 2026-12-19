@@ -1,5 +1,4 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
-import { decodeJwtPayload } from "@/lib/jwt";
 import {
   loginRequest,
   refreshRequest,
@@ -124,17 +123,7 @@ const authSlice = createSlice({
         state.error = null;
         state.sessionEndReason = null;
 
-        // Recover role/id/name from the JWT so role-gated UI works even
-        // though /refresh doesn't return the full user object.
-        const decoded = decodeJwtPayload(action.payload.accessToken);
-        if (decoded) {
-          state.user = {
-            ...state.user,
-            id: decoded.id || decoded._id || state.user?.id,
-            role: decoded.role || state.user?.role,
-            name: decoded.name || state.user?.name,
-          };
-        }
+        state.user = action.payload.user;
       })
       .addCase(refreshAccessToken.rejected, (state, action) => {
         const payload = action.payload;

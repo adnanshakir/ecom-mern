@@ -21,6 +21,8 @@ const initialState = {
   status: "idle", // idle | loading | authenticated | unauthenticated
   error: null,
   authReady: false,
+  authEpoch: 0,
+  restorationRequest: null,
 };
 
 /**
@@ -71,27 +73,37 @@ const customerAuthSlice = createSlice({
       state.status = "unauthenticated";
       state.authReady = true;
       state.error = null;
+      state.authEpoch += 1;
+      state.restorationRequest = null;
     },
     clearCustomerAuth: (state) => {
       state.user = null;
       state.status = "unauthenticated";
       state.authReady = true;
       state.error = null;
+      state.authEpoch += 1;
+      state.restorationRequest = null;
     },
     setCustomerAuthSession: (state, action) => {
+      if (state.user?.id !== action.payload?.id) state.authEpoch += 1;
       state.user = serializeUser(action.payload);
       state.status = action.payload ? "authenticated" : "unauthenticated";
       state.authReady = true;
       state.error = null;
+      state.restorationRequest = null;
     },
   },
   extraReducers: (builder) => {
     builder
       // restoreCustomerSession
-      .addCase(restoreCustomerSession.pending, (state) => {
+      .addCase(restoreCustomerSession.pending, (state, action) => {
+        state.restorationRequest = action.meta.requestId;
         state.status = "loading";
       })
       .addCase(restoreCustomerSession.fulfilled, (state, action) => {
+        if (state.restorationRequest !== action.meta.requestId) return;
+        state.restorationRequest = null;
+        if (state.user?.id !== action.payload?.id) state.authEpoch += 1;
         if (action.payload) {
           state.user = action.payload;
           state.status = "authenticated";
@@ -101,11 +113,17 @@ const customerAuthSlice = createSlice({
         }
         state.authReady = true;
       })
-      .addCase(restoreCustomerSession.rejected, (state) => {
+      .addCase(restoreCustomerSession.rejected, (state, action) => {
+        if (state.restorationRequest !== action.meta.requestId) return;
+        state.restorationRequest = null;
         state.status = state.user ? "authenticated" : "unauthenticated";
         state.authReady = true;
       })
       // customerSignOut — ALWAYS clear local state on both fulfilled and rejected
+      .addCase(customerSignOut.pending, (state) => {
+        state.authEpoch += 1;
+        state.restorationRequest = null;
+      })
       .addCase(customerSignOut.fulfilled, (state) => {
         state.user = null;
         state.status = "unauthenticated";

@@ -61,6 +61,7 @@ export function createAuthenticatedApi({ stateKey, refreshUrlFragment, loadAuth 
     if (accessToken) {
       setAuthHeader(config.headers, accessToken);
     }
+    config.authEpoch = store?.getState()?.[stateKey]?.authEpoch;
     return config;
   });
 
@@ -74,12 +75,22 @@ export function createAuthenticatedApi({ stateKey, refreshUrlFragment, loadAuth 
         NO_REFRESH.some((p) => url.includes(p)) ||
         (refreshUrlFragment && url.includes(refreshUrlFragment));
 
-      if (error.response?.status === 401 && !original?._retry && !skipRefresh) {
+      if (
+        error.response?.status === 401 &&
+        original &&
+        !original._retry &&
+        !skipRefresh &&
+        store &&
+        original.authEpoch === store.getState()?.[stateKey]?.authEpoch
+      ) {
         original._retry = true;
         const { refreshThunk, logoutAction } = await loadAuth();
         const result = await refreshShared(stateKey, store.dispatch, refreshThunk);
 
-        if (refreshThunk.fulfilled.match(result)) {
+        if (
+          refreshThunk.fulfilled.match(result) &&
+          result.payload.epoch === store.getState()?.[stateKey]?.authEpoch
+        ) {
           setAuthHeader(original.headers, result.payload.accessToken);
           return api(original);
         }

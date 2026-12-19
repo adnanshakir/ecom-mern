@@ -25,19 +25,20 @@ export const getPublicProducts = async (req, res, next) => {
       if (target) {
         const categoryIds = [target._id];
         const queue = [target._id.toString()];
+        const visited = new Set(queue);
         while (queue.length > 0) {
           const parentId = queue.shift();
           const children = allCategories.filter(
             (c) => c.parent && c.parent.toString() === parentId
           );
           for (const child of children) {
+            if (visited.has(String(child._id))) continue;
+            visited.add(String(child._id));
             categoryIds.push(child._id);
             queue.push(child._id.toString());
           }
         }
         filter.category = { $in: categoryIds };
-      } else if (mongoose.Types.ObjectId.isValid(category)) {
-        filter.category = category;
       } else {
         // Unknown category slug or non-existent category -> Return 0 products cleanly!
         return res.status(200).json({
@@ -52,7 +53,7 @@ export const getPublicProducts = async (req, res, next) => {
       }
     }
 
-    if (search) filter.name = { $regex: escapeRegex(search), $options: "i" };
+    if (search) filter.name = { $regex: escapeRegex(String(search).slice(0, 100)), $options: "i" };
 
     // Price range filtering via variants
     if (minPrice || maxPrice) {
@@ -60,8 +61,13 @@ export const getPublicProducts = async (req, res, next) => {
       if (minPrice) priceQuery.$gte = Number(minPrice);
       if (maxPrice) priceQuery.$lte = Number(maxPrice);
 
-      const matchingVariants = await ProductVariant.find({ price: priceQuery }, "product");
-      const matchedProductIds = [...new Set(matchingVariants.map((v) => v.product.toString()))];
+      if (Object.values(priceQuery).some((bound) => !Number.isFinite(bound) || bound < 0)) {
+        throw new ApiError(400, "Invalid price range");
+      }
+      const matchedProductIds = await ProductVariant.distinct("product", {
+        isActive: true,
+        $or: [{ salePrice: priceQuery }, { salePrice: null, price: priceQuery }],
+      });
       filter._id = { $in: matchedProductIds };
     }
 
@@ -73,8 +79,9 @@ export const getPublicProducts = async (req, res, next) => {
     if (sort === "featured") sortOption = { featured: -1, createdAt: -1 };
     // "newest" is already the default above
 
-    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-    const skip = (Number(page) - 1) * safeLimit;
+    const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 20, 1), 100);
+    const safePage = Math.min(Math.max(Math.trunc(Number(page)) || 1, 1), 1000);
+    const skip = (safePage - 1) * safeLimit;
 
     const [products, total] = await Promise.all([
       Product.find(filter)
@@ -90,7 +97,7 @@ export const getPublicProducts = async (req, res, next) => {
     // Fetch variants for the returned products (trimmed: price, salePrice, stock only)
     const productIds = products.map((p) => p._id);
     const allVariants = await ProductVariant.find(
-      { product: { $in: productIds } },
+      { product: { $in: productIds }, isActive: true },
       "product price salePrice stock"
     );
 
@@ -127,7 +134,7 @@ export const getPublicProducts = async (req, res, next) => {
       data,
       pagination: {
         total,
-        page: Number(page),
+        page: safePage,
         pages: Math.ceil(total / safeLimit),
       },
     });
@@ -150,7 +157,7 @@ export const getPublicProductBySlug = async (req, res, next) => {
     }
 
     const variants = await ProductVariant.find(
-      { product: product._id },
+      { product: product._id, isActive: true },
       "sku price salePrice stock images options"
     );
 
@@ -294,7 +301,7 @@ export const getPublicSearchSuggestions = async (req, res, next) => {
       });
     }
 
-    const searchTerm = q.trim();
+    const searchTerm = q.trim().slice(0, 100);
     const regex = new RegExp(escapeRegex(searchTerm), "i");
 
     const [products, categories] = await Promise.all([
@@ -310,14 +317,14 @@ export const getPublicSearchSuggestions = async (req, res, next) => {
 
     const productIds = products.map((p) => p._id);
     const variants = await ProductVariant.find(
-      { product: { $in: productIds } },
+      { product: { $in: productIds }, isActive: true },
       "product price salePrice"
     );
     const priceMap = {};
     for (const v of variants) {
       const pid = v.product.toString();
-      const p = v.salePrice || v.price;
-      if (!priceMap[pid] || p < priceMap[pid]) {
+      const p = v.salePrice ?? v.price;
+      if (priceMap[pid] === undefined || p < priceMap[pid]) {
         priceMap[pid] = p;
       }
     }
@@ -328,7 +335,7 @@ export const getPublicSearchSuggestions = async (req, res, next) => {
       slug: p.slug,
       image: p.images?.[0]?.url || null,
       categoryName: p.category?.name || null,
-      price: priceMap[p._id.toString()] || null,
+      price: priceMap[p._id.toString()] ?? null,
     }));
 
     const formattedCategories = categories.map((c) => ({

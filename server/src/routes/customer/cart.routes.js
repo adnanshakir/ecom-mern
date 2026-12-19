@@ -6,6 +6,7 @@ import {
   removeCartItem,
   clearCart,
   mergeCart,
+  quoteGuestCart,
 } from "../../controllers/customer/cart.controller.js";
 import { authenticateCustomer } from "../../middleware/authenticateCustomer.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
@@ -13,9 +14,17 @@ import {
   addToCartSchema,
   updateCartItemSchema,
   mergeCartSchema,
+  cartQuoteSchema,
 } from "../../validations/customer/cart.validation.js";
+import { rateLimit } from "express-rate-limit";
 
 const router = express.Router();
+router.post(
+  "/quote",
+  rateLimit({ windowMs: 60_000, limit: 120 }),
+  validate(cartQuoteSchema),
+  quoteGuestCart
+);
 
 /**
  * @route   GET /api/customers/cart

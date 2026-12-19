@@ -214,6 +214,17 @@ describe("POST /api/auth/refresh, /api/auth/logout, and protected admin routes",
     }
   );
 
+  it("rejects an access token after its admin session logs out", async () => {
+    const { accessToken, cookies } = await createAndLoginUser("admin", "revoked-access");
+    const products = () =>
+      request(app).get("/api/products").set("Authorization", `Bearer ${accessToken}`);
+    expect((await products()).status).toBe(200);
+    expect((await request(app).post("/api/auth/logout").set("Cookie", cookies)).status).toBe(200);
+    const revoked = await products();
+    expect(revoked.status).toBe(401);
+    expect(revoked.body.code).toBe("SESSION_INVALID");
+  });
+
   test.each(ROLES)(
     "refresh rotates token, revokes old with reason 'rotated', and returns accessToken with name, id, role (%s)",
     async (role) => {

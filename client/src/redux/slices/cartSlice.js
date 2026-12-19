@@ -1,7 +1,9 @@
-import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
+import { createAsyncThunk, createSlice, isAnyOf } from "@reduxjs/toolkit";
 import { toast } from "sonner";
+import { clearAuth, clearCustomerAuth, customerSignOut } from "./customerAuthSlice";
 import {
   getCartRequest,
+  quoteGuestCartRequest,
   addToCartRequest,
   updateCartItemRequest,
   removeCartItemRequest,
@@ -9,368 +11,209 @@ import {
   mergeCartRequest,
 } from "@/services/storefront/cart";
 import {
-  readGuestCart,
   getGuestCart,
   saveGuestCart,
-  clearGuestCart as clearGuestCartStorage,
+  clearGuestCart,
+  clearPendingCartMergeBatch,
   getOrCreatePendingCartMergeBatch,
   claimAndReconcilePendingCartBatch,
-  clearPendingCartMergeBatch,
+  withGuestCartLock,
 } from "@/lib/guestStorage";
 
-const MAX_CART_MERGE_ITEMS = 100;
-const MAX_CART_MERGE_PASSES = 50;
-
-const notifySkippedMergeItems = (skippedItems, localGuestItems) => {
-  if (!Array.isArray(skippedItems) || skippedItems.length === 0 || typeof window === "undefined") {
-    return;
-  }
-  const names = skippedItems
-    .map((skipped) => {
-      const localMatch = localGuestItems.find(
-        (g) => (g.variant?._id || g.variantId)?.toString() === skipped.variantId?.toString()
-      );
-      return localMatch?.variant?.product?.name || skipped.productName || skipped.sku || "An item";
-    })
-    .filter(Boolean);
-
-  const preview = names.slice(0, 2).join(", ");
-  const extra = names.length > 2 ? ` and ${names.length - 2} more` : "";
-  const label = skippedItems.length === 1 ? "guest cart item was" : "guest cart items were";
-  toast.warning(
-    `${skippedItems.length} ${label} skipped because they are unavailable or out of stock${preview ? ` (${preview}${extra})` : ""}.`
-  );
+const MAX_CART_ITEMS = 100;
+const initialState = {
+  items: [],
+  pricing: null,
+  status: "idle",
+  error: null,
+  revision: null,
+  requests: {},
+  guestRequest: null,
 };
 
-async function syncCustomerCart() {
-  let lastItems = null;
-
-  for (let pass = 0; pass < MAX_CART_MERGE_PASSES; pass += 1) {
-    const { batch, revisionAtStart, totalGuestCount } =
-      await getOrCreatePendingCartMergeBatch(MAX_CART_MERGE_ITEMS);
-
-    if (!batch) break;
-
-    const { data } = await mergeCartRequest(batch.items, batch.batchId);
-    lastItems = data.data.items;
-
-    const skippedItems = data?.data?.skippedItems || data?.skippedItems || [];
-    const { remaining } = await claimAndReconcilePendingCartBatch(
-      batch.batchId,
-      (localSnapshot) => notifySkippedMergeItems(skippedItems, localSnapshot)
+async function syncCustomerCart(getState, signal) {
+  const customerId = getState().customerAuth.user?.id;
+  let lastCart = null;
+  for (let pass = 0; pass < 5; pass += 1) {
+    if (signal.aborted || getState().customerAuth.user?.id !== customerId) break;
+    const { batch, revisionAtStart, totalGuestCount } = await getOrCreatePendingCartMergeBatch(
+      MAX_CART_ITEMS,
+      customerId
     );
-
-    // Continue draining only if additional entries already existed before this attempt started
-    // (either >100 items or items queued after an earlier failed batch's revision).
-    const hasMorePreExistingItems =
-      remaining.length > 0 &&
-      (totalGuestCount > MAX_CART_MERGE_ITEMS || revisionAtStart !== batch.revision);
-
-    if (!hasMorePreExistingItems) {
-      return lastItems;
+    if (!batch || signal.aborted || getState().customerAuth.user?.id !== customerId) break;
+    const { data } = await mergeCartRequest(batch.items, batch.batchId, signal);
+    lastCart = data.data;
+    const { remaining, claimed } = await claimAndReconcilePendingCartBatch(batch.batchId);
+    const skipped = lastCart.skippedItems || [];
+    if (claimed && skipped.length && getState().customerAuth.user?.id === customerId) {
+      const names = skipped
+        .slice(0, 2)
+        .map((item) => item.productName || "Item")
+        .join(", ");
+      toast.warning(`${skipped.length} unavailable cart item(s) skipped (${names}).`);
+    }
+    if (
+      !remaining.length ||
+      (totalGuestCount <= MAX_CART_ITEMS && revisionAtStart === batch.revision)
+    ) {
+      return lastCart;
     }
   }
-
-  if (lastItems !== null) return lastItems;
-  const { data } = await getCartRequest();
-  return data.data.items;
+  return lastCart ?? (await getCartRequest(signal)).data.data;
 }
 
-const initialState = {
-  items: [], // [{variant: {_id, sku, price, salePrice, stock, product:{_id, name,slug,images}}, quantity}]
-  status: "idle", // idle | loading | succeeded | failed
-  error: null,
-  pendingVariants: [],
+function cartRequest(type, request) {
+  return createAsyncThunk(`cart/${type}`, async (arg, api) => {
+    try {
+      return await request(arg, api);
+    } catch (error) {
+      return api.rejectWithValue(
+        error.response?.data?.message || error.message || "Unable to update the cart."
+      );
+    }
+  });
+}
+
+export const fetchCart = cartRequest("fetch", (_, { getState, signal }) =>
+  syncCustomerCart(getState, signal)
+);
+export const refreshCustomerCart = cartRequest(
+  "refresh",
+  async (_, { signal }) => (await getCartRequest(signal)).data.data
+);
+export const loadGuestCart = cartRequest("guestQuote", async (_, { signal }) => {
+  const items = getGuestCart();
+  if (!items.length) return { items, pricing: null };
+  const { data } = await quoteGuestCartRequest(items.slice(0, MAX_CART_ITEMS), signal);
+  return data.data;
+});
+
+export const updateGuestCart = cartRequest(
+  "guestUpdate",
+  async ({ type, variantId, quantity }, { dispatch, getState }) => {
+    await withGuestCartLock(() => {
+      if (getState().customerAuth.status === "authenticated") return;
+      const items = getGuestCart();
+      const existing = items.find((item) => item.variantId === variantId);
+      if (type === "clear") {
+        clearPendingCartMergeBatch();
+        clearGuestCart();
+        return;
+      }
+      if (type === "remove" || quantity === 0) {
+        saveGuestCart(items.filter((item) => item.variantId !== variantId));
+        return;
+      }
+      if (!existing && items.length >= MAX_CART_ITEMS) throw new Error("Your cart is full.");
+      if (existing) existing.quantity = type === "add" ? existing.quantity + quantity : quantity;
+      else items.push({ variantId, quantity });
+      saveGuestCart(items);
+    });
+    const result = await dispatch(loadGuestCart()).unwrap();
+    const unavailable = result.items.find(
+      (item) => item.variantId === variantId && item.availability !== "available"
+    );
+    return { message: unavailable ? "The requested quantity is unavailable." : undefined };
+  }
+);
+
+export const addToCart = cartRequest("add", async ({ variantId, quantity }, { signal }) => {
+  const { data } = await addToCartRequest(variantId, quantity, signal);
+  return { ...data.data, message: data.message };
+});
+export const updateCartItem = cartRequest("update", async ({ variantId, quantity }, { signal }) => {
+  const { data } = await updateCartItemRequest(variantId, quantity, signal);
+  return { ...data.data, message: data.message };
+});
+export const removeCartItem = cartRequest(
+  "remove",
+  async (variantId, { signal }) => (await removeCartItemRequest(variantId, signal)).data.data
+);
+export const clearCart = cartRequest(
+  "clear",
+  async (_, { signal }) => (await clearCartRequest(signal)).data.data
+);
+
+const customerRequests = [
+  fetchCart,
+  refreshCustomerCart,
+  addToCart,
+  updateCartItem,
+  removeCartItem,
+  clearCart,
+];
+const setCart = (state, payload) => {
+  state.items = payload.items;
+  state.pricing = payload.pricing;
+  state.status = "succeeded";
+  state.error = null;
 };
-
-// ── Thunks ────────────────────────────────────────────────────────────────────
-
-/**
- * Fetch customer cart. If guest items or a persisted merge batch exist in localStorage,
- * merges them idempotently into the customer's account on the server first.
- */
-export const fetchCart = createAsyncThunk("cart/fetch", async (_, { rejectWithValue }) => {
-  try {
-    return await syncCustomerCart();
-  } catch (err) {
-    return rejectWithValue(err.response?.data?.message || "Failed to load cart");
-  }
-});
-
-export const addToCart = createAsyncThunk(
-  "cart/addItem",
-  async ({ variantId, quantity }, { rejectWithValue }) => {
-    try {
-      const { data } = await addToCartRequest(variantId, quantity);
-      return { items: data.data.items, message: data.message };
-    } catch (err) {
-      return rejectWithValue(err.response?.data?.message || "Failed to add to cart");
-    }
-  }
-);
-
-export const updateCartItem = createAsyncThunk(
-  "cart/updateItem",
-  async ({ variantId, quantity }, { rejectWithValue }) => {
-    try {
-      const { data } = await updateCartItemRequest(variantId, quantity);
-      return data.data.items;
-    } catch (err) {
-      return rejectWithValue(err.response?.data?.message || "Failed to update cart");
-    }
-  }
-);
-
-export const removeCartItem = createAsyncThunk(
-  "cart/removeItem",
-  async (variantId, { rejectWithValue }) => {
-    try {
-      const { data } = await removeCartItemRequest(variantId);
-      return data.data.items;
-    } catch (err) {
-      return rejectWithValue(err.response?.data?.message || "Failed to remove item");
-    }
-  }
-);
-
-export const clearCart = createAsyncThunk("cart/clear", async (_, { rejectWithValue }) => {
-  try {
-    await clearCartRequest();
-    return [];
-  } catch (err) {
-    return rejectWithValue(err.response?.data?.message || "Failed to clear cart");
-  }
-});
-
-export const mergeGuestCartThunk = createAsyncThunk(
-  "cart/mergeGuest",
-  async (_, { rejectWithValue }) => {
-    try {
-      return await syncCustomerCart();
-    } catch (err) {
-      return rejectWithValue(err.response?.data?.message || "Failed to merge cart");
-    }
-  }
-);
-
-// ── Slice ─────────────────────────────────────────────────────────────────────
+function variantForRequest(action) {
+  return (
+    action.meta.arg?.variantId ?? (typeof action.meta.arg === "string" ? action.meta.arg : null)
+  );
+}
 
 const cartSlice = createSlice({
   name: "cart",
   initialState,
-  reducers: {
-    // Load unauthenticated cart from localStorage
-    loadGuestCart(state) {
-      const readResult = readGuestCart();
-      if (readResult.ok) {
-        state.items = readResult.items;
-      }
-      state.status = "succeeded";
-      state.error = null;
-    },
-
-    // Add item to guest cart in localStorage
-    addGuestCartItem(state, action) {
-      const { variant, quantity = 1 } = action.payload;
-      if (!variant?._id) return;
-
-      const readResult = readGuestCart();
-      if (readResult.ok) {
-        state.items = readResult.items;
-      }
-
-      const variantId = variant._id.toString();
-      const existingIndex = state.items.findIndex(
-        (i) => (i.variant?._id || i.variantId)?.toString() === variantId
-      );
-
-      const maxStock = variant.stock ?? 999;
-
-      if (existingIndex !== -1) {
-        const desired = state.items[existingIndex].quantity + quantity;
-        state.items[existingIndex].quantity = Math.min(desired, maxStock);
-      } else {
-        const clamped = Math.min(quantity, maxStock);
-        if (clamped > 0) {
-          state.items.push({
-            variantId,
-            variant,
-            quantity: clamped,
-          });
-        }
-      }
-
-      saveGuestCart(state.items);
-      state.status = "succeeded";
-      state.error = null;
-    },
-
-    // Update quantity of guest cart item
-    updateGuestCartItem(state, action) {
-      const { variantId, quantity } = action.payload;
-      const readResult = readGuestCart();
-      if (readResult.ok) {
-        state.items = readResult.items;
-      }
-
-      const targetId = variantId?.toString();
-      const existingIndex = state.items.findIndex(
-        (i) => (i.variant?._id || i.variantId)?.toString() === targetId
-      );
-
-      if (existingIndex === -1) return;
-
-      if (quantity <= 0) {
-        state.items.splice(existingIndex, 1);
-      } else {
-        const item = state.items[existingIndex];
-        const maxStock = item.variant?.stock ?? 999;
-        item.quantity = Math.min(quantity, maxStock);
-      }
-
-      saveGuestCart(state.items);
-    },
-
-    // Remove item from guest cart
-    removeGuestCartItem(state, action) {
-      const readResult = readGuestCart();
-      if (readResult.ok) {
-        state.items = readResult.items;
-      }
-      const targetId = action.payload?.toString();
-      state.items = state.items.filter(
-        (i) => (i.variant?._id || i.variantId)?.toString() !== targetId
-      );
-      saveGuestCart(state.items);
-    },
-
-    // Clear guest cart
-    clearGuestCartAction(state) {
-      state.items = [];
-      clearPendingCartMergeBatch();
-      clearGuestCartStorage();
-    },
-
-    // Called on customer logout to reset local state immediately and load any guest cart
-    resetCart(state) {
-      state.items = getGuestCart();
-      state.status = "idle";
-      state.error = null;
-      state.pendingVariants = [];
-    },
-
-    // Used after a successful payment because the server clears the persisted cart.
-    clearCartState(state) {
-      state.items = [];
-      state.error = null;
-      clearPendingCartMergeBatch();
-      clearGuestCartStorage();
-    },
-  },
+  reducers: {},
   extraReducers: (builder) => {
-    // fetchCart
     builder
-      .addCase(fetchCart.pending, (state) => {
+      .addCase(clearAuth, () => initialState)
+      .addCase(clearCustomerAuth, () => initialState)
+      .addCase(customerSignOut.fulfilled, () => initialState)
+      .addCase(customerSignOut.rejected, () => initialState)
+      .addCase(loadGuestCart.pending, (state, action) => {
+        state.guestRequest = action.meta.requestId;
         state.status = "loading";
       })
-      .addCase(fetchCart.fulfilled, (state, action) => {
-        state.status = "succeeded";
-        state.items = action.payload;
+      .addCase(loadGuestCart.fulfilled, (state, action) => {
+        if (state.guestRequest !== action.meta.requestId) return;
+        setCart(state, action.payload);
       })
-      .addCase(fetchCart.rejected, (state, action) => {
+      .addCase(loadGuestCart.rejected, (state, action) => {
+        if (state.guestRequest !== action.meta.requestId) return;
         state.status = "failed";
         state.error = action.payload;
-      });
-
-    // addToCart
-    builder
-      .addCase(addToCart.pending, (state, action) => {
-        state.pendingVariants.push(action.meta.arg.variantId);
+        state.pricing = null;
       })
-      .addCase(addToCart.fulfilled, (state, action) => {
-        state.items = action.payload.items;
-        state.pendingVariants = state.pendingVariants.filter(
-          (id) => id !== action.meta.arg.variantId
-        );
-      })
-      .addCase(addToCart.rejected, (state, action) => {
-        state.error = action.payload;
-        state.pendingVariants = state.pendingVariants.filter(
-          (id) => id !== action.meta.arg.variantId
-        );
-      });
-
-    // updateCartItem
-    builder
-      .addCase(updateCartItem.pending, (state, action) => {
-        state.pendingVariants.push(action.meta.arg.variantId);
-      })
-      .addCase(updateCartItem.fulfilled, (state, action) => {
-        state.items = action.payload;
-        state.pendingVariants = state.pendingVariants.filter(
-          (id) => id !== action.meta.arg.variantId
-        );
-      })
-      .addCase(updateCartItem.rejected, (state, action) => {
-        state.error = action.payload;
-        state.pendingVariants = state.pendingVariants.filter(
-          (id) => id !== action.meta.arg.variantId
-        );
-      });
-
-    // removeCartItem
-    builder
-      .addCase(removeCartItem.pending, (state, action) => {
-        state.pendingVariants.push(action.meta.arg);
-      })
-      .addCase(removeCartItem.fulfilled, (state, action) => {
-        state.items = action.payload;
-        state.pendingVariants = state.pendingVariants.filter(
-          (id) => id !== action.meta.arg
-        );
-      })
-      .addCase(removeCartItem.rejected, (state, action) => {
-        state.error = action.payload;
-        state.pendingVariants = state.pendingVariants.filter(
-          (id) => id !== action.meta.arg
-        );
-      });
-
-    // clearCart
-    builder.addCase(clearCart.fulfilled, (state) => {
-      state.items = [];
-    });
-
-    // mergeGuestCartThunk
-    builder
-      .addCase(mergeGuestCartThunk.fulfilled, (state, action) => {
-        state.items = action.payload;
-        state.status = "succeeded";
-      })
-      .addCase(mergeGuestCartThunk.rejected, (state, action) => {
-        state.error = action.payload;
-      });
+      .addMatcher(
+        isAnyOf(...customerRequests.map((request) => request.pending)),
+        (state, action) => {
+          state.guestRequest = null;
+          state.requests[action.meta.requestId] = variantForRequest(action);
+          if (state.revision === null) {
+            state.items = [];
+            state.pricing = null;
+            state.status = "loading";
+          }
+        }
+      )
+      .addMatcher(
+        isAnyOf(...customerRequests.map((request) => request.fulfilled)),
+        (state, action) => {
+          const { requestId } = action.meta;
+          if (!Object.hasOwn(state.requests, requestId)) return;
+          delete state.requests[requestId];
+          if (state.revision !== null && action.payload.revision < state.revision) return;
+          state.revision = action.payload.revision;
+          setCart(state, action.payload);
+        }
+      )
+      .addMatcher(
+        isAnyOf(...customerRequests.map((request) => request.rejected)),
+        (state, action) => {
+          const { requestId } = action.meta;
+          if (!Object.hasOwn(state.requests, requestId)) return;
+          delete state.requests[requestId];
+          state.error = action.payload;
+          if (state.revision === null) state.status = "failed";
+        }
+      );
   },
 });
 
-export const {
-  loadGuestCart,
-  addGuestCartItem,
-  updateGuestCartItem,
-  removeGuestCartItem,
-  clearGuestCartAction,
-  resetCart,
-  clearCartState,
-} = cartSlice.actions;
-
-// ── Selectors ─────────────────────────────────────────────────────────────────
-
-/** Total number of line items (used for the navbar badge) */
 export const selectCartCount = (state) =>
-  state.cart.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
-
-export const selectCartItems = (state) => state.cart.items;
-export const selectCartStatus = (state) => state.cart.status;
-export const selectCartPendingVariants = (state) => state.cart.pendingVariants;
-
+  state.cart.items.reduce((sum, item) => sum + item.quantity, 0);
 export default cartSlice.reducer;

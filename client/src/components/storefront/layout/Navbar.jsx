@@ -4,10 +4,20 @@ import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
-import { Search, Heart, ShoppingCart, User, Truck, FolderTree, Package, Loader2, ArrowRight, X } from "lucide-react";
+import {
+  Search,
+  Heart,
+  ShoppingCart,
+  User,
+  Truck,
+  FolderTree,
+  Package,
+  Loader2,
+  ArrowRight,
+  X,
+} from "lucide-react";
 
 import { customerSignOut } from "@/redux/slices/customerAuthSlice";
-import { resetCart } from "@/redux/slices/cartSlice";
 import { resetWishlist } from "@/redux/slices/wishlistSlice";
 import { selectCartCount } from "@/redux/slices/cartSlice";
 import { useSearchSuggestions } from "@/hooks/storefront/useSearchSuggestions";
@@ -25,7 +35,6 @@ export function Navbar() {
 
   const handleLogout = async () => {
     await dispatch(customerSignOut());
-    dispatch(resetCart());
     dispatch(resetWishlist());
     router.push("/");
   };
@@ -213,11 +222,15 @@ function SearchInputWithSuggestions() {
 
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-medium leading-tight">{prod.name}</p>
-                          <p className="truncate text-xs text-muted-foreground">{prod.categoryName || "Product"}</p>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {prod.categoryName || "Product"}
+                          </p>
                         </div>
 
                         {prod.price != null && (
-                          <span className="shrink-0 text-xs font-semibold">{formatPrice(prod.price)}</span>
+                          <span className="shrink-0 text-xs font-semibold">
+                            {formatPrice(prod.price)}
+                          </span>
                         )}
                       </button>
                     ))}
@@ -293,7 +306,9 @@ function UserMenu({ user, isAuthenticated, onLogout }) {
       {open && (
         <div className="absolute right-0 top-full z-50 pt-1 w-44">
           <div className="overflow-hidden rounded-md border bg-popover py-1 shadow-md">
-            <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground truncate">{displayName}</div>
+            <div className="px-3 py-1.5 text-xs font-medium text-muted-foreground truncate">
+              {displayName}
+            </div>
             <div className="my-1 h-px bg-border" />
             <MenuItem href="/account/profile">Profile</MenuItem>
             <MenuItem href="/account/orders">Your orders</MenuItem>

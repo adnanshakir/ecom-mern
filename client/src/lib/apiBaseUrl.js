@@ -44,5 +44,5 @@ export const getApiBaseUrl = () => {
  */
 export const getAuthBaseUrl = () => {
   const apiUrl = getApiBaseUrl();
-  return apiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
+  return apiUrl === "/api" ? undefined : apiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
 };

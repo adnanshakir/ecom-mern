@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import {
   Loader2,
   Heart,
@@ -30,8 +31,7 @@ import { cn } from "@/lib/utils";
 
 function getDeliveryDates() {
   const now = new Date();
-  const formatShortDate = (d) =>
-    d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const formatShortDate = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
   const todayStr = formatShortDate(now);
 
@@ -82,7 +82,15 @@ function PackageIcon() {
       <path d="M12.89 1.45l8 4A2 2 0 0 1 22 7.24v9.53a2 2 0 0 1-1.11 1.79l-8 4a2 2 0 0 1-1.79 0l-8-4A2 2 0 0 1 2 16.77V7.24a2 2 0 0 1 1.11-1.79l8-4a2 2 0 0 1 1.78 0z" />
       <polyline points="2.32 6.16 12 11 21.68 6.16" />
       <line x1="12" y1="22.76" x2="12" y2="11" />
-      <line x1="7.5" y1="8.5" x2="16.5" y2="13" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" />
+      <line
+        x1="7.5"
+        y1="8.5"
+        x2="16.5"
+        y2="13"
+        stroke="#ef4444"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }
@@ -127,16 +135,23 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
   const isCustomerAuthed = useSelector((state) => state.customerAuth.status === "authenticated");
 
   const { addItem, isPending: isCartPending } = useCart();
-  const { isWishlisted, isPending: isWishlistPending, toggle: toggleWishlist } = useWishlist(product?._id);
+  const {
+    isWishlisted,
+    isPending: isWishlistPending,
+    toggle: toggleWishlist,
+  } = useWishlist(product?._id);
 
   const inStock = (selectedVariant?.stock || 0) > 0;
   const price = selectedVariant?.salePrice || selectedVariant?.price;
   const originalPrice = selectedVariant?.price;
   const hasSale = !!selectedVariant?.salePrice && selectedVariant.salePrice < selectedVariant.price;
 
-  const discountPercent = hasSale ? Math.round((1 - selectedVariant.salePrice / selectedVariant.price) * 100) : null;
+  const discountPercent = hasSale
+    ? Math.round((1 - selectedVariant.salePrice / selectedVariant.price) * 100)
+    : null;
   const deliveryDates = getDeliveryDates();
-  const sku = selectedVariant?.sku || product?.sku || selectedVariant?._id?.slice(-8).toUpperCase() || "";
+  const sku =
+    selectedVariant?.sku || product?.sku || selectedVariant?._id?.slice(-8).toUpperCase() || "";
 
   // Auto scroll feature container every 4 seconds
   useEffect(() => {
@@ -156,17 +171,7 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
 
   const handleAddToCart = async () => {
     if (!selectedVariant?._id) return;
-    const result = await addItem(selectedVariant._id, quantity, {
-      variant: {
-        ...selectedVariant,
-        product: {
-          _id: product?._id,
-          name: product?.name,
-          slug: product?.slug,
-          images: product?.images,
-        },
-      },
-    });
+    const result = await addItem(selectedVariant._id, quantity);
     if (result?.payload?.message) {
       toast.warning(result.payload.message);
     } else if (!result?.error) {
@@ -181,12 +186,7 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
       sessionStorage.setItem(
         "fibio:buy-now",
         JSON.stringify({
-          variant: selectedVariant,
-          product: {
-            name: product.name,
-            slug: product.slug,
-            images: product.images,
-          },
+          variantId: selectedVariant._id,
           quantity,
         })
       );
@@ -237,10 +237,15 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
     <div className="grid gap-4 sm:gap-5 text-foreground w-full">
       {/* Title & Brand Header */}
       <div className="space-y-1">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground leading-tight">{product.name}</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground leading-tight">
+          {product.name}
+        </h1>
         {product.brand && (
           <p className="text-sm font-medium text-muted-foreground">
-            by <span className="text-[#033936] dark:text-emerald-400 font-semibold">{product.brand.name}</span>
+            by{" "}
+            <span className="text-[#033936] dark:text-emerald-400 font-semibold">
+              {product.brand.name}
+            </span>
           </p>
         )}
       </div>
@@ -248,7 +253,9 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
       {/* SKU Display with Copy Action (Above Price) */}
       {sku && (
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium pt-0.5">
-          <span className="uppercase tracking-wider font-semibold text-[11px] text-slate-500 dark:text-slate-400">SKU:</span>
+          <span className="uppercase tracking-wider font-semibold text-[11px] text-slate-500 dark:text-slate-400">
+            SKU:
+          </span>
           <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[11px]">
             {sku}
           </span>
@@ -284,7 +291,9 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
             )}
           </>
         ) : (
-          <span className="text-2xl sm:text-3xl font-bold tracking-tight">{formatPrice(price)}</span>
+          <span className="text-2xl sm:text-3xl font-bold tracking-tight">
+            {formatPrice(price)}
+          </span>
         )}
 
         <span
@@ -300,7 +309,11 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
       </div>
 
       {/* Variant Selector (Dropdown) */}
-      <VariantSelector optionTypes={optionTypes} selectedOptions={selectedOptions} onSelect={setOption} />
+      <VariantSelector
+        optionTypes={optionTypes}
+        selectedOptions={selectedOptions}
+        onSelect={setOption}
+      />
 
       {/* Action Controls (Quantity + Add to Cart + Wishlist in Row 1, Buy Now in Row 2) */}
       <div className="space-y-2.5 pt-1">
@@ -308,7 +321,11 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
         <div className="flex items-center gap-2.5">
           {/* Quantity Selector matching button height (38px) */}
           <div className="flex h-[38px] items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-background px-1 shrink-0 shadow-2xs">
-            <QuantitySelector value={quantity} onChange={setQuantity} max={selectedVariant?.stock || 1} />
+            <QuantitySelector
+              value={quantity}
+              onChange={setQuantity}
+              max={selectedVariant?.stock || 1}
+            />
           </div>
 
           {/* Add To Cart Button */}
@@ -382,9 +399,12 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
         <span className="text-[10px] sm:text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">
           Guaranteed Safe & Secure Checkout
         </span>
-        <img
+        <Image
           src="https://fastrr-boost-ui.pickrr.com/assets/images/boost_button/upi_options.svg"
           alt="Supported UPI & Payment Methods"
+          width={240}
+          height={28}
+          unoptimized
           className="h-6 sm:h-7 w-auto object-contain max-w-full"
           loading="lazy"
         />
@@ -477,7 +497,9 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
             aria-label="Delivery timeline"
             className={cn(
               "h-1 rounded-full transition-all duration-300 cursor-pointer",
-              activeSlide === 0 ? "w-4 bg-[#033936] dark:bg-emerald-400" : "w-1 bg-slate-300 dark:bg-slate-700"
+              activeSlide === 0
+                ? "w-4 bg-[#033936] dark:bg-emerald-400"
+                : "w-1 bg-slate-300 dark:bg-slate-700"
             )}
           />
           <button
@@ -486,7 +508,9 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
             aria-label="Guarantees"
             className={cn(
               "h-1 rounded-full transition-all duration-300 cursor-pointer",
-              activeSlide === 1 ? "w-4 bg-[#033936] dark:bg-emerald-400" : "w-1 bg-slate-300 dark:bg-slate-700"
+              activeSlide === 1
+                ? "w-4 bg-[#033936] dark:bg-emerald-400"
+                : "w-1 bg-slate-300 dark:bg-slate-700"
             )}
           />
         </div>

@@ -6,6 +6,7 @@ export const activeTicker = async (req, res) => {
       channel: { $in: ["web", "both"] },
       status: "sent",
       tickerEndsAt: { $gt: new Date() },
+      "audience.type": { $ne: "segment" },
     })
       .sort({ sentAt: -1 })
       .limit(5)
@@ -20,8 +21,8 @@ export const activeTicker = async (req, res) => {
         link: r.link || "",
       })),
     });
-  } catch (e) {
-    res.status(500).json({ items: [], message: e.message });
+  } catch {
+    res.status(500).json({ items: [], message: "Ticker is unavailable" });
   }
 };
 

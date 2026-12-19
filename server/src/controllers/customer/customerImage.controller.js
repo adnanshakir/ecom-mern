@@ -1,5 +1,14 @@
 import imagekit from "../../utils/imagekit.js";
 import ApiError from "../../utils/apiError.js";
+import { randomUUID } from "node:crypto";
+
+function imageExtension(buffer) {
+  if (buffer.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) return "png";
+  if (buffer.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))) return "jpg";
+  if (buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP")
+    return "webp";
+  throw new ApiError(400, "Only JPEG, PNG, and WebP images are allowed");
+}
 
 /**
  * Upload images for customer use (reviews, profile, etc.)
@@ -15,11 +24,12 @@ export const uploadCustomerImage = async (req, res, next) => {
       throw new ApiError(400, "No image files provided");
     }
 
+    const images = req.files.map(({ buffer }) => ({ buffer, extension: imageExtension(buffer) }));
     const results = await Promise.allSettled(
-      req.files.map((file) =>
+      images.map(({ buffer, extension }) =>
         imagekit.upload({
-          file: file.buffer.toString("base64"),
-          fileName: file.originalname,
+          file: buffer.toString("base64"),
+          fileName: `${randomUUID()}.${extension}`,
           folder: "/ecommerce/reviews",
         })
       )
@@ -35,15 +45,13 @@ export const uploadCustomerImage = async (req, res, next) => {
         fulfilled.filter((r) => r.value?.fileId).map((r) => imagekit.deleteFile(r.value.fileId))
       );
 
-      const firstError = rejected[0].reason;
-      throw new ApiError(500, firstError?.message || "One or more image uploads failed");
+      throw new ApiError(502, "One or more image uploads failed");
     }
 
     res.status(201).json({
       success: true,
       data: fulfilled.map((r) => ({
         url: r.value.url,
-        fileId: r.value.fileId,
         name: r.value.name,
       })),
     });

@@ -15,41 +15,20 @@ function isValidObjectId(value) {
   return typeof value === "string" && OBJECT_ID_REGEX.test(value.trim());
 }
 
-function isValidGuestCartEntry(entry) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-  if (!Number.isInteger(entry.quantity) || entry.quantity <= 0) return false;
-
-  const variant = entry.variant;
-  if (!variant || typeof variant !== "object" || Array.isArray(variant)) return false;
-  if (!isValidObjectId(variant._id)) return false;
-  if (entry.variantId !== undefined && !isValidObjectId(entry.variantId)) return false;
-
-  if (typeof variant.price !== "number" || !Number.isFinite(variant.price) || variant.price < 0) {
-    return false;
+function normalizeGuestCart(items) {
+  const uniqueItems = new Map();
+  for (const item of Array.isArray(items) ? items : []) {
+    const rawId = item?.variantId ?? item?.variant?._id;
+    if (!isValidObjectId(rawId) || !Number.isSafeInteger(item.quantity) || item.quantity < 1)
+      continue;
+    const variantId = rawId.trim().toLowerCase();
+    const quantity = Math.min(
+      1_000_000,
+      (uniqueItems.get(variantId)?.quantity || 0) + item.quantity
+    );
+    uniqueItems.set(variantId, { variantId, quantity });
   }
-  if (
-    variant.salePrice !== undefined &&
-    variant.salePrice !== null &&
-    (typeof variant.salePrice !== "number" || !Number.isFinite(variant.salePrice) || variant.salePrice < 0)
-  ) {
-    return false;
-  }
-  if (
-    variant.stock !== undefined &&
-    variant.stock !== null &&
-    (typeof variant.stock !== "number" || !Number.isFinite(variant.stock) || variant.stock < 0)
-  ) {
-    return false;
-  }
-  if (variant.sku !== undefined && typeof variant.sku !== "string") return false;
-
-  const product = variant.product;
-  if (!product || typeof product !== "object" || Array.isArray(product)) return false;
-  if (typeof product.name !== "string" || !product.name.trim()) return false;
-  if (product.slug !== undefined && typeof product.slug !== "string") return false;
-  if (!Array.isArray(product.images)) return false;
-
-  return true;
+  return [...uniqueItems.values()];
 }
 
 function isValidGuestWishlistEntry(entry) {
@@ -103,7 +82,10 @@ export function readGuestCart() {
     const raw = localStorage.getItem(GUEST_CART_STORAGE_KEY);
     if (!raw) return { ok: true, items: [] };
     const parsed = JSON.parse(raw);
-    return { ok: true, items: Array.isArray(parsed) ? parsed.filter(isValidGuestCartEntry) : [] };
+    const items = normalizeGuestCart(parsed);
+    const normalized = JSON.stringify(items);
+    if (normalized !== raw) localStorage.setItem(GUEST_CART_STORAGE_KEY, normalized);
+    return { ok: true, items };
   } catch (err) {
     console.error("Failed to read guest cart from localStorage:", err);
     return { ok: false, items: [] };
@@ -121,7 +103,7 @@ export function getGuestCartRevision() {
 export function saveGuestCart(items) {
   if (typeof window === "undefined") return;
   try {
-    localStorage.setItem(GUEST_CART_STORAGE_KEY, JSON.stringify(items));
+    localStorage.setItem(GUEST_CART_STORAGE_KEY, JSON.stringify(normalizeGuestCart(items)));
     bumpRevision(GUEST_CART_REVISION_KEY);
     emitGuestStorageEvent("guestCartChanged");
   } catch (err) {
@@ -155,12 +137,11 @@ export function getPendingCartMergeBatch() {
     ) {
       return null;
     }
-    const validItems = parsed.items.filter(
-      (i) => i && isValidObjectId(i.variantId) && Number.isInteger(i.quantity) && i.quantity > 0
-    );
+    const validItems = normalizeGuestCart(parsed.items);
     if (validItems.length === 0) return null;
     return {
       batchId: parsed.batchId,
+      customerId: parsed.customerId,
       items: validItems,
       revision: typeof parsed.revision === "string" ? parsed.revision : "",
     };
@@ -307,16 +288,21 @@ export function reconcileGuestCartAfterMerge(submittedItems) {
   return remaining;
 }
 
-export async function getOrCreatePendingCartMergeBatch(maxBatchItems = 100) {
+export async function getOrCreatePendingCartMergeBatch(maxBatchItems, customerId) {
   return withGuestCartLock(() => {
     const revisionAtStart = getGuestCartRevision();
     const readResult = readGuestCart();
     const totalGuestCount = readResult.ok ? readResult.items.length : 0;
 
     let batch = getPendingCartMergeBatch();
-    if (batch) {
+    if (batch && (!batch.customerId || batch.customerId === customerId)) {
+      if (!batch.customerId) {
+        batch.customerId = customerId;
+        savePendingCartMergeBatch(batch);
+      }
       return { batch, revisionAtStart, totalGuestCount };
     }
+    if (batch) return { batch: null, revisionAtStart, totalGuestCount };
 
     if (!readResult.ok || readResult.items.length === 0) {
       return { batch: null, revisionAtStart, totalGuestCount };
@@ -329,6 +315,7 @@ export async function getOrCreatePendingCartMergeBatch(maxBatchItems = 100) {
 
     batch = {
       batchId: createMergeBatchId(),
+      customerId,
       items: itemsPayload,
       revision: revisionAtStart,
     };
@@ -424,4 +411,3 @@ export function reconcileGuestWishlistAfterMerge(submittedProductIds) {
   }
   return remaining;
 }
-

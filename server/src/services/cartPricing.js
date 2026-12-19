@@ -1,0 +1,106 @@
+import { shippingRates } from "./shippingQuotes.js";
+import crypto from "node:crypto";
+import ProductVariant from "../models/admin/productVariant.model.js";
+import { config } from "../config/config.js";
+
+const publicImages = (images) => (images || []).map(({ url }) => ({ url }));
+
+export async function priceCart(requestedItems, delivery) {
+  const variants = await ProductVariant.find(
+    { _id: { $in: requestedItems.map((item) => item.variantId ?? item.variant) }, isActive: true },
+    "sku hsnCode price salePrice stock images options product"
+  )
+    .populate({ path: "product", match: { status: "active" }, select: "name slug images" })
+    .lean();
+  const variantsById = new Map(variants.map((variant) => [String(variant._id), variant]));
+  const requestedQuantities = new Map();
+  for (const item of requestedItems) {
+    const variantId = String(item.variantId ?? item.variant).toLowerCase();
+    requestedQuantities.set(variantId, (requestedQuantities.get(variantId) ?? 0) + item.quantity);
+  }
+  let subtotalPaise = 0;
+  let hasUnavailableItems = false;
+  const items = requestedItems.map((item) => {
+    const variantId = String(item.variantId ?? item.variant).toLowerCase();
+    const { quantity } = item;
+    const variant = variantsById.get(variantId);
+    if (!variant?.product) {
+      hasUnavailableItems = true;
+      return { _id: item._id, variantId, quantity, availability: "unavailable" };
+    }
+
+    const unitPaise = Math.round((variant.salePrice ?? variant.price) * 100);
+    const linePaise = unitPaise * quantity;
+    if (
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      !Number.isSafeInteger(linePaise) ||
+      linePaise < 0 ||
+      !Number.isSafeInteger(subtotalPaise + linePaise)
+    ) {
+      hasUnavailableItems = true;
+      return { _id: item._id, variantId, quantity, availability: "unavailable" };
+    }
+    const availability =
+      requestedQuantities.get(variantId) > variant.stock ? "insufficient_stock" : "available";
+    hasUnavailableItems ||= availability !== "available";
+    subtotalPaise += linePaise;
+    return {
+      _id: item._id,
+      variantId,
+      quantity,
+      availability,
+      unitPrice: unitPaise / 100,
+      lineTotal: linePaise / 100,
+      listLineTotal: (Math.round(variant.price * 100) * quantity) / 100,
+      variant: {
+        _id: variant._id,
+        sku: variant.sku,
+        hsnCode: variant.hsnCode,
+        price: variant.price,
+        salePrice: variant.salePrice,
+        stock: variant.stock,
+        images: publicImages(variant.images),
+        options: variant.options,
+        product: { ...variant.product, images: publicImages(variant.product.images) },
+      },
+    };
+  });
+  const deliveryQuote =
+    delivery && items.length && !hasUnavailableItems
+      ? await shippingRates(items, delivery.address, delivery.method)
+      : null;
+  const shippingPaise =
+    deliveryQuote?.options[0].chargePaise ?? (items.length ? config.shippingFeePaise : 0);
+  const totalPaise = subtotalPaise + shippingPaise;
+  // The quote ID identifies the priced items for stale checkout detection.
+  const quoteId = crypto
+    .createHash("sha256")
+    .update(
+      JSON.stringify([
+        shippingPaise,
+        items
+          .map(({ variantId, quantity, unitPrice, availability }) => [
+            variantId,
+            quantity,
+            unitPrice,
+            availability,
+          ])
+          .sort(([left], [right]) => left.localeCompare(right)),
+      ])
+    )
+    .digest("hex");
+  return {
+    items,
+    ...(deliveryQuote && { delivery: deliveryQuote }),
+    pricing: {
+      quoteId,
+      currency: "INR",
+      subtotal: subtotalPaise / 100,
+      shipping: shippingPaise / 100,
+      total: totalPaise / 100,
+      totalPaise,
+      canCheckout: items.length > 0 && !hasUnavailableItems,
+    },
+  };
+}

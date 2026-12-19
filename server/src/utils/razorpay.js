@@ -1,10 +1,8 @@
 import ApiError from "./apiError.js";
-
-const RAZORPAY_TIMEOUT_MS = Number(process.env.RAZORPAY_TIMEOUT_MS) || 10_000;
+import { config } from "../config/config.js";
 
 const getRazorpayAuthHeader = () => {
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const secret = process.env.RAZORPAY_KEY_SECRET;
+  const { keyId, keySecret: secret } = config.razorpay;
   if (!keyId || !secret) {
     throw new ApiError(503, "Payment gateway is not configured");
   }
@@ -17,7 +15,7 @@ const razorpayFetch = async (
   fallbackErrorMessage = "Payment gateway request failed"
 ) => {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), RAZORPAY_TIMEOUT_MS);
+  const timeoutId = setTimeout(() => controller.abort(), config.razorpay.timeoutMs);
 
   try {
     const response = await fetch(url, {

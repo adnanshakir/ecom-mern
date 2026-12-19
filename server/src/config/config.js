@@ -1,203 +1,191 @@
+﻿import { shippingConfig } from "./shipping.js";
 import dotenv from "dotenv";
-import path from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath } from "node:url";
 
-if (process.env.NODE_ENV !== "test") {
-  dotenv.config({
-    path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", ".env"),
-  });
+// Development loads server/.env. Tests inject isolated values and production uses deployment secrets.
+if (!["test", "production"].includes(process.env.NODE_ENV)) {
+  dotenv.config({ path: fileURLToPath(new URL("../../.env", import.meta.url)), quiet: true });
 }
 
-/**
- * Loads, trims, and validates environment variables.
- * Fails fast on boot if any required environment variable is missing or malformed.
- */
-export const loadConfig = (envSource = process.env) => {
-  const getEnv = (key, defaultValue = "") => {
-    let val = envSource[key];
-    if ((val === undefined || val === null || val === "") && key === "FRONTEND_URL") {
-      val = envSource["FRONTEND"] || envSource["frontend"];
-    }
-    if ((val === undefined || val === null || val === "") && key === "TRUSTED_ORIGINS") {
-      val =
-        envSource["TRUSTED"] ||
-        envSource["trusted"] ||
-        envSource["TRUSTED_ORIGIN"] ||
-        envSource["trusted_origin"];
-    }
-    if (val === undefined || val === null) return defaultValue;
-    return String(val).trim();
+export function loadConfig(env = process.env) {
+  const value = (key, fallback = "") => String(env[key] ?? "").trim() || fallback;
+  const required = (key) => {
+    const result = value(key);
+    if (!result) throw new Error(`Missing required environment variable: ${key}`);
+    return result;
   };
-
-  const requiredEnv = [
-    "PORT",
-    "MONGO_URI",
-    "JWT_SECRET",
-    "BETTER_AUTH_SECRET",
-    "IMAGEKIT_PUBLIC_KEY",
-    "IMAGEKIT_PRIVATE_KEY",
-    "IMAGEKIT_URL_ENDPOINT",
-    "FRONTEND_URL",
-  ];
-
-  for (const key of requiredEnv) {
-    if (!getEnv(key)) {
-      throw new Error(`Missing required environment variable: ${key}`);
+  const production = () => value("NODE_ENV", "development") === "production";
+  const integer = (key, fallback, min, max) => {
+    const result = value(key, String(fallback));
+    if (!/^\d+$/.test(result) || Number(result) < min || Number(result) > max) {
+      throw new Error(`${key} must be an integer between ${min} and ${max}`);
     }
-  }
-
-  const currentNodeEnv = () => getEnv("NODE_ENV", "development");
-  const isProd = () => currentNodeEnv() === "production";
-  const isTestEnv = () => currentNodeEnv() === "test";
-  const rawPort = getEnv("PORT", "5000");
-  const port = Number(rawPort);
-  if (!/^\d+$/.test(rawPort) || !Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error(
-      `Invalid PORT environment variable: "${rawPort}". Must be an integer between 1 and 65535.`
-    );
-  }
-
-  const validateProductionBetterAuthUrl = (url) => {
-    if (!url) {
-      throw new Error("BETTER_AUTH_URL environment variable is required in production");
-    }
+    return Number(result);
+  };
+  const origin = (key, raw) => {
+    let url;
     try {
-      const parsedUrl = new URL(url);
-      const isLocalhost =
-        parsedUrl.hostname === "localhost" ||
-        parsedUrl.hostname === "127.0.0.1" ||
-        parsedUrl.hostname === "::1" ||
-        parsedUrl.hostname === "0.0.0.0";
-
-      if (parsedUrl.protocol !== "https:" || isLocalhost) {
-        throw new Error("BETTER_AUTH_URL must be a valid public HTTPS origin in production");
-      }
-    } catch (err) {
-      if (err.message.includes("BETTER_AUTH_URL")) throw err;
-      throw new Error(`Invalid BETTER_AUTH_URL in production: ${url}`, { cause: err });
+      url = new URL(raw);
+    } catch {
+      throw new Error(`${key} must be a valid HTTP(S) origin`);
     }
+    const local = /^(?:.*\.)?localhost$|^127\.|^0\.0\.0\.0$|^\[::1\]$/.test(url.hostname);
+    if (
+      !["http:", "https:"].includes(url.protocol) ||
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash ||
+      url.hostname.includes("*") ||
+      (production() && (url.protocol !== "https:" || local))
+    ) {
+      throw new Error(`${key} must be a valid ${production() ? "public HTTPS" : "HTTP(S)"} origin`);
+    }
+    return url.origin;
   };
 
-  let initialBetterAuthUrl = getEnv("BETTER_AUTH_URL");
-  if (isProd()) {
-    validateProductionBetterAuthUrl(initialBetterAuthUrl);
-  } else {
-    initialBetterAuthUrl = initialBetterAuthUrl || `http://localhost:${port}`;
-  }
+  const port = integer("PORT", 5000, 1, 65535);
+  const frontend = () => value("FRONTEND_URL", value("FRONTEND", value("frontend")));
+  const origins = (key, raw) =>
+    raw
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .map((entry) => origin(key, entry));
+  const frontendOrigins = () => origins("FRONTEND_URL", frontend());
+  const trustedOrigins = () =>
+    origins(
+      "TRUSTED_ORIGINS",
+      value(
+        "TRUSTED_ORIGINS",
+        value("TRUSTED", value("trusted", value("TRUSTED_ORIGIN", value("trusted_origin"))))
+      )
+    );
+  const allowedOrigins = () => [...new Set([...frontendOrigins(), ...trustedOrigins()])];
 
-  const parseOrigins = (str) =>
-    str
-      ? str
-          .split(",")
-          .map((o) => o.trim().replace(/\/$/, ""))
-          .filter(Boolean)
-      : [];
-  const getFrontendOrigins = () => [...new Set(parseOrigins(getEnv("FRONTEND_URL")))];
-
-  const initialFrontendUrl = getEnv("FRONTEND_URL");
-  const initialFrontendUrls = parseOrigins(initialFrontendUrl);
-  const initialTrustedOrigins = getEnv("TRUSTED_ORIGINS")
-    ? parseOrigins(getEnv("TRUSTED_ORIGINS"))
-    : [
-        (initialFrontendUrl || "http://localhost:3000").replace(/\/$/, ""),
-        "http://localhost:3000",
-        "http://localhost:5173",
-      ];
-
-  const configObj = {
+  const config = {
     port,
-    mongodbUri: getEnv("MONGO_URI"),
+    mongodbUri: required("MONGO_URI"),
     get nodeEnv() {
-      return currentNodeEnv();
+      return value("NODE_ENV", "development");
     },
     get isProduction() {
-      return isProd();
+      return production();
     },
     get isTest() {
-      return isTestEnv();
+      return this.nodeEnv === "test";
     },
-
     get frontendUrl() {
-      return getEnv("FRONTEND_URL");
+      return frontendOrigins()[0];
     },
     get frontendUrls() {
-      return getFrontendOrigins();
+      return frontendOrigins();
     },
     get allowedOrigins() {
-      const frontendOrigins = getFrontendOrigins();
-      const trustedOrigins = parseOrigins(getEnv("TRUSTED_ORIGINS"));
-      return Array.from(new Set([...frontendOrigins, ...trustedOrigins]));
+      return allowedOrigins();
     },
+
+    // Use a proxy hop count only if the API cannot be reached around that proxy.
+    trustedProxyHops: integer("TRUST_PROXY_HOPS", 0, 0, 5),
+    shipping: shippingConfig(env),
+    shippingFeePaise: integer("SHIPPING_FEE_PAISE", 10000, 0, 100_000_000),
+    lowStockThreshold: integer("LOW_STOCK_THRESHOLD", 10, 0, 1_000_000),
+    csvImageOrigins: origins("CSV_IMAGE_IMPORT_ORIGINS", value("CSV_IMAGE_IMPORT_ORIGINS")),
 
     betterAuth: {
       get url() {
-        const current = getEnv("BETTER_AUTH_URL");
-        if (isProd()) {
-          validateProductionBetterAuthUrl(current);
-          return current;
-        }
-        return current || initialBetterAuthUrl;
+        const raw = production()
+          ? required("BETTER_AUTH_URL")
+          : value("BETTER_AUTH_URL", `http://localhost:${port}`);
+        return origin("BETTER_AUTH_URL", raw);
       },
-      get secret() {
-        return getEnv("BETTER_AUTH_SECRET");
-      },
+      secret: required("BETTER_AUTH_SECRET"),
       get trustedOrigins() {
-        const frontendOrigins = getFrontendOrigins();
-        const trustedOrigins = parseOrigins(getEnv("TRUSTED_ORIGINS"));
-        const combined = Array.from(new Set([...frontendOrigins, ...trustedOrigins]));
-        if (isProd() || isTestEnv()) {
-          return combined;
-        }
-        return Array.from(new Set([...combined, ...initialTrustedOrigins]));
+        return allowedOrigins();
       },
     },
-
     jwtSecret: {
-      get secret() {
-        return getEnv("JWT_SECRET");
-      },
+      secret: required("JWT_SECRET"),
       accessExpiry: "15m",
       refreshExpiry: "7d",
     },
-
     masterOtp: {
       get isAllowed() {
-        return getEnv("ALLOW_MASTER_OTP") === "true";
+        return !production() && value("ALLOW_MASTER_OTP") === "true";
       },
       get masterCode() {
-        return getEnv("MASTER_OTP_CODE");
+        return value("MASTER_OTP_CODE");
       },
+    },
+    get logDevelopmentOtp() {
+      return this.nodeEnv === "development" && value("LOG_DEVELOPMENT_OTP") === "true";
     },
 
     imagekit: {
-      get publicKey() {
-        return getEnv("IMAGEKIT_PUBLIC_KEY");
-      },
-      get privateKey() {
-        return getEnv("IMAGEKIT_PRIVATE_KEY");
-      },
-      get urlEndpoint() {
-        return getEnv("IMAGEKIT_URL_ENDPOINT");
-      },
+      publicKey: required("IMAGEKIT_PUBLIC_KEY"),
+      privateKey: required("IMAGEKIT_PRIVATE_KEY"),
+      urlEndpoint: required("IMAGEKIT_URL_ENDPOINT"),
     },
 
-    get lowStockThreshold() {
-      return Number(getEnv("LOW_STOCK_THRESHOLD", "10")) || 10;
+    // Test and live modes share the provider API but use separate credentials and webhooks.
+    razorpay: {
+      get keyId() {
+        return value("RAZORPAY_KEY_ID");
+      },
+      get keySecret() {
+        return value("RAZORPAY_KEY_SECRET");
+      },
+      get webhookSecret() {
+        return value("RAZORPAY_WEBHOOK_SECRET");
+      },
+      mode: value("RAZORPAY_MODE", "test"),
+      timeoutMs: integer("RAZORPAY_TIMEOUT_MS", 10000, 100, 120000),
     },
 
     get cookieOptions() {
-      const prod = isProd();
       return {
         httpOnly: true,
-        secure: prod,
-        sameSite: prod ? "none" : "lax",
+        secure: production(),
+        sameSite: production() ? "none" : "lax",
         path: "/",
         maxAge: 7 * 24 * 60 * 60 * 1000,
       };
     },
   };
 
-  return Object.freeze(configObj);
-};
+  if (!["development", "test", "production"].includes(config.nodeEnv))
+    throw new Error("Invalid NODE_ENV");
+  if (!frontend()) throw new Error("Missing required environment variable: FRONTEND_URL");
+  void config.allowedOrigins;
+  void config.betterAuth.url;
+  const { keyId, keySecret, webhookSecret, mode } = config.razorpay;
+  if (!["test", "live"].includes(mode)) throw new Error("RAZORPAY_MODE must be test or live");
+  if (Boolean(keyId) !== Boolean(keySecret) || (keyId && !keyId.startsWith(`rzp_${mode}_`))) {
+    throw new Error("Configure matching Razorpay keys for RAZORPAY_MODE");
+  }
+  if (mode === "live" && (!production() || !keyId || !webhookSecret)) {
+    throw new Error("Live Razorpay requires production, live credentials and a webhook secret");
+  }
+
+  if (production()) {
+    const secrets = [config.jwtSecret.secret, config.betterAuth.secret];
+    if (
+      new Set(secrets).size !== secrets.length ||
+      secrets.some(
+        (secret) => secret.length < 32 || /^(change.me|replace|example|test[-_])/i.test(secret)
+      )
+    ) {
+      throw new Error(
+        "JWT_SECRET and BETTER_AUTH_SECRET must be distinct production secrets of at least 32 characters"
+      );
+    }
+    if (value("ALLOW_MASTER_OTP") === "true" || value("LOG_DEVELOPMENT_OTP") === "true") {
+      throw new Error("Development OTP options must be disabled in production");
+    }
+  }
+
+  return Object.freeze(config);
+}
 
 export const config = loadConfig();

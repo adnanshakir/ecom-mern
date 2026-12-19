@@ -1,0 +1,40 @@
+const bases = {
+  staging: "https://pre-alpha.ithinklogistics.com/api_v3",
+  production: "https://my.ithinklogistics.com/api_v3",
+};
+
+export function shippingConfig(env) {
+  const mode = env.SHIPPING_MODE?.trim() || "mock";
+  if (!["mock", "staging", "production"].includes(mode)) throw new Error("Invalid SHIPPING_MODE");
+  if (mode === "production" && env.NODE_ENV !== "production")
+    throw new Error("Production shipping requires NODE_ENV=production");
+  const settings = { mode, provider: mode === "mock" ? "mock" : "ithink" };
+  for (const [name, key] of Object.entries({
+    accessToken: "ACCESS_TOKEN",
+    secretKey: "SECRET_KEY",
+    pickupId: "PICKUP_ADDRESS_ID",
+    returnId: "RETURN_ADDRESS_ID",
+  })) {
+    settings[name] = env["ITHINK_" + key]?.trim();
+    if (mode !== "mock" && !settings[name]) throw new Error("Missing ITHINK_" + key);
+  }
+  if (mode !== "mock") {
+    settings.base =
+      env["ITHINK_" + mode.toUpperCase() + "_BASE_URL"]?.trim().replace(/\/$/, "") || bases[mode];
+    if (settings.base !== bases[mode])
+      throw new Error("Unexpected iThink base URL for selected environment");
+    if (![settings.pickupId, settings.returnId].every((id) => /^[1-9]\d*$/.test(id)))
+      throw new Error("Invalid iThink warehouse IDs");
+  }
+  settings.timeoutMs = Number(env.ITHINK_TIMEOUT_MS || 10000);
+  settings.paddingCm = Number(env.SHIPPING_BOX_PADDING_CM || 0);
+  if (
+    !Number.isInteger(settings.timeoutMs) ||
+    settings.timeoutMs < 100 ||
+    settings.timeoutMs > 120000
+  )
+    throw new Error("Invalid ITHINK_TIMEOUT_MS");
+  if (!Number.isFinite(settings.paddingCm) || settings.paddingCm < 0 || settings.paddingCm > 100)
+    throw new Error("Invalid SHIPPING_BOX_PADDING_CM");
+  return Object.freeze(settings);
+}

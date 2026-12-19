@@ -8,6 +8,7 @@ import wishlistReducer from "@/redux/slices/wishlistSlice";
 
 export const makeStore = () =>
   configureStore({
+    devTools: process.env.NODE_ENV !== "production",
     reducer: {
       auth: authReducer,
       brands: brandsReducer,

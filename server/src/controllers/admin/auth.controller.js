@@ -12,6 +12,7 @@ import { config } from "../../config/config.js";
 
 const ADMIN_COOKIE_NAME = "refreshToken";
 const REFRESH_GRACE_MS = 10_000; // only covers duplicate refreshes from the same browser (two tabs, StrictMode)
+const publicUser = ({ _id, name, email, role }) => ({ id: _id, name, email, role });
 
 const isNonEmptyString = (val) => typeof val === "string" && val.trim().length > 0;
 
@@ -89,7 +90,8 @@ export const login = async (req, res, next) => {
     const isMatch = await user.comparePassword(password);
     if (!isMatch) throw new ApiError(401, "Invalid email or password");
 
-    const accessToken = generateAccessToken(user);
+    const sessionId = new mongoose.Types.ObjectId();
+    const accessToken = generateAccessToken(user, sessionId);
     const refreshToken = generateRefreshToken();
 
     const startLoginSession = async (session) => {
@@ -110,6 +112,7 @@ export const login = async (req, res, next) => {
         [
           {
             user: user._id,
+            sessionId,
             token: hashToken(refreshToken),
             expiresAt: getRefreshTokenExpiryDate(),
           },
@@ -139,7 +142,7 @@ export const login = async (req, res, next) => {
       message: "Login successful",
       data: {
         accessToken,
-        user: { id: user._id, name: user.name, email: user.email, role: user.role },
+        user: publicUser(user),
       },
     });
   } catch (err) {
@@ -209,6 +212,7 @@ export const refresh = async (req, res, next) => {
     if (!stored || stored.expiresAt <= new Date()) {
       return rejectSession(res, "SESSION_INVALID");
     }
+    const sessionId = stored.sessionId || stored._id;
 
     let claimed = null;
     let user = null;
@@ -254,6 +258,7 @@ export const refresh = async (req, res, next) => {
             {
               _id: candidateId,
               user: foundUser._id,
+              sessionId,
               token: hashToken(candidateRawToken),
               expiresAt: getRefreshTokenExpiryDate(),
             },
@@ -309,6 +314,7 @@ export const refresh = async (req, res, next) => {
           await RefreshToken.create({
             _id: candidateId,
             user: foundUser._id,
+            sessionId,
             token: hashToken(candidateRawToken),
             expiresAt: getRefreshTokenExpiryDate(),
           });
@@ -358,20 +364,20 @@ export const refresh = async (req, res, next) => {
 
       // In grace: return a NEW ACCESS TOKEN ONLY without overwriting the cookie
       // that the winning request already updated.
-      const newAccessToken = generateAccessToken(graceUser);
+      const newAccessToken = generateAccessToken(graceUser, sessionId);
       return res.status(200).json({
         success: true,
-        data: { accessToken: newAccessToken },
+        data: { accessToken: newAccessToken, user: publicUser(graceUser) },
       });
     }
 
     res.cookie(ADMIN_COOKIE_NAME, newRefreshToken, config.cookieOptions);
 
-    const newAccessToken = generateAccessToken(user);
+    const newAccessToken = generateAccessToken(user, sessionId);
 
     res.status(200).json({
       success: true,
-      data: { accessToken: newAccessToken },
+      data: { accessToken: newAccessToken, user: publicUser(user) },
     });
   } catch (err) {
     next(err);

@@ -19,7 +19,6 @@ import { toast } from "sonner";
 
 import { authClient } from "@/lib/authClient";
 import { clearAuth } from "@/redux/slices/customerAuthSlice";
-import { resetCart } from "@/redux/slices/cartSlice";
 import { resetWishlist } from "@/redux/slices/wishlistSlice";
 import customerApi from "@/services/storefront/customerAxios";
 import { Button } from "@/components/ui/button";
@@ -78,7 +77,6 @@ export function DeleteAccountView() {
     try {
       await customerApi.delete("/customers/me", { data: { otp } });
       dispatch(clearAuth());
-      dispatch(resetCart());
       dispatch(resetWishlist());
       toast.success("Account deleted");
       router.replace("/");
@@ -107,8 +105,8 @@ export function DeleteAccountView() {
                 Delete your account
               </h1>
               <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
-                We respect your decision. Review exactly what happens to your
-                information before you permanently close your Fibio account.
+                We respect your decision. Review exactly what happens to your information before you
+                permanently close your Fibio account.
               </p>
             </div>
           </div>
@@ -132,12 +130,21 @@ export function DeleteAccountView() {
                 <DataItem
                   icon={Trash2}
                   title="Removed immediately"
-                  items={["Profile and account details", "Saved addresses", "Cart and wishlist", "Active sign-in sessions"]}
+                  items={[
+                    "Profile and account details",
+                    "Saved addresses",
+                    "Cart and wishlist",
+                    "Active sign-in sessions",
+                  ]}
                 />
                 <DataItem
                   icon={Database}
                   title="Kept securely"
-                  items={["Past orders for record-keeping", "Order totals, items, and dates", "Personal details anonymized"]}
+                  items={[
+                    "Past orders for record-keeping",
+                    "Order totals, items, and dates",
+                    "Personal details anonymized",
+                  ]}
                 />
               </div>
 
@@ -147,15 +154,13 @@ export function DeleteAccountView() {
                   <div className="space-y-2 text-sm leading-6 text-muted-foreground">
                     <p className="font-medium text-foreground">How we handle your data</p>
                     <p>
-                      Your profile data is deleted from active systems after
-                      verification. We retain only the minimum order information
-                      needed for business records and legal obligations, with
-                      personal identifiers replaced by an anonymized value.
+                      Your profile data is deleted from active systems after verification. We retain
+                      only the minimum order information needed for business records and legal
+                      obligations, with personal identifiers replaced by an anonymized value.
                     </p>
                     <p>
-                      Deletion applies to this customer account only. It does
-                      not cancel orders that have already been placed or remove
-                      records we are required to retain.
+                      Deletion applies to this customer account only. It does not cancel orders that
+                      have already been placed or remove records we are required to retain.
                     </p>
                   </div>
                 </div>
@@ -213,7 +218,11 @@ export function DeleteAccountView() {
                     </InputOTPGroup>
                   </InputOTP>
                   <div className="flex flex-col gap-2 sm:flex-row">
-                    <Button type="submit" variant="destructive" disabled={loading || otp.length !== 6}>
+                    <Button
+                      type="submit"
+                      variant="destructive"
+                      disabled={loading || otp.length !== 6}
+                    >
                       Review final deletion
                     </Button>
                     <Button
@@ -236,8 +245,7 @@ export function DeleteAccountView() {
 
           <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
             <Check className="mt-0.5 size-3.5 shrink-0 text-emerald-600" />
-            You will be asked to confirm one final time before any deletion
-            request is sent.
+            You will be asked to confirm one final time before any deletion request is sent.
           </p>
         </div>
       </PageContainer>
@@ -247,8 +255,8 @@ export function DeleteAccountView() {
           <AlertDialogHeader>
             <AlertDialogTitle>Permanently delete your account?</AlertDialogTitle>
             <AlertDialogDescription>
-              This will remove your profile, saved data, and active sessions.
-              Past orders will remain only in anonymized form. This cannot be undone.
+              This will remove your profile, saved data, and active sessions. Past orders will
+              remain only in anonymized form. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
