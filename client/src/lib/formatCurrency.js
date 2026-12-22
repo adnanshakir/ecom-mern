@@ -12,3 +12,6 @@ export function formatPrice(amount) {
 export function formatCurrency(amount) {
   return formatPrice(amount);
 }
+
+export const detailSeparator = " \u00b7 ";
+export const formatDiscount = (amount) => "\u2212" + formatPrice(amount);

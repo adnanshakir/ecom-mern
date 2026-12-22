@@ -89,22 +89,27 @@ beforeEach(async () => {
   customerCookies = verifyRes.headers["set-cookie"];
   customerUserId = verifyRes.body.user.id;
 
-  customerProfile = await CustomerProfile.create({
-    authUserId: customerUserId,
-    addresses: [
-      {
-        label: "Warehouse",
-        fullName: "Test Recipient",
-        line1: "42 Market Road",
-        city: "Mumbai",
-        state: "MH",
-        postalCode: "400001",
-        country: "India",
-        phone,
-        isDefault: true,
+  customerProfile = await CustomerProfile.findOneAndUpdate(
+    { authUserId: customerUserId },
+    {
+      $set: {
+        addresses: [
+          {
+            label: "Warehouse",
+            fullName: "Test Recipient",
+            line1: "42 Market Road",
+            city: "Mumbai",
+            state: "MH",
+            postalCode: "400001",
+            country: "India",
+            phone,
+            isDefault: true,
+          },
+        ],
       },
-    ],
-  });
+    },
+    { returnDocument: "after" }
+  );
   addressId = customerProfile.addresses[0]._id.toString();
 
   const category = await Category.create({ name: "Apparel", slug: "apparel" });
@@ -954,6 +959,7 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
       id: customAuthId,
       name: "Projected Buyer",
       email: "projected@example.com",
+      phoneNumberVerified: true,
       phoneNumber: "+919900011222",
     });
 
@@ -1381,6 +1387,36 @@ describe("Shipping and COD checkout", () => {
     });
     expect((await admin("post", "create").send({ orderId })).status).toBe(201);
   });
+  it("returns both payment eligibility flags and blocks an ineligible submission", async () => {
+    const quote = (paymentMethod) =>
+      request(app)
+        .post("/api/customers/payments/quote")
+        .set("Cookie", customerCookies)
+        .send({ addressId, paymentMethod });
+    for (const [postalCode, eligibility] of [
+      ["400001", { prepaid: true, cod: true }],
+      ["888888", { prepaid: true, cod: false }],
+      ["999999", { prepaid: false, cod: false }],
+    ]) {
+      await CustomerProfile.updateOne(
+        { "addresses._id": addressId },
+        { $set: { "addresses.$.postalCode": postalCode } }
+      );
+      const response = await quote("cod");
+      expect(response.status).toBe(200);
+      expect(response.body.data.eligibility).toEqual(eligibility);
+      expect(Boolean(response.body.data.delivery)).toBe(eligibility.cod);
+      if (!eligibility.cod) {
+        const order = await request(app)
+          .post("/api/customers/payments/orders")
+          .set("Cookie", customerCookies)
+          .send({ addressId, paymentMethod: "cod" });
+        expect(order.status).toBe(422);
+      }
+    }
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
   it("checks pincodes and quotes prepaid and COD from stored cart data", async () => {
     expect((await publicCall("01234")).status).toBe(400);
     expect((await publicCall("999999")).body.data.serviceable).toBe(false);

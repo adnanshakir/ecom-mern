@@ -10,6 +10,7 @@ import { config } from "./config.js";
 import { normalizePhoneNumber } from "../utils/phoneUtils.js";
 import { createAuthMiddleware } from "better-auth/api";
 import { handleMasterOtp } from "./otpHelper.js";
+import { ensureCustomerProfileIndex } from "../services/customerIdentity.js";
 import { enrichCustomerSessionResponse } from "../utils/customerSessionResponse.js";
 
 let customerAuthInstance = null;
@@ -24,6 +25,8 @@ export async function createCustomerAuth() {
       "Mongoose database connection is not established. Ensure connectDB() has resolved before calling createCustomerAuth()."
     );
   }
+
+  await ensureCustomerProfileIndex();
 
   try {
     await db

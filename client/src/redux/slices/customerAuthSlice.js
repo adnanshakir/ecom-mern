@@ -37,7 +37,7 @@ export const restoreCustomerSession = createAsyncThunk(
       if (error) {
         return rejectWithValue(error.message || "Failed to restore session");
       }
-      if (!data?.session || !data?.user) {
+      if (!data?.session || !data?.user || data.user.isActive === false) {
         return null;
       }
       return serializeUser(data.user);
@@ -119,20 +119,12 @@ const customerAuthSlice = createSlice({
         state.status = state.user ? "authenticated" : "unauthenticated";
         state.authReady = true;
       })
-      // customerSignOut — ALWAYS clear local state on both fulfilled and rejected
       .addCase(customerSignOut.pending, (state) => {
+        state.user = null;
+        state.status = "unauthenticated";
+        state.authReady = true;
         state.authEpoch += 1;
         state.restorationRequest = null;
-      })
-      .addCase(customerSignOut.fulfilled, (state) => {
-        state.user = null;
-        state.status = "unauthenticated";
-        state.authReady = true;
-      })
-      .addCase(customerSignOut.rejected, (state) => {
-        state.user = null;
-        state.status = "unauthenticated";
-        state.authReady = true;
       });
   },
 });

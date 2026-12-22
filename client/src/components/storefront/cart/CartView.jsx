@@ -6,10 +6,11 @@ import { useDispatch, useSelector } from "react-redux";
 import Link from "next/link";
 import { Loader2, Trash2, ShoppingBag, Plus, Minus } from "lucide-react";
 
-import { deliveryAddress, deliveryKey } from "@/lib/cartDelivery.mjs";
+import { addressLabel } from "@/lib/customerAddress.mjs";
+import { deliveryAddress, deliveryKey, isDomesticAddress } from "@/lib/cartDelivery.mjs";
 import { selectDeliveryAddress, refreshDelivery } from "@/redux/slices/cartSlice";
 import { useCart } from "@/hooks/storefront/useCart";
-import { formatPrice } from "@/lib/formatCurrency";
+import { detailSeparator, formatDiscount, formatPrice } from "@/lib/formatCurrency";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -53,9 +54,7 @@ export function CartView() {
       0
     ) / 100;
   const method = useSelector((s) => s.cart.paymentMethod);
-  const eligibleAddresses = saved?.filter(
-    (a) => /^[1-9]\d{5}$/.test(a.postalCode) && ["india", "in"].includes(a.country?.toLowerCase())
-  );
+  const eligibleAddresses = saved?.filter(isDomesticAddress);
   const isAuthenticated = authStatus === "authenticated";
 
   useEffect(() => {
@@ -161,7 +160,9 @@ export function CartView() {
                     )}
                     {!!variant?.options?.length && (
                       <p className="text-xs text-muted-foreground">
-                        {variant.options.map(({ name, value }) => `${name}: ${value}`).join(" ? ")}
+                        {variant.options
+                          .map(({ name, value }) => `${name}: ${value}`)
+                          .join(detailSeparator)}
                       </p>
                     )}
                     {variant?.sku && (
@@ -238,7 +239,7 @@ export function CartView() {
               {discount > 0 && (
                 <div className="flex justify-between">
                   <span>Discount</span>
-                  <span>−{formatPrice(discount)}</span>
+                  <span>{formatDiscount(discount)}</span>
                 </div>
               )}
               <div className="flex justify-between gap-2">
@@ -286,13 +287,17 @@ export function CartView() {
                   >
                     <SelectTrigger aria-label="Change delivery address" className="w-full">
                       <SelectValue>
-                        {address.label || "Address"} ? {address.postalCode}
+                        {addressLabel(address)}
+                        {detailSeparator}
+                        {address.postalCode}
                       </SelectValue>
                     </SelectTrigger>
                     <SelectContent position="popper">
                       {eligibleAddresses.map((a) => (
                         <SelectItem key={a._id} value={a._id}>
-                          {a.label || "Address"} ? {a.postalCode}
+                          {addressLabel(a)}
+                          {detailSeparator}
+                          {a.postalCode}
                         </SelectItem>
                       ))}
                     </SelectContent>

@@ -44,14 +44,10 @@ class InsufficientStockAtCaptureError extends ApiError {
 const getOrderNumber = () =>
   `ORD-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
 
-function checkoutAddress(profile, customer, addressId) {
+function checkoutAddress(profile, addressId) {
   const saved = profile.addresses.id(addressId);
   if (!saved) throw new ApiError(400, "Delivery address not found");
-  const accountName = (customer?.name || customer?.fullName || "").trim();
-  return normalizeShippingAddress({
-    ...saved.toObject(),
-    fullName: saved.fullName?.trim() || (/\p{L}/u.test(accountName) ? accountName : ""),
-  });
+  return normalizeShippingAddress(saved);
 }
 
 const buildGatewayResponse = (order, razorpayOrder = null) => ({
@@ -93,14 +89,17 @@ const getCheckoutQuote = async (customerId, { variantId, quantity }, delivery) =
 
 export const quoteCheckout = async (req, res, next) => {
   try {
-    const address =
-      req.body.addressId && checkoutAddress(req.customerProfile, req.customer, req.body.addressId);
+    const address = req.body.addressId && checkoutAddress(req.customerProfile, req.body.addressId);
     res.json({
       success: true,
       data: await getCheckoutQuote(
         req.customerProfile._id,
         req.body,
-        address && { address, method: req.body.paymentMethod || "prepaid" }
+        address && {
+          address,
+          method: req.body.paymentMethod || "prepaid",
+          includeEligibility: true,
+        }
       ),
     });
   } catch (error) {
@@ -271,7 +270,7 @@ export const createPaymentOrder = async (req, res, next) => {
       }
     }
 
-    const address = checkoutAddress(req.customerProfile, req.customer, addressId);
+    const address = checkoutAddress(req.customerProfile, addressId);
     const quote = await getCheckoutQuote(
       req.customerProfile._id,
       { variantId, quantity },

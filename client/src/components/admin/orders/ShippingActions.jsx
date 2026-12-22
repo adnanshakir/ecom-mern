@@ -1,5 +1,7 @@
 "use client";
 
+import { detailSeparator } from "@/lib/formatCurrency";
+
 import { useRef, useState } from "react";
 import { Copy, MoreHorizontal } from "lucide-react";
 import api from "@/services/admin/axios";
@@ -82,8 +84,9 @@ export function ShippingActions({ order, allowed, reload }) {
       } else if (action === "warehouses") {
         const { data } = await api.get("/shipping/warehouses");
         setMessage(
-          data.data.map((warehouse) => warehouse.name + " ? " + warehouse.pincode).join(", ") ||
-            "No pickup locations available"
+          data.data
+            .map((warehouse) => warehouse.name + detailSeparator + warehouse.pincode)
+            .join(", ") || "No pickup locations available"
         );
       } else if (action === "advance") {
         await api.patch("/shipping/mock/" + order._id + "/status", {
@@ -106,7 +109,7 @@ export function ShippingActions({ order, allowed, reload }) {
               "Carrier billed INR " + (details.billedCarrierCostPaise / 100).toFixed(2),
           ]
             .filter(Boolean)
-            .join(" ? ")
+            .join(detailSeparator)
         );
       } else {
         const { data } = await api.post(base + "/" + action);
@@ -193,7 +196,7 @@ export function ShippingActions({ order, allowed, reload }) {
               <div className="flex flex-wrap gap-x-2">
                 <dt>Package</dt>
                 <dd className="text-foreground">
-                  {parcel.weightKg} kg ? {parcel.lengthCm} ? {parcel.widthCm} ? {parcel.heightCm} cm
+                  {parcel.weightKg} kg · {parcel.lengthCm} × {parcel.widthCm} × {parcel.heightCm} cm
                 </dd>
               </div>
             )}
@@ -241,7 +244,7 @@ export function ShippingActions({ order, allowed, reload }) {
       <TrackingHistory shipment={shipment} />
       {allowed && shipment?.mockControls && shipment.nextMockStatus && (
         <OrderSection title="Mock shipment controls">
-          <p className="text-muted-foreground">Current status ? {statusLabel(shipment.status)}</p>
+          <p className="text-muted-foreground">Current status · {statusLabel(shipment.status)}</p>
           <Button
             className="w-fit"
             variant="outline"

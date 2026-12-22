@@ -64,5 +64,6 @@ export const errorHandler = (err, req, res, next) => {
     success: false,
     message,
     ...(err instanceof ApiError && err.code && { code: err.code }),
+    ...(err instanceof ApiError && err.fields && { fields: err.fields }),
   });
 };

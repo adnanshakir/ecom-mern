@@ -81,7 +81,9 @@ export function SignInView() {
       });
 
       if (apiErr) {
-        setError(apiErr.message || "Failed to send verification code. Please check your phone number.");
+        setError(
+          apiErr.message || "Failed to send verification code. Please check your phone number."
+        );
       } else {
         setStep("otp");
       }
@@ -141,7 +143,7 @@ export function SignInView() {
 
       // Success: Hydrate Redux session and user state
       const result = await dispatch(restoreCustomerSession());
-      if (restoreCustomerSession.fulfilled.match(result)) {
+      if (restoreCustomerSession.fulfilled.match(result) && result.payload) {
         dispatch(fetchCart());
         dispatch(fetchWishlist());
         const from = searchParams.get("from");
@@ -185,7 +187,10 @@ export function SignInView() {
         {step === "input" ? (
           <form onSubmit={handleSendOtp} className="space-y-4">
             <div>
-              <label htmlFor="signin-phone" className="block text-xs font-semibold text-foreground mb-1.5">
+              <label
+                htmlFor="signin-phone"
+                className="block text-xs font-semibold text-foreground mb-1.5"
+              >
                 Mobile Number *
               </label>
               <div className="relative flex items-center rounded-md border border-input shadow-xs focus-within:ring-2 focus-within:ring-primary">

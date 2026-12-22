@@ -15,7 +15,7 @@ import {
   PurchasedItem,
   orderDate,
   orderPaymentMethod,
-  statusLabel,
+  orderPaymentStatus,
 } from "@/components/orders/OrderSections";
 
 const loadOrders = () => getCustomerOrdersRequest().then(({ data }) => data.data);
@@ -80,7 +80,7 @@ export function OrdersView() {
             <Separator />
             <CardFooter className="flex flex-wrap justify-between gap-3 px-4 text-sm sm:px-6">
               <p className="text-muted-foreground">
-                {orderPaymentMethod(order)} ? {statusLabel(order.payment.status)}
+                {orderPaymentMethod(order)} · {orderPaymentStatus(order)}
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-semibold tabular-nums">{formatPrice(order.total)}</span>

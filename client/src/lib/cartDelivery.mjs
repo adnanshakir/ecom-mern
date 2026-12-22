@@ -1,13 +1,44 @@
-export function deliveryAddress(state) {
-  const saved = (state.customerAuth.user?.addresses || []).filter(
-    (a) => /^[1-9]\d{5}$/.test(a.postalCode) && ["india", "in"].includes(a.country?.toLowerCase())
-  );
+function selectAddress(addresses, selected) {
   return (
-    saved.find((a) => a._id === state.cart.deliveryAddressId) ||
-    saved.find((a) => a.isDefault) ||
-    saved[0]
+    addresses.find((address) => address._id === selected) ||
+    addresses.find((address) => address.isDefault) ||
+    addresses[0]
   );
 }
+
+export function selectedSavedAddress(state) {
+  return selectAddress(state.customerAuth.user?.addresses ?? [], state.cart.deliveryAddressId);
+}
+
+export function isDomesticAddress(address) {
+  return (
+    /^[1-9]\d{5}$/.test(address.postalCode) &&
+    ["india", "in"].includes(address.country?.toLowerCase())
+  );
+}
+
+export function deliveryAddress(state) {
+  return selectAddress(
+    (state.customerAuth.user?.addresses ?? []).filter(isDomesticAddress),
+    state.cart.deliveryAddressId
+  );
+}
+
+export function addressFingerprint(address) {
+  if (!address) return "";
+  return JSON.stringify([
+    address._id,
+    address.fullName,
+    address.phone,
+    address.line1,
+    address.line2,
+    address.city,
+    address.state,
+    address.postalCode,
+    address.country,
+  ]);
+}
+
 export function deliveryKey(state) {
   const address = deliveryAddress(state);
   if (
@@ -19,7 +50,7 @@ export function deliveryKey(state) {
     return "";
   return JSON.stringify([
     state.customerAuth.user.id,
-    address,
+    addressFingerprint(address),
     state.cart.revision,
     state.cart.pricing?.quoteId,
     state.cart.paymentMethod,
@@ -28,20 +59,24 @@ export function deliveryKey(state) {
 }
 
 // Cleanup invalidates the result even if a transport has already completed or ignores abort.
-export function watchDeliveryQuote({ request, receive, refresh }) {
+export function watchDeliveryQuote({ request, receive, refresh, cachedExpiresAt }) {
   const controller = new AbortController();
-  const delay = setTimeout(async () => {
-    let result;
-    try {
-      const { data } = await request(controller.signal);
-      const { chargePaise, codFeePaise } = data.data.options[0];
-      result = { chargePaise, ...(codFeePaise !== undefined && { codFeePaise }) };
-    } catch (error) {
-      result = { error: error.response?.data?.message || "Could not calculate delivery" };
-    }
-    if (!controller.signal.aborted) receive(result);
-  }, 250);
-  const expiry = setTimeout(refresh, 300000);
+  const remaining = cachedExpiresAt - Date.now();
+  const delay =
+    remaining > 0
+      ? null
+      : setTimeout(async () => {
+          let result;
+          try {
+            const { data } = await request(controller.signal);
+            const { chargePaise, codFeePaise } = data.data.options[0];
+            result = { chargePaise, ...(codFeePaise !== undefined && { codFeePaise }) };
+          } catch (error) {
+            result = { error: error.response?.data?.message || "Could not calculate delivery" };
+          }
+          if (!controller.signal.aborted) receive(result);
+        }, 250);
+  const expiry = setTimeout(refresh, remaining > 0 ? remaining : 300000);
   return () => {
     controller.abort();
     clearTimeout(delay);

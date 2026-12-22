@@ -1,4 +1,4 @@
-import { shippingRates } from "./shippingQuotes.js";
+import { checkoutEligibility, shippingRates } from "./shippingQuotes.js";
 import crypto from "node:crypto";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { config } from "../config/config.js";
@@ -70,9 +70,15 @@ export async function priceCart(requestedItems, delivery) {
       },
     };
   });
+  const eligibility = delivery?.includeEligibility
+    ? await checkoutEligibility(delivery.address)
+    : null;
   const deliveryQuote =
-    delivery && items.length && !hasUnavailableItems
-      ? await shippingRates(items, delivery.address, delivery.method)
+    delivery &&
+    items.length &&
+    !hasUnavailableItems &&
+    (!eligibility || eligibility[delivery.method])
+      ? await shippingRates(items, delivery.address, delivery.method, eligibility)
       : null;
   const shippingPaise =
     deliveryQuote?.options[0].chargePaise ?? (items.length ? config.shippingFeePaise : 0);
@@ -115,6 +121,7 @@ export async function priceCart(requestedItems, delivery) {
     .digest("hex");
   return {
     items,
+    ...(eligibility && { eligibility }),
     ...(deliveryQuote && { delivery: deliveryQuote }),
     pricing: {
       quoteId,
@@ -127,7 +134,8 @@ export async function priceCart(requestedItems, delivery) {
       shipping: shippingPaise / 100,
       total: totalPaise / 100,
       totalPaise,
-      canCheckout: items.length > 0 && !hasUnavailableItems,
+      canCheckout:
+        items.length > 0 && !hasUnavailableItems && (!delivery || Boolean(deliveryQuote)),
     },
   };
 }

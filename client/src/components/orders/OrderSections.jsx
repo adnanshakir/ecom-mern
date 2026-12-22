@@ -3,7 +3,7 @@ import { Check, Package } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { formatPrice } from "@/lib/formatCurrency";
+import { detailSeparator, formatDiscount, formatPrice } from "@/lib/formatCurrency";
 
 export const statusLabel = (status) =>
   status === "packed"
@@ -12,6 +12,14 @@ export const statusLabel = (status) =>
 
 export const orderPaymentMethod = (order) =>
   order.payment?.method === "cod" ? "Cash on Delivery" : "Razorpay";
+
+export function orderPaymentStatus(order) {
+  return order.orderStatus === "cancelled" &&
+    order.payment?.method === "cod" &&
+    order.payment.status === "pending"
+    ? "No payment due"
+    : statusLabel(order.payment?.status);
+}
 
 export function orderDisplayStatus(order) {
   if (
@@ -68,12 +76,12 @@ export function PurchasedItem({ item, preview = false }) {
         <p className="break-words font-medium">{item.name}</p>
         {(item.variant || item.sku) && (
           <p className="mt-0.5 break-words text-xs text-muted-foreground">
-            {[item.variant, item.sku].filter(Boolean).join(" ? ")}
+            {[item.variant, item.sku].filter(Boolean).join(detailSeparator)}
           </p>
         )}
         <p className="mt-1 text-xs text-muted-foreground">
           Qty {item.quantity}
-          {!preview && " ? " + formatPrice(item.unitPrice) + " each"}
+          {!preview && detailSeparator + formatPrice(item.unitPrice) + " each"}
         </p>
       </div>
       <p className="shrink-0 text-right font-medium tabular-nums">
@@ -107,8 +115,7 @@ function Amount({ label, value, negative = false }) {
     <div className="flex justify-between gap-3">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="shrink-0 text-right tabular-nums">
-        {negative && "?"}
-        {formatPrice(value)}
+        {negative ? formatDiscount(value) : formatPrice(value)}
       </dd>
     </div>
   );
@@ -167,7 +174,7 @@ export function PaymentSummary({ order, admin = false }) {
     <OrderSection title="Payment summary">
       <p>
         {orderPaymentMethod(order)}{" "}
-        <span className="text-muted-foreground">? {statusLabel(payment.status)}</span>
+        <span className="text-muted-foreground">· {orderPaymentStatus(order)}</span>
       </p>
       <PricingBreakdown pricing={order} method={payment.method} />
       {balance && (
@@ -179,7 +186,7 @@ export function PaymentSummary({ order, admin = false }) {
         <p>
           Refund {payment.refundStatus}
           {payment.refundAmountPaise != null &&
-            " ? " + formatPrice(payment.refundAmountPaise / 100)}
+            detailSeparator + formatPrice(payment.refundAmountPaise / 100)}
         </p>
       )}
       {admin && payment.razorpayPaymentId && (

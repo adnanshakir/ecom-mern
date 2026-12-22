@@ -164,9 +164,9 @@ const cartSlice = createSlice({
   reducers: {
     selectDeliveryAddress(state, { payload }) {
       state.deliveryAddressId = payload;
-      state.delivery = null;
     },
     selectPaymentMethod(state, { payload }) {
+      if (state.paymentMethod === payload) return;
       state.paymentMethod = payload;
       state.delivery = null;
     },
@@ -182,8 +182,7 @@ const cartSlice = createSlice({
     builder
       .addCase(clearAuth, () => initialState)
       .addCase(clearCustomerAuth, () => initialState)
-      .addCase(customerSignOut.fulfilled, () => initialState)
-      .addCase(customerSignOut.rejected, () => initialState)
+      .addCase(customerSignOut.pending, () => initialState)
       .addCase(loadGuestCart.pending, (state, action) => {
         state.guestRequest = action.meta.requestId;
         state.status = "loading";

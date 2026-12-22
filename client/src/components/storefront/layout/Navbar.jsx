@@ -30,6 +30,7 @@ export function Navbar() {
   const router = useRouter();
   const user = useSelector((state) => state.customerAuth.user);
   const status = useSelector((state) => state.customerAuth.status);
+  const authReady = useSelector((state) => state.customerAuth.authReady);
   const isAuthenticated = status === "authenticated";
   const cartCount = useSelector(selectCartCount);
 
@@ -82,7 +83,12 @@ export function Navbar() {
             </Button>
 
             {/* User menu — hover/click to open */}
-            <UserMenu user={user} isAuthenticated={isAuthenticated} onLogout={handleLogout} />
+            <UserMenu
+              user={user}
+              authReady={authReady}
+              isAuthenticated={isAuthenticated}
+              onLogout={handleLogout}
+            />
           </div>
         </div>
 
@@ -256,7 +262,7 @@ function SearchInputWithSuggestions() {
   );
 }
 
-function UserMenu({ user, isAuthenticated, onLogout }) {
+function UserMenu({ user, authReady, isAuthenticated, onLogout }) {
   const [open, setOpen] = useState(false);
   const timeoutRef = useRef(null);
   const isLoggedIn = isAuthenticated || !!user;
@@ -297,6 +303,7 @@ function UserMenu({ user, isAuthenticated, onLogout }) {
       <button
         className="inline-flex size-9 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
         title={displayName}
+        disabled={!authReady}
         onClick={() => setOpen((prev) => !prev)}
       >
         <User className="size-5" />

@@ -235,7 +235,7 @@ export function OrderDetail({ id }) {
             {order.orderStatus !== "cancelled" &&
               (shipment?.estimatedDelivery || order.shippingOption?.estimatedDelivery) && (
                 <p className="text-muted-foreground">
-                  Estimated delivery ?{" "}
+                  Estimated delivery ·{" "}
                   {shipment?.estimatedDelivery || order.shippingOption.estimatedDelivery}
                 </p>
               )}

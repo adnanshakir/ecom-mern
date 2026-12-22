@@ -213,17 +213,95 @@ try {
     await visible("Add address to calculate shipping");
     await navigate("/checkout");
     await click("Add address");
-    for (const [label, value] of [
-      ["Full name *", "Test Recipient"],
-      ["House / flat / street *", "42 Market Road"],
-      ["City *", "Mumbai"],
-      ["Postal code *", "400001"],
-      ["Recipient mobile number *", phoneNumber],
-    ]) {
-      await fill("input[aria-label=" + JSON.stringify(label) + "]", value);
-    }
+    assert.equal(
+      await evalPage("document.querySelector('input[name=phone]').value"),
+      phoneNumber.slice(3)
+    );
+    for (const [name, value] of [
+      ["fullName", "Test Recipient"],
+      ["line1", "42 Market Road"],
+      ["city", "Mumbai"],
+      ["state", "Maharashtra"],
+      ["postalCode", "400001"],
+    ])
+      await fill("input[name=" + name + "]", value);
     await click("Save address");
     await visible("Delivery available");
+    await navigate("/account/profile");
+    await visible("My Account");
+    await visible("Test Recipient");
+    assert.equal(await evalPage("document.body.innerText.includes('Guest User')"), false);
+    await click("Add address");
+    for (const [name, value] of [
+      ["fullName", "Alternate Recipient"],
+      ["line1", "8 Market Road"],
+      ["city", "Mumbai"],
+      ["state", "Maharashtra"],
+      ["postalCode", "888888"],
+    ])
+      await fill("input[name=" + name + "]", value);
+    await click("Save address");
+    await visible("Alternate Recipient");
+    await navigate("/checkout");
+    const selectAddress = async (pincode) => {
+      await waitFor(
+        () =>
+          evalPage(
+            `!!document.querySelector('input[name=deliveryAddress][aria-label$="${pincode}"]')`
+          ),
+        "saved pincode"
+      );
+      await evalPage(
+        `document.querySelector('input[name=deliveryAddress][aria-label$="${pincode}"]').click()`
+      );
+    };
+    await selectAddress("888888");
+    await visible("Cash on Delivery is unavailable");
+    assert.equal(
+      await evalPage("document.querySelectorAll('input[name=paymentMethod]')[1].disabled"),
+      true
+    );
+    assert.equal(
+      await evalPage("document.querySelectorAll('input[name=paymentMethod]')[0].disabled"),
+      false
+    );
+    await evalPage(
+      "[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Edit').at(-1).click()"
+    );
+    await fill("input[name=postalCode]", "999999");
+    await click("Save address");
+    await visible("Delivery is unavailable for this pincode. Please select another address.");
+    await visible("Order summary");
+    assert.equal(await evalPage("location.pathname"), "/checkout");
+    assert.equal(
+      await evalPage(
+        "[...document.querySelectorAll('input[name=paymentMethod]')].every(radio=>radio.disabled)"
+      ),
+      true
+    );
+    assert.equal(
+      await evalPage(
+        "[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='Pay securely').disabled"
+      ),
+      true
+    );
+    await selectAddress("400001");
+    await visible("Delivery available");
+    await navigate("/cart");
+    await visible("Estimated total");
+    const rateStart = network.length;
+    await evalPage(`document.querySelector('[aria-label="Change delivery address"]').click()`);
+    await waitFor(
+      () => evalPage("!!document.querySelector('[role=option][aria-selected=true]')"),
+      "selected delivery option"
+    );
+    await evalPage("document.querySelector('[role=option][aria-selected=true]').click()");
+    await delay(500);
+    assert.equal(
+      network.slice(rateStart).filter((request) => request.request.url.endsWith("/shipping/rates"))
+        .length,
+      0
+    );
     console.log("Missing address, address entry and automatic quote passed");
     for (const width of [1366, 768, 390]) {
       await send("Emulation.setDeviceMetricsOverride", {
@@ -249,9 +327,7 @@ try {
       assert.equal(await evalPage("document.documentElement.scrollWidth<=innerWidth"), true);
       console.log(width + "px: cart quote and COD checkout passed");
     }
-    await evalPage(
-      "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='Place order').click()"
-    );
+    await click("Place order");
     await visible("Delivery progress");
     await visible("Payable on delivery");
     const order = await Order.findOne({ customer: customer._id });
@@ -309,39 +385,14 @@ try {
       await evalPage("history.back()");
       await visible("Your orders");
     }
-    for (const legacy of ["/orders/" + order._id, "/order?orderId=" + order._id]) {
-      const start = network.length;
-      await navigate(legacy);
-      await visible("Download invoice");
-      assert.equal(await evalPage("location.pathname"), detailsPath);
-      const observed = network.slice(start);
-      const documentRequests = observed.filter(
-        (event) => event.type === "Document" && event.request.url.startsWith(storefront)
-      );
-      assert.equal(documentRequests.filter((event) => event.redirectResponse).length, 1);
-      assert.equal(
-        observed.filter((event) => event.request.url.endsWith("/payments/orders/" + order._id))
-          .length,
-        1
-      );
-      assert.equal(
-        observed.filter((event) => event.request.url.endsWith("/" + order._id + "/track")).length,
-        0
-      );
-    }
-    for (const legacy of ["/order", "/orders"]) {
-      const start = network.length;
-      await navigate(legacy);
-      await visible("Your orders");
-      await waitFor(
-        () => evalPage("location.pathname === '/account/orders'"),
-        "canonical order list"
-      );
-      assert.equal(
-        network.slice(start).filter((event) => event.type === "Document" && event.redirectResponse)
-          .length,
-        1
-      );
+    for (const legacy of [
+      "/orders/" + order._id,
+      "/order?orderId=" + order._id,
+      "/order",
+      "/orders",
+    ]) {
+      const response = await fetch(storefront + legacy, { redirect: "manual" });
+      assert.equal(response.status, 404);
     }
     await navigate(detailsPath);
     await visible("Download invoice");
@@ -356,9 +407,7 @@ try {
         .filter((event) => event.request.url.endsWith("/payments/orders/" + order._id)).length,
       1
     );
-    console.log(
-      "Canonical redirects, request counts, back and refresh, thumbnails and lifecycle passed"
-    );
+    console.log("Canonical routes, legacy 404s, request counts, thumbnails and lifecycle passed");
     // Use a test double on both sides of the checkout. No request can reach Razorpay.
     const nativeFetch = globalThis.fetch;
     let gatewayCreates = 0,
@@ -416,6 +465,34 @@ try {
     assert.equal((await Variant.findById(variant._id)).stock, 6);
     console.log(
       "Prepaid modal dismissal, reconciled retry, capture and stock passed with a gateway test double"
+    );
+    await navigate("/account/profile");
+    await visible("Test Recipient");
+    await click("Log out");
+    await waitFor(() => evalPage("location.pathname === '/'"), "signed out");
+    await navigate("/product/shipping-test-shirt");
+    await click("ADD TO CART");
+    await visible("Added to cart");
+    await navigate("/cart");
+    await visible("Sign in to calculate shipping");
+    await navigate("/sign-in?from=/account/profile");
+    const secondPhone = "+919876500112";
+    await fill("#signin-phone", secondPhone.slice(3));
+    await click("Send Verification Code");
+    await visible("Enter 6-Digit OTP");
+    await fill("input[data-input-otp]", await getTestPhoneOtp(secondPhone));
+    await click("Verify Code & Continue");
+    await visible("No delivery address saved yet.");
+    assert.equal(await evalPage("document.body.innerText.includes('Test Recipient')"), false);
+    await navigate("/account/orders");
+    await visible("No orders yet.");
+    await navigate("/cart");
+    await visible("Shipping test shirt");
+    await visible("Add address to calculate shipping");
+    const secondProfile = await Customer.findOne({ _id: { $ne: customer._id } });
+    assert.equal((await Cart.findOne({ customer: secondProfile._id })).items[0].quantity, 1);
+    console.log(
+      "Logout, second OTP login and guest cart merge passed without address or order leakage"
     );
   } catch (e) {
     console.error(

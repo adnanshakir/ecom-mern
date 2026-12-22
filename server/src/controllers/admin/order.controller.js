@@ -9,6 +9,8 @@ import { withShipment } from "../../services/shipmentLifecycle.js";
 import { withOrderImages } from "../../services/orderImages.js";
 import { canRequestOrderCancellation, cancelOrder } from "../../services/orderCancellation.js";
 
+import { customerView } from "../../services/customerIdentity.js";
+
 const STATUSES = ["placed", "packed", "shipped", "out_for_delivery", "delivered", "cancelled"];
 
 const findCustomerUsersByAuthIds = async (authIds) => {
@@ -22,7 +24,7 @@ const findCustomerUsersByAuthIds = async (authIds) => {
     .find({
       $or: [{ id: { $in: authIds } }, { _id: { $in: [...authIds, ...objectIds] } }],
     })
-    .project({ id: 1, name: 1, email: 1, phoneNumber: 1 })
+    .project({ id: 1, name: 1, email: 1, phoneNumber: 1, phoneNumberVerified: 1 })
     .toArray();
 };
 
@@ -44,15 +46,16 @@ const customerDetails = async (orders) => {
   return orders.map((order) => {
     const profile = order.customer;
     const user = byAuthId.get(String(profile?.authUserId || ""));
+    const identity = profile && customerView(user, profile);
     const value = order.toObject ? order.toObject() : order;
     return {
       ...value,
       customer: profile
         ? {
             ...profile.toObject(),
-            name: user?.name || "",
-            email: profile.contactEmail ?? user?.email ?? "",
-            phone: user?.phoneNumber || "",
+            name: identity.name,
+            email: identity.email,
+            phone: identity.phoneNumber,
           }
         : null,
     };
@@ -93,6 +96,7 @@ export const getAdminOrders = async (req, res, next) => {
             },
           },
           { contactEmail: regex },
+          { fullName: regex },
         ],
       }).select("_id");
       filter.$or = [

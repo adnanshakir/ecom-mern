@@ -117,14 +117,14 @@ Unauthenticated storefront calls (including the ticker) use `services/storefront
 
 ## Authentication
 - **Admin:** login returns an access token in the body and a refresh token in an httpOnly cookie. `createAuthApi` refreshes on 401 and retries.
-- **Customer:** Better Auth, cookie-based session. `customerAxios.js` clears local auth state on 401.
+- **Customer:** Better Auth, cookie-based session. The session and profile APIs expose the same verified phone and saved profile contract. The profile ID owns commerce records, and saved address edits never change the account phone. `customerAxios.js` clears local auth state on 401.
 
 ## API
 Next.js rewrites `/api/:path*` to the backend (`https://ecom-mern-c5wz.onrender.com/api/:path*`) so cookies stay same-origin.
 
 ## Orders and shipping
 
-- Customer history and tracking use `/account/orders` and `/account/orders/[id]`. Legacy order links redirect directly to these routes. The detail request includes the saved shipment snapshot. Refresh tracking explicitly contacts the shipping endpoint when an AWB exists.
+- Customer history and tracking use `/account/orders` and `/account/orders/[id]`. Legacy storefront order URLs return 404. The detail request includes the saved shipment snapshot. Refresh tracking explicitly contacts the shipping endpoint when an AWB exists.
 - `/admin/orders` retains the filters and paginated table. Each order links to `/admin/orders/[id]`, where permitted admins can book, synchronize and cancel shipments or cancel eligible orders. The existing `/admin/orders/[id]/invoice` route downloads the shipment invoice.
 - The carrier lifecycle sets order fulfilment. Admins can mark an eligible unbooked order packed. COD payment remains pending through delivery until it is settled separately.
 - Order summaries use the saved product discount, shipping and COD surcharge when available. Historical orders use their saved amounts. A combined COD shipping quote is displayed as such.

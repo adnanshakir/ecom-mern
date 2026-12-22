@@ -6,7 +6,7 @@ import { makeStore } from "@/redux/store";
 import { injectStore } from "@/services/admin/axios";
 import { injectCustomerStore } from "@/services/storefront/customerAxios";
 import { restoreCustomerSession } from "@/redux/slices/customerAuthSlice";
-import { fetchCart, loadGuestCart } from "@/redux/slices/cartSlice";
+import { fetchCart, loadGuestCart, selectDeliveryAddress } from "@/redux/slices/cartSlice";
 import { fetchWishlist, loadGuestWishlist } from "@/redux/slices/wishlistSlice";
 
 export default function StoreProvider({ children }) {
@@ -51,13 +51,16 @@ export default function StoreProvider({ children }) {
       }
     };
 
-    let previousStatus = store.getState().customerAuth.status;
+    let previousCustomer = store.getState().customerAuth.user?.id;
     const unsubscribe = store.subscribe(() => {
-      const status = store.getState().customerAuth.status;
-      if (status === previousStatus) return;
-      const wasAuthenticated = previousStatus === "authenticated";
-      previousStatus = status;
-      if (wasAuthenticated && status === "unauthenticated") {
+      const { user, status } = store.getState().customerAuth;
+      if (user?.id === previousCustomer) return;
+      previousCustomer = user?.id;
+      if (user)
+        store.dispatch(
+          selectDeliveryAddress(sessionStorage.getItem("delivery-address:" + user.id))
+        );
+      else if (status === "unauthenticated") {
         store.dispatch(loadGuestCart());
         store.dispatch(loadGuestWishlist());
       }
