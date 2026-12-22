@@ -1,26 +1,22 @@
 "use client";
 
-import { detailSeparator } from "@/lib/formatCurrency";
-
 import { useRef, useState } from "react";
-import { Copy, MoreHorizontal } from "lucide-react";
+import { ClipboardList, FileText, RefreshCw, Tag } from "lucide-react";
 import api from "@/services/admin/axios";
 import { downloadDocument } from "@/services/shippingDocuments";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { ConfirmOrderAction } from "@/components/orders/ConfirmOrderAction";
 import {
-  DeliveryProgress,
   OrderSection,
-  TrackingHistory,
+  PurchasedItem,
   orderDate,
   statusLabel,
 } from "@/components/orders/OrderSections";
+import { CarrierEvents, DeliveryTimeline } from "@/components/orders/DeliveryTimeline";
+import { CopyAwb, ShipmentAwb, ShipmentIconButton } from "@/components/orders/ShipmentActions";
+import { hasShipmentDocuments, terminalShipment } from "@/lib/deliveryTimeline.mjs";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { ChevronDown } from "lucide-react";
 
 const mockLabels = {
   pickup_scheduled: "Schedule pickup",
@@ -30,19 +26,40 @@ const mockLabels = {
   delivered: "Simulate delivery",
 };
 
+const documents = [
+  ["label", "Download shipping label", Tag],
+  ["invoice", "Download invoice", FileText],
+  ["manifest", "Download manifest", ClipboardList],
+];
+
+function PickupLocation({ pickup }) {
+  if (!pickup) return <p className="text-muted-foreground">Pickup address unavailable</p>;
+  return (
+    <address className="min-w-0 break-words not-italic text-muted-foreground">
+      <p className="font-medium text-foreground">{pickup.name || "Pickup warehouse"}</p>
+      {pickup.address && <p>{pickup.address}</p>}
+      <p>{[pickup.city, pickup.state, pickup.pincode].filter(Boolean).join(", ")}</p>
+      {(pickup.contactName || pickup.phone || pickup.email) && (
+        <p>{[pickup.contactName, pickup.phone, pickup.email].filter(Boolean).join(" · ")}</p>
+      )}
+    </address>
+  );
+}
+
 export function ShippingActions({ order, allowed, reload }) {
   const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const [operations, setOperations] = useState({});
+  const inProgress = useRef(new Set());
   const { shipment, payment } = order;
   const bookingStage = ["placed", "packed"].includes(order.orderStatus);
   const beforePickup = ["created", "pickup_scheduled"].includes(shipment?.status);
-  const awaitingBooking = !shipment || shipment.status === "failed";
+  const awaitingBooking = !shipment || ["failed", "cancelled"].includes(shipment.status);
   const canBook =
     allowed &&
     awaitingBooking &&
     bookingStage &&
     !order.shippingBookingActive &&
+    !order.shippingCancellationRequested &&
     order.stockDeducted &&
     !order.stockRestored &&
     !order.fulfillmentRecoveryNeeded &&
@@ -55,167 +72,153 @@ export function ShippingActions({ order, allowed, reload }) {
         payment.razorpayPaymentId &&
         (order.shipmentSetup?.mode !== "production" || payment.gatewayMode === "live"));
   const canCancelOrder = allowed && order.cancellationEligible;
-  const hasDocuments = shipment?.awb && shipment.status !== "cancelled";
-  const parcel = order.shippingPackage;
+  const canCancelShipment = allowed && beforePickup && !shipment.cancellationPending;
+  const canRecoverAwb = allowed && shipment?.status === "processing" && !shipment.awb;
+  const hasDocuments = allowed && hasShipmentDocuments(shipment);
+  const canSync =
+    allowed &&
+    shipment?.awb &&
+    (!terminalShipment(shipment.status) || shipment.cancellationPending);
+  const parcel = shipment?.package || order.shippingPackage;
+  const courier = shipment?.courier || order.shippingOption?.courier;
+  const busy = Object.values(operations).includes("update");
   const base = "/shipping/" + order._id;
 
-  async function run(action) {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
+  async function run(action, isDocument = false) {
+    const key = isDocument ? action : "update";
+    if (inProgress.current.has(key)) return;
+    inProgress.current.add(key);
+    setOperations((current) => ({ ...current, [action]: isDocument ? "download" : "update" }));
     setMessage("");
-    const reloadOrder = [
-      "create",
-      "advance",
-      "sync",
-      "awb",
-      "cancel",
-      "cancelOrder",
-      "pack",
-    ].includes(action);
     try {
-      if (["label", "invoice", "manifest"].includes(action)) {
-        await downloadDocument(api, order._id, action);
-      } else if (action === "copy") {
-        await navigator.clipboard.writeText(shipment.awb);
-        setMessage("AWB copied");
-      } else if (action === "create") {
-        await api.post("/shipping/create", { orderId: order._id });
-      } else if (action === "warehouses") {
-        const { data } = await api.get("/shipping/warehouses");
-        setMessage(
-          data.data
-            .map((warehouse) => warehouse.name + detailSeparator + warehouse.pincode)
-            .join(", ") || "No pickup locations available"
-        );
-      } else if (action === "advance") {
+      if (isDocument) await downloadDocument(api, order._id, action);
+      else if (action === "create") await api.post("/shipping/create", { orderId: order._id });
+      else if (action === "advance")
         await api.patch("/shipping/mock/" + order._id + "/status", {
           status: shipment.nextMockStatus,
         });
-      } else if (action === "cancelOrder") {
-        await api.post("/orders/" + order._id + "/cancel");
-      } else if (action === "pack") {
+      else if (action === "cancelOrder") await api.post("/orders/" + order._id + "/cancel");
+      else if (action === "pack")
         await api.patch("/orders/" + order._id + "/status", { orderStatus: "packed" });
-      } else if (action === "details" || action === "awb") {
-        const { data } = await api.get(base + "/" + action);
-        const details = data.data;
-        setMessage(
-          [
-            details.courier,
-            details.awb,
-            details.providerStatus,
-            details.estimatedDelivery,
-            details.billedCarrierCostPaise != null &&
-              "Carrier billed INR " + (details.billedCarrierCostPaise / 100).toFixed(2),
-          ]
-            .filter(Boolean)
-            .join(detailSeparator)
-        );
-      } else {
+      else if (action === "awb") await api.get(base + "/awb");
+      else {
         const { data } = await api.post(base + "/" + action);
         if (data.data.stale)
           setMessage("Carrier tracking is unavailable. Showing the last update.");
         else if (data.data.cancellationPending)
           setMessage("Awaiting carrier cancellation confirmation.");
+        else if (action === "sync") setMessage("Shipment synchronized.");
       }
     } catch (error) {
       setMessage(error.response?.data?.message || "Shipping operation unavailable");
     } finally {
-      if (reloadOrder) await reload();
-      lock.current = false;
-      setBusy(false);
+      try {
+        if (!isDocument) await reload();
+      } finally {
+        inProgress.current.delete(key);
+        setOperations((current) => ({ ...current, [action]: null }));
+      }
     }
   }
 
   return (
     <>
-      <OrderSection title="Shipment">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <p className="font-medium">
-            {shipment ? statusLabel(shipment.status) : "Awaiting booking"}
-          </p>
+      <OrderSection
+        title="Order fulfilment"
+        actions={
+          (hasDocuments || canSync) && (
+            <div className="flex flex-wrap gap-1.5" aria-label="Shipment actions" role="group">
+              {hasDocuments &&
+                documents.map(([action, label, Icon]) => (
+                  <ShipmentIconButton
+                    key={action}
+                    label={label}
+                    icon={Icon}
+                    busy={Boolean(operations[action])}
+                    disabled={busy}
+                    onClick={() => run(action, true)}
+                  />
+                ))}
+              {hasDocuments && <CopyAwb key={shipment.awb} awb={shipment.awb} />}
+              {canSync && (
+                <ShipmentIconButton
+                  label="Synchronize shipment"
+                  icon={RefreshCw}
+                  busy={Boolean(operations.sync)}
+                  disabled={busy}
+                  onClick={() => run("sync")}
+                />
+              )}
+            </div>
+          )
+        }
+      >
+        <div className="grid gap-3 sm:grid-cols-2">
+          <section className="grid min-w-0 content-start gap-1">
+            <h3 className="font-medium">Shipment</h3>
+            <p className="text-muted-foreground">
+              {shipment ? statusLabel(shipment.status) : "Awaiting booking"}
+            </p>
+            {courier && (
+              <p>
+                <span className="text-muted-foreground">Courier</span> {courier}
+              </p>
+            )}
+            {shipment?.awb && <ShipmentAwb awb={shipment.awb} copy={false} />}
+            {parcel && (
+              <p>
+                <span className="text-muted-foreground">Package</span> {parcel.weightKg} kg ·{" "}
+                {parcel.lengthCm} × {parcel.widthCm} × {parcel.heightCm} cm
+              </p>
+            )}
+          </section>
           {allowed && (
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button size="sm" variant="outline" />} disabled={busy}>
-                <MoreHorizontal /> Shipment options
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => run("warehouses")}>
-                  Pickup locations
-                </DropdownMenuItem>
-                {shipment?.awb && (
-                  <DropdownMenuItem onClick={() => run("details")}>
-                    Carrier details
-                  </DropdownMenuItem>
-                )}
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <section className="grid min-w-0 content-start gap-1">
+              <h3 className="font-medium">Pickup location</h3>
+              <PickupLocation pickup={order.shipmentSetup?.pickupLocation} />
+            </section>
           )}
         </div>
-        {shipment?.awb ? (
-          <dl className="grid gap-1 text-muted-foreground">
-            <div className="flex flex-wrap items-center gap-x-2">
-              <dt>Courier</dt>
-              <dd className="text-foreground">{shipment.courier}</dd>
-            </div>
-            <div className="flex flex-wrap items-center gap-x-2">
-              <dt>AWB</dt>
-              <dd className="break-all font-mono text-foreground">{shipment.awb}</dd>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Copy AWB"
-                disabled={busy}
-                onClick={() => run("copy")}
-              >
-                <Copy />
-              </Button>
-            </div>
-            {shipment.bookedAt && (
-              <div className="flex flex-wrap gap-x-2">
-                <dt>Booked</dt>
-                <dd className="text-foreground">{orderDate(shipment.bookedAt)}</dd>
-              </div>
-            )}
-          </dl>
-        ) : (
-          <dl className="grid gap-1 text-muted-foreground">
-            {allowed && (
-              <div className="flex flex-wrap gap-x-2">
-                <dt>Pickup location</dt>
-                <dd className="text-foreground">{order.shipmentSetup?.pickupId}</dd>
-              </div>
-            )}
-            <div className="flex flex-wrap gap-x-2">
-              <dt>Courier</dt>
-              <dd className="text-foreground">
-                {order.shippingOption?.courier || "Selected at booking"}
-              </dd>
-            </div>
-            {parcel && (
-              <div className="flex flex-wrap gap-x-2">
-                <dt>Package</dt>
-                <dd className="text-foreground">
-                  {parcel.weightKg} kg · {parcel.lengthCm} × {parcel.widthCm} × {parcel.heightCm} cm
-                </dd>
-              </div>
-            )}
-            {allowed && awaitingBooking && (
-              <div className="flex flex-wrap gap-x-2">
-                <dt>Eligibility</dt>
-                <dd className="text-foreground">
-                  {canBook ? "Ready to book" : "Booking unavailable"}
-                </dd>
-              </div>
-            )}
-          </dl>
+        <section className="grid gap-3 border-t pt-3">
+          <h3 className="font-medium">Delivery progress</h3>
+          <DeliveryTimeline order={order} shipment={shipment} />
+        </section>
+        {shipment?.previousBookings?.length > 0 && (
+          <Collapsible className="border-t pt-2">
+            <CollapsibleTrigger
+              render={<Button variant="ghost" size="sm" />}
+              className="group min-h-11 px-2 text-muted-foreground"
+            >
+              Previous bookings{" "}
+              <ChevronDown aria-hidden className="group-data-panel-open:rotate-180" />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="grid gap-3 divide-y">
+              {shipment.previousBookings.map((booking) => (
+                <div key={booking.awb} className="grid gap-1 pb-2">
+                  <p className="font-medium">{booking.courier || "Carrier booking"}</p>
+                  <p className="text-muted-foreground">
+                    Cancelled {orderDate(booking.cancelledAt)}
+                  </p>
+                  {booking.awb && <ShipmentAwb awb={booking.awb} copy={false} />}
+                  <CarrierEvents history={booking.history} />
+                </div>
+              ))}
+            </CollapsibleContent>
+          </Collapsible>
         )}
-        <DeliveryProgress order={order} shipment={shipment} />
-        {allowed && (
+        <section className="grid gap-3 border-t pt-3">
+          <h3 className="font-medium">Ordered products</h3>
+          <ul className="divide-y">
+            {order.items.map((item, index) => (
+              <PurchasedItem key={index} item={item} />
+            ))}
+          </ul>
+        </section>
+        {(canBook || canCancelShipment || canCancelOrder || canRecoverAwb) && (
           <div className="flex flex-wrap gap-2 border-t pt-3">
             {canBook && (
               <Button disabled={busy} onClick={() => run("create")}>
-                Book shipment
+                {shipment?.status === "cancelled" ? "Rebook shipment" : "Book shipment"}
               </Button>
             )}
             {canBook && order.orderStatus === "placed" && (
@@ -223,57 +226,12 @@ export function ShippingActions({ order, allowed, reload }) {
                 Mark packed
               </Button>
             )}
-            {shipment?.status === "processing" && !shipment.awb && (
+            {canRecoverAwb && (
               <Button disabled={busy} onClick={() => run("awb")}>
                 Find assigned AWB
               </Button>
             )}
-            {shipment?.awb && shipment.status !== "cancelled" && (
-              <Button variant="outline" disabled={busy} onClick={() => run("sync")}>
-                Sync shipment
-              </Button>
-            )}
-          </div>
-        )}
-        {message && (
-          <p role="status" className="break-all text-muted-foreground">
-            {message}
-          </p>
-        )}
-      </OrderSection>
-      <TrackingHistory shipment={shipment} />
-      {allowed && shipment?.mockControls && shipment.nextMockStatus && (
-        <OrderSection title="Mock shipment controls">
-          <p className="text-muted-foreground">Current status · {statusLabel(shipment.status)}</p>
-          <Button
-            className="w-fit"
-            variant="outline"
-            disabled={busy}
-            onClick={() => run("advance")}
-          >
-            {mockLabels[shipment.nextMockStatus]}
-          </Button>
-        </OrderSection>
-      )}
-      {allowed && hasDocuments && (
-        <OrderSection title="Documents">
-          <div className="flex flex-wrap gap-2">
-            {[
-              ["label", "Shipping label"],
-              ["invoice", "Invoice"],
-              ["manifest", "Manifest"],
-            ].map(([kind, title]) => (
-              <Button key={kind} variant="outline" disabled={busy} onClick={() => run(kind)}>
-                {title}
-              </Button>
-            ))}
-          </div>
-        </OrderSection>
-      )}
-      {allowed && ((beforePickup && !shipment.cancellationPending) || canCancelOrder) && (
-        <OrderSection title="Cancellation">
-          <div className="flex flex-wrap gap-2">
-            {beforePickup && !shipment.cancellationPending && (
+            {canCancelShipment && (
               <ConfirmOrderAction
                 title="Cancel shipment"
                 disabled={busy}
@@ -296,6 +254,24 @@ export function ShippingActions({ order, allowed, reload }) {
               />
             )}
           </div>
+        )}
+        {message && (
+          <p role="status" className="break-words text-muted-foreground">
+            {message}
+          </p>
+        )}
+      </OrderSection>
+      {allowed && shipment?.mockControls && shipment.nextMockStatus && (
+        <OrderSection title="Mock shipment controls">
+          <Button
+            className="w-fit"
+            variant="outline"
+            size="sm"
+            disabled={busy}
+            onClick={() => run("advance")}
+          >
+            {mockLabels[shipment.nextMockStatus]}
+          </Button>
         </OrderSection>
       )}
     </>

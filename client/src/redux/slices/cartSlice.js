@@ -182,7 +182,7 @@ const cartSlice = createSlice({
     builder
       .addCase(clearAuth, () => initialState)
       .addCase(clearCustomerAuth, () => initialState)
-      .addCase(customerSignOut.pending, () => initialState)
+      .addCase(customerSignOut.fulfilled, () => initialState)
       .addCase(loadGuestCart.pending, (state, action) => {
         state.guestRequest = action.meta.requestId;
         state.status = "loading";

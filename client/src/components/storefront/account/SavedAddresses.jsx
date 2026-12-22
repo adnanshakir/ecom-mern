@@ -30,12 +30,11 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false })
     }
   }
 
-  async function save(address, name) {
+  async function save(address) {
     const updated = await update({
       addresses: address._id
         ? saved.map((entry) => (entry._id === address._id ? address : entry))
         : [...saved, { ...address, isDefault: saved.length === 0 }],
-      ...(name && { name }),
     });
     if (!updated) return;
     if (checkout) selectAddress(address._id || updated.addresses.at(-1)?._id);
@@ -142,7 +141,6 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false })
           key={(editing._id ?? "new") + ":" + user.addressVersion}
           user={user}
           address={editedAddress ?? undefined}
-          canSaveName={checkout}
           onSave={save}
           onCancel={() => setEditing(null)}
         />

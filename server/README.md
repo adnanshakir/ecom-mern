@@ -1,5 +1,11 @@
 # Fibio E-Commerce Backend API Documentation
 
+## Scheduled shipment tracking
+
+Set `SHIPPING_SYNC_ENABLED=true` on the long-running backend process that starts `server.js` to persist carrier updates for active shipments. Set `SHIPPING_SYNC_INTERVAL_MINUTES` to control the time between attempts for each shipment. It defaults to 30 minutes. The backend checks immediately on startup and every minute thereafter and claims up to ten due shipments per tick.
+
+Customers see the persisted tracking state in their orders. Admin users can also synchronize an active shipment manually. Monitor delayed tracking updates and bookings awaiting carrier cancellation confirmation after deployment.
+
 A high-performance, enterprise-grade Node.js & Express REST API built with MongoDB (Mongoose) powering the Fibio wholesale e-commerce storefront and admin dashboard.
 
 ---

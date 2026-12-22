@@ -124,9 +124,9 @@ Next.js rewrites `/api/:path*` to the backend (`https://ecom-mern-c5wz.onrender.
 
 ## Orders and shipping
 
-- Customer history and tracking use `/account/orders` and `/account/orders/[id]`. Legacy storefront order URLs return 404. The detail request includes the saved shipment snapshot. Refresh tracking explicitly contacts the shipping endpoint when an AWB exists.
+- Customer history and tracking use `/account/orders` and `/account/orders/[id]`. Legacy storefront order URLs return 404. The detail request includes the saved shipment snapshot. Active orders refresh that snapshot when the browser regains focus after a minute. The backend shipping scheduler and admin sync persist carrier updates.
 - `/admin/orders` retains the filters and paginated table. Each order links to `/admin/orders/[id]`, where permitted admins can book, synchronize and cancel shipments or cancel eligible orders. The existing `/admin/orders/[id]/invoice` route downloads the shipment invoice.
-- The carrier lifecycle sets order fulfilment. Admins can mark an eligible unbooked order packed. COD payment remains pending through delivery until it is settled separately.
+- The carrier lifecycle sets order fulfilment. Admins can mark an eligible unbooked order packed and rebook after a confirmed shipment-only cancellation. Delivered COD orders show collection confirmation pending while payment remains pending. Courier remittance is a separate financial state.
 - Order summaries use the saved product discount, shipping and COD surcharge when available. Historical orders use their saved amounts. A combined COD shipping quote is displayed as such.
 
 ## Notifications

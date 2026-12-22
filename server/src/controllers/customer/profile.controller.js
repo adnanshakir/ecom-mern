@@ -1,5 +1,5 @@
 import ApiError from "../../utils/apiError.js";
-import { customerView } from "../../services/customerIdentity.js";
+import { customerDisplayName, customerView } from "../../services/customerIdentity.js";
 import {
   deliveryAddressSchema,
   profileUpdateSchema,
@@ -99,6 +99,9 @@ export const updateCustomerProfile = async (req, res, next) => {
       if (updated.filter((entry) => entry.isDefault).length > 1)
         throw new ApiError(400, "Select one default address");
       if (updated.length && !updated.some((entry) => entry.isDefault)) updated[0].isDefault = true;
+      const firstNewAddress = updated.find((entry) => !entry._id);
+      if (firstNewAddress && !customerDisplayName(req.customer, profile))
+        profile.fullName = firstNewAddress.fullName;
       profile.addresses = updated;
     }
     if (profile.isModified()) await profile.save();

@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import Link from "next/link";
-import { ArrowLeft, Download, RefreshCw } from "lucide-react";
+import { ArrowLeft, Download, PackageSearch } from "lucide-react";
 import { loadRazorpay } from "@/services/storefront/razorpay";
 import { verifyPaymentRequest } from "@/services/storefront/payments";
 import api from "@/services/storefront/customerAxios";
@@ -13,32 +13,60 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ConfirmOrderAction } from "@/components/orders/ConfirmOrderAction";
 import {
   DeliveryAddress,
-  DeliveryProgress,
   OrderSection,
   OrderStatus,
   PaymentSummary,
   PurchasedItem,
-  TrackingHistory,
   orderDate,
-  statusLabel,
 } from "@/components/orders/OrderSections";
+import { DeliveryTimeline } from "@/components/orders/DeliveryTimeline";
+import { ShipmentAwb } from "@/components/orders/ShipmentActions";
+import { hasShipmentDocuments, terminalShipment } from "@/lib/deliveryTimeline.mjs";
 import { useOrderResource } from "@/hooks/shared/useOrderResource";
 
 export function OrderDetail({ id }) {
   const owner = useSelector((state) => state.customerAuth.user?.id);
   const ready = useSelector((state) => state.customerAuth.authReady);
+  const epoch = useSelector((state) => state.customerAuth.authEpoch);
+  const signingOut = useSelector((state) => state.customerAuth.status === "signingOut");
   const base = "/customers/payments/orders/" + id;
   const load = useCallback(() => api.get(base).then(({ data }) => data.data), [base]);
   const {
     data: order,
     error,
     reload,
-  } = useOrderResource(owner && "customer-order:" + owner + ":" + id, load);
+  } = useOrderResource(
+    !signingOut && owner && "customer-order:" + owner + ":" + epoch + ":" + id,
+    load
+  );
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const lock = useRef(false);
+  const shipment = order?.shipment;
+  const active =
+    order &&
+    !["delivered", "cancelled"].includes(order.orderStatus) &&
+    ((Boolean(shipment?.awb) && !terminalShipment(shipment.status)) ||
+      order.orderStatus === "packed" ||
+      Boolean(order.codConfirmedAt) ||
+      order.payment?.status === "paid");
+  useEffect(() => {
+    if (!active) return;
+    let refreshedAt = Date.now();
+    const refresh = () => {
+      if (document.visibilityState !== "visible" || Date.now() - refreshedAt < 60_000) return;
+      refreshedAt = Date.now();
+      reload();
+    };
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [active, owner, epoch, id, reload]);
 
-  if (ready && !owner) {
+  if ((ready && !owner) || error?.response?.status === 401) {
     return (
       <section className="mx-auto max-w-5xl px-4 py-8">
         <Button asChild>
@@ -49,6 +77,24 @@ export function OrderDetail({ id }) {
       </section>
     );
   }
+  if (error?.response?.status === 404)
+    return (
+      <section className="mx-auto grid min-h-80 max-w-lg content-center justify-items-center gap-3 px-4 py-10 text-center">
+        <PackageSearch aria-hidden className="size-8 text-muted-foreground" />
+        <h1 className="text-xl font-semibold">Order not found</h1>
+        <p className="text-sm text-muted-foreground">
+          We couldn’t find this order in your account.
+        </p>
+        <div className="mt-2 flex flex-wrap justify-center gap-2">
+          <Button asChild>
+            <Link href="/account/orders">View my orders</Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link href="/">Continue shopping</Link>
+          </Button>
+        </div>
+      </section>
+    );
   if (error || !order)
     return (
       <section className="mx-auto grid max-w-5xl gap-4 px-4 py-8">
@@ -60,8 +106,8 @@ export function OrderDetail({ id }) {
         </Link>
         {error ? (
           <div role="alert">
-            <p className="mb-3">Order unavailable.</p>
-            <Button onClick={reload}>Try again</Button>
+            <p className="mb-3">We couldn’t load your order right now.</p>
+            <Button onClick={reload}>Retry</Button>
           </div>
         ) : (
           <>
@@ -72,9 +118,19 @@ export function OrderDetail({ id }) {
       </section>
     );
 
-  const { shipment } = order;
   const cod = order.payment.method === "cod";
-  const hasTracking = Boolean(shipment?.awb && shipment.status !== "cancelled");
+  const hasTracking = hasShipmentDocuments(shipment);
+  const estimate =
+    !["cancelled", "delivered"].includes(order.orderStatus) && shipment?.status !== "cancelled"
+      ? [shipment?.estimatedDelivery, order.shippingOption?.estimatedDelivery]
+          .find(
+            (value) =>
+              typeof value === "string" &&
+              value.trim() &&
+              !/^(?:n\/?a|unknown|pending|not available|0(?: days?)?)$/i.test(value.trim())
+          )
+          ?.trim()
+      : null;
   const retryable =
     !cod &&
     ["failed", "pending"].includes(order.payment.status) &&
@@ -88,11 +144,6 @@ export function OrderDetail({ id }) {
     setMessage("");
     try {
       if (kind === "invoice") await downloadDocument(api, id, "invoice");
-      if (kind === "tracking") {
-        const { data } = await api.get("/shipping/" + id + "/track");
-        if (data.data.stale)
-          setMessage("The carrier is unavailable. Showing the last tracking update.");
-      }
       if (kind === "cancel") await api.post(base + "/cancel");
     } catch (actionError) {
       setMessage(actionError.response?.data?.message || "Action unavailable");
@@ -157,7 +208,7 @@ export function OrderDetail({ id }) {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="break-all text-xl font-semibold">{order.orderNumber}</h1>
-            <OrderStatus order={order} />
+            {order.orderStatus !== "delivered" && <OrderStatus order={order} />}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">{orderDate(order.createdAt)}</p>
         </div>
@@ -168,14 +219,9 @@ export function OrderDetail({ id }) {
             </Button>
           )}
           {hasTracking && (
-            <>
-              <Button variant="outline" disabled={busy} onClick={() => action("tracking")}>
-                <RefreshCw /> Refresh tracking
-              </Button>
-              <Button variant="outline" disabled={busy} onClick={() => action("invoice")}>
-                <Download /> Download invoice
-              </Button>
-            </>
+            <Button variant="outline" disabled={busy} onClick={() => action("invoice")}>
+              <Download /> Download invoice
+            </Button>
           )}
           {cancellable && (
             <ConfirmOrderAction
@@ -203,10 +249,7 @@ export function OrderDetail({ id }) {
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="grid min-w-0 gap-4">
           <OrderSection title="Delivery progress">
-            <DeliveryProgress order={order} shipment={shipment} />
-            {hasTracking && (
-              <p className="text-xs text-muted-foreground">{statusLabel(shipment.status)}</p>
-            )}
+            <DeliveryTimeline order={order} shipment={shipment} />
           </OrderSection>
           <OrderSection title="Purchased items">
             <ul className="divide-y">
@@ -215,30 +258,21 @@ export function OrderDetail({ id }) {
               ))}
             </ul>
           </OrderSection>
-          <TrackingHistory shipment={shipment} />
         </div>
         <div className="grid min-w-0 gap-4">
           <OrderSection title="Delivery information">
             <DeliveryAddress address={order.shippingAddress} />
             {hasTracking && (
-              <dl className="grid gap-1 break-all">
-                <div>
-                  <dt className="inline text-muted-foreground">Courier </dt>
-                  <dd className="inline">{shipment.courier}</dd>
-                </div>
-                <div>
-                  <dt className="inline text-muted-foreground">AWB </dt>
-                  <dd className="inline">{shipment.awb}</dd>
-                </div>
-              </dl>
+              <>
+                {shipment.courier && (
+                  <p>
+                    <span className="text-muted-foreground">Courier</span> {shipment.courier}
+                  </p>
+                )}
+                <ShipmentAwb key={shipment.awb} awb={shipment.awb} />
+              </>
             )}
-            {order.orderStatus !== "cancelled" &&
-              (shipment?.estimatedDelivery || order.shippingOption?.estimatedDelivery) && (
-                <p className="text-muted-foreground">
-                  Estimated delivery ·{" "}
-                  {shipment?.estimatedDelivery || order.shippingOption.estimatedDelivery}
-                </p>
-              )}
+            {estimate && <p className="text-muted-foreground">Estimated delivery · {estimate}</p>}
           </OrderSection>
           <PaymentSummary order={order} />
         </div>

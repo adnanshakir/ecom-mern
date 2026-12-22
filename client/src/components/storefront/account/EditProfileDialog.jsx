@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useCustomerProfile } from "@/hooks/storefront/useCustomerProfile";
+import { validPersonName } from "@/lib/customerAddress.mjs";
 
 export function EditProfileDialog({ user, onClose }) {
   const { update } = useCustomerProfile();
@@ -22,6 +23,10 @@ export function EditProfileDialog({ user, onClose }) {
           onSubmit={async (event) => {
             event.preventDefault();
             if (busy) return;
+            if (name !== user.name && !validPersonName(name)) {
+              setErrors({ name: "Enter a valid full name" });
+              return;
+            }
             setBusy(true);
             setErrors({});
             setMessage("");
@@ -45,9 +50,18 @@ export function EditProfileDialog({ user, onClose }) {
               value={name}
               maxLength={120}
               aria-invalid={Boolean(errors.name)}
-              onChange={(e) => setName(e.target.value)}
+              aria-describedby={errors.name ? "profile-name-error" : undefined}
+              onChange={(e) => {
+                setName(e.target.value);
+                if (errors.name && validPersonName(e.target.value))
+                  setErrors((current) => ({ ...current, name: undefined }));
+              }}
             />
-            {errors.name && <p className="text-xs text-destructive">{errors.name}</p>}
+            {errors.name && (
+              <p id="profile-name-error" className="text-xs text-destructive">
+                {errors.name}
+              </p>
+            )}
           </div>
           <div className="grid gap-1">
             <label className="text-sm" htmlFor="profile-email">
@@ -59,9 +73,17 @@ export function EditProfileDialog({ user, onClose }) {
               maxLength={254}
               value={email}
               aria-invalid={Boolean(errors.email)}
-              onChange={(e) => setEmail(e.target.value)}
+              aria-describedby={errors.email ? "profile-email-error" : undefined}
+              onChange={(e) => {
+                setEmail(e.target.value);
+                if (errors.email) setErrors((current) => ({ ...current, email: undefined }));
+              }}
             />
-            {errors.email && <p className="text-xs text-destructive">{errors.email}</p>}
+            {errors.email && (
+              <p id="profile-email-error" className="text-xs text-destructive">
+                {errors.email}
+              </p>
+            )}
           </div>
           {message && (
             <p role="alert" className="text-sm text-destructive">

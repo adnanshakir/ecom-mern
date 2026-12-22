@@ -23,11 +23,16 @@ const loadOrders = () => getCustomerOrdersRequest().then(({ data }) => data.data
 export function OrdersView() {
   const ready = useSelector((state) => state.customerAuth.authReady);
   const customerId = useSelector((state) => state.customerAuth.user?.id);
+  const epoch = useSelector((state) => state.customerAuth.authEpoch);
+  const signingOut = useSelector((state) => state.customerAuth.status === "signingOut");
   const {
     data: orders,
     error,
     reload,
-  } = useOrderResource(customerId && "customer-orders:" + customerId, loadOrders);
+  } = useOrderResource(
+    !signingOut && customerId && "customer-orders:" + customerId + ":" + epoch,
+    loadOrders
+  );
   return (
     <section className="mx-auto grid w-full max-w-5xl gap-5 px-4 py-8 sm:px-6">
       <h1 className="text-xl font-semibold">Your orders</h1>

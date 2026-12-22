@@ -1,11 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { useSelector, useDispatch } from "react-redux";
-import { useRouter } from "next/navigation";
+import { useSelector } from "react-redux";
 import Link from "next/link";
-import { customerSignOut } from "@/redux/slices/customerAuthSlice";
-import { useCustomerProfile } from "@/hooks/storefront/useCustomerProfile";
+import { useCustomerLogout } from "@/hooks/storefront/useCustomerLogout";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProfileHeader } from "./ProfileHeader";
@@ -13,16 +11,14 @@ import { EditProfileDialog } from "./EditProfileDialog";
 import { SavedAddresses } from "./SavedAddresses";
 
 export function ProfileView() {
-  const dispatch = useDispatch();
-  const router = useRouter();
+  const logout = useCustomerLogout();
   const { user, authReady, status } = useSelector((state) => state.customerAuth);
   const [editing, setEditing] = useState(false);
-  const { selectAddress } = useCustomerProfile();
   const displayName = user?.name || "My Account";
 
   return (
     <section className="mx-auto grid max-w-4xl gap-5 px-4 py-8 sm:px-6">
-      {!authReady || status === "loading" ? (
+      {!authReady || ["loading", "signingOut"].includes(status) ? (
         <>
           <Skeleton className="h-24" />
           <Skeleton className="h-44" />
@@ -33,15 +29,7 @@ export function ProfileView() {
         </Button>
       ) : (
         <>
-          <ProfileHeader
-            displayName={displayName}
-            phone={user.phoneNumber}
-            onLogout={async () => {
-              selectAddress(null);
-              await dispatch(customerSignOut());
-              router.push("/");
-            }}
-          />
+          <ProfileHeader displayName={displayName} phone={user.phoneNumber} onLogout={logout} />
           <section className="rounded-xl border bg-card p-5">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold">Personal information</h2>

@@ -37,6 +37,82 @@ async function loginWithPhone(phoneNumber) {
 }
 
 describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
+  const recipient = {
+    type: "work",
+    fullName: "ज़ोया",
+    phone: "+91 87654-32100",
+    line1: "Row 4 / Flat 27, Bldg. (East) #12",
+    city: "Bengaluru",
+    state: "karnataka",
+    postalCode: "560001",
+  };
+
+  it("initializes an unnamed account only on a successful new address and preserves the verified phone", async () => {
+    const { cookies } = await loginWithPhone("+919876543210");
+    const update = (addresses) =>
+      request(app).put("/api/customers/profile").set("Cookie", cookies).send({ addresses });
+    for (const [key, value] of [
+      ["fullName", "Recipient 2"],
+      ["fullName", "' - ."],
+      ["city", "New 26723892"],
+      ["state", "geoi%$#%"],
+      ["line1", "# / (.*)"],
+      ["line1", "\tMarket Road"],
+      ["phone", "+91 87654321000"],
+      ["postalCode", "023456"],
+    ]) {
+      const invalid = await update([{ ...recipient, [key]: value }]);
+      expect(invalid.status).toBe(400);
+      expect(invalid.body.fields[key]).toBeTruthy();
+    }
+    expect((await CustomerProfile.findOne()).fullName).toBeUndefined();
+    const success = await update([recipient]);
+    expect(success.body.data).toMatchObject({
+      name: recipient.fullName,
+      phoneNumber: "+919876543210",
+      addresses: [{ state: "Karnataka", phone: "+918765432100", fullName: recipient.fullName }],
+    });
+    const [saved] = success.body.data.addresses;
+    const edited = await update([{ ...saved, fullName: "O’Neill-J.", state: "Orissa" }]);
+    expect(edited.body.data).toMatchObject({
+      name: recipient.fullName,
+      phoneNumber: "+919876543210",
+      addresses: [{ _id: saved._id, fullName: "O’Neill-J.", state: "Odisha" }],
+    });
+  });
+
+  it("protects the first profile name from competing address submissions and later recipients", async () => {
+    const { cookies } = await loginWithPhone("+919876543210");
+    const update = (body) =>
+      request(app).put("/api/customers/profile").set("Cookie", cookies).send(body);
+    const outcomes = await Promise.all([
+      update({ addresses: [recipient], addressVersion: 0 }),
+      update({ addresses: [{ ...recipient, fullName: "Second Recipient" }], addressVersion: 0 }),
+    ]);
+    expect(outcomes.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const saved = outcomes.find(({ status }) => status === 200).body.data;
+    const next = await update({
+      addresses: [...saved.addresses, { ...recipient, fullName: "Alternate Recipient" }],
+      addressVersion: saved.addressVersion,
+    });
+    expect(next.body.data.name).toBe(saved.name);
+    expect(next.body.data.addresses.at(-1).fullName).toBe("Alternate Recipient");
+  });
+
+  it("preserves a genuine historical authentication name when a delivery recipient differs", async () => {
+    const { cookies } = await loginWithPhone("+919876543210");
+    await mongoose.connection.db
+      .collection("customerUser")
+      .updateOne({ phoneNumber: "+919876543210" }, { $set: { name: "Historical Account Holder" } });
+    const response = await request(app)
+      .put("/api/customers/profile")
+      .set("Cookie", cookies)
+      .send({ addresses: [recipient] });
+    expect(response.status).toBe(200);
+    expect(response.body.data.name).toBe("Historical Account Holder");
+    expect((await CustomerProfile.findOne()).fullName).toBeUndefined();
+  });
+
   it("GET /api/customers/profile returns 401 when unauthenticated", async () => {
     const res = await request(app).get("/api/customers/profile");
     expect(res.status).toBe(401);

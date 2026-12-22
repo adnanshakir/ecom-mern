@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { addressDraft, mobileDigits, validateAddress } from "../src/lib/customerAddress.mjs";
+import {
+  addressDraft,
+  mobileDigits,
+  numericAddressInput,
+  validateAddress,
+} from "../src/lib/customerAddress.mjs";
+import { addressStates } from "../../server/src/utils/indianStates.js";
 import { detailSeparator, formatDiscount, formatPrice } from "../src/lib/formatCurrency.js";
 
 test("prefills verified account details only for a new recipient", () => {
@@ -26,10 +32,30 @@ test("validates mobile and pincode without accepting truncated invalid input", (
     city: "New Delhi",
     state: "Delhi",
   };
-  assert.deepEqual(validateAddress(valid).errors, {});
-  assert.equal(validateAddress(valid).address.line1, "Suite #2 / West");
+  assert.deepEqual(validateAddress(valid, addressStates).errors, {});
+  assert.equal(validateAddress(valid, addressStates).address.line1, "Suite #2 / West");
   for (const postalCode of ["012345", "1234567", "123.45", "+12345"])
-    assert.ok(validateAddress({ ...valid, postalCode }).errors.postalCode);
+    assert.ok(validateAddress({ ...valid, postalCode }, addressStates).errors.postalCode);
+  for (const [field, value] of [
+    ["fullName", "..."],
+    ["fullName", "O'Neill 3"],
+    ["fullName", "😊"],
+    ["city", "New 26723892"],
+    ["state", "geoi%$#%"],
+    ["line1", "/ -- #"],
+    ["line1", "Market\nRoad"],
+  ])
+    assert.ok(validateAddress({ ...valid, [field]: value }, addressStates).errors[field]);
+  assert.equal(
+    validateAddress({ ...valid, state: " Pondicherry " }, addressStates).address.state,
+    "Puducherry"
+  );
+  assert.equal(numericAddressInput("phone", "+91 98765-43210"), "9876543210");
+  assert.equal(numericAddressInput("phone", "+91 98765-432100"), null);
+  assert.equal(numericAddressInput("phone", "987654321a"), null);
+  assert.equal(numericAddressInput("postalCode", "999999"), "999999");
+  assert.equal(numericAddressInput("postalCode", "1234567"), null);
+  assert.equal(numericAddressInput("postalCode", "123.45"), null);
 });
 
 test("formats INR amounts, discounts, and visible separators", () => {

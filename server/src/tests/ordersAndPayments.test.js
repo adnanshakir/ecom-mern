@@ -14,6 +14,7 @@ import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
 import { mockProvider } from "../providers/shipping/mock.js";
 import { trackShipment } from "../services/shipping.js";
+import { syncDueShipments } from "../services/shippingScheduler.js";
 import Cart from "../models/customer/cart.model.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import { cleanupLegacyOrderIndexes } from "../config/db.js";
@@ -1550,6 +1551,7 @@ describe("Shipping and COD checkout", () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
   it("restores unbooked COD stock once under concurrent customer and admin cancellation", async () => {
+    global.fetch = jest.fn();
     await Cart.updateOne(
       { customer: customerProfile.id },
       { $pull: { items: { variant: variantB.id } } }
@@ -1572,8 +1574,10 @@ describe("Shipping and COD checkout", () => {
         .set("Cookie", customerCookies),
     ]);
     expect(results.map((result) => result.status)).toEqual([200, 200]);
+    expect(await Shipment.findById(id)).toBeNull();
     expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(1);
     expect((await ProductVariant.findById(variantA.id)).stock).toBe(10);
+    expect(global.fetch).not.toHaveBeenCalled();
   });
 
   it("reconciles duplicate and stale carrier scans through manual sync and the scheduler entry point", async () => {
@@ -1589,6 +1593,11 @@ describe("Shipping and COD checkout", () => {
       providerStatus: "In Transit",
       history: [event, event],
     });
+    await syncDueShipments();
+    expect((await Shipment.findById(id)).history).toHaveLength(2);
+    expect(carrier).toHaveBeenCalledTimes(1);
+    await syncDueShipments();
+    expect(carrier).toHaveBeenCalledTimes(1);
     expect((await admin("post", id + "/sync")).body.data.history).toHaveLength(2);
     expect((await Order.findById(id)).orderStatus).toBe("shipped");
     for (const status of ["unknown", "pickup_scheduled", "cancelled"]) {
@@ -1625,6 +1634,7 @@ describe("Shipping and COD checkout", () => {
       .spyOn(mockProvider, "trackShipment")
       .mockResolvedValue({ status: "cancelled", providerStatus: "cancelled", history: [] });
     expect((await admin("post", id + "/sync")).body.data.status).toBe("cancelled");
+    expect((await admin("post", "create").send({ orderId: id })).status).toBe(409);
     expect((await cancel()).status).toBe(200);
     expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(1);
   });
@@ -1713,6 +1723,60 @@ describe("Shipping and COD checkout", () => {
     expect(order.orderStatus).toBe("placed");
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
   });
+
+  it("rebooks only after confirmed cancellation and ignores a late update from the original AWB", async () => {
+    global.fetch = jest.fn();
+    const id = await checkout();
+    const book = () => admin("post", "create").send({ orderId: id });
+    const initial = await book();
+    expect(initial.status).toBe(201);
+    const original = await Shipment.findById(id);
+    let release, started;
+    const tracking = new Promise((resolve) => {
+      release = resolve;
+    });
+    const carrierStarted = new Promise((resolve) => {
+      started = resolve;
+    });
+    jest.spyOn(mockProvider, "trackShipment").mockImplementationOnce(() => {
+      started();
+      return tracking;
+    });
+    const oldUpdate = trackShipment(id);
+    await carrierStarted;
+    try {
+      expect((await book()).status).toBe(409);
+      expect((await admin("post", id + "/cancel")).body.data.status).toBe("cancelled");
+      const responses = await Promise.all([book(), book()]);
+      expect(responses.map(({ status }) => status).sort()).toEqual([201, 409]);
+    } finally {
+      release({
+        status: "delivered",
+        history: [{ status: "delivered", at: "2026-12-22T12:00:00Z" }],
+      });
+      await oldUpdate;
+    }
+    const latest = await Shipment.findById(id).lean();
+    expect(latest).toMatchObject({ status: "created", cancellationPending: false });
+    expect(latest.awb).not.toEqual(original.awb);
+    expect(latest.bookingReference).toBe(original.bookingReference + "-R1");
+    expect(latest.providerReference).toBe(latest.bookingReference);
+    expect(latest.history.map(({ status }) => status)).toEqual(["created"]);
+    expect(latest.previousBookings[0]).toMatchObject({
+      awb: original.awb,
+      providerReference: original.providerReference,
+      status: "cancelled",
+      history: expect.arrayContaining([expect.objectContaining({ status: "cancelled" })]),
+    });
+    expect(await Order.findById(id)).toMatchObject({
+      orderStatus: "packed",
+      shippingBookingActive: true,
+      payment: { status: "pending" },
+    });
+    expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
+    expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(0);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
   it("consumes a COD cart once when two checkouts arrive together", async () => {
     await ProductVariant.updateMany({}, { $set: { stock: 10 } });
     const place = () =>
@@ -1725,7 +1789,7 @@ describe("Shipping and COD checkout", () => {
     expect(await Order.countDocuments()).toBe(1);
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
   });
-  it("holds ambiguous bookings and rejects cancelled and unpaid orders", async () => {
+  it("holds ambiguous bookings until AWB recovery and rejects cancelled and unpaid orders", async () => {
     const orderId = await checkout();
     await Order.updateOne({ _id: orderId }, { $set: { orderStatus: "cancelled" } });
     const create = (extra = {}) => admin("post", "create").send({ orderId, ...extra });
@@ -1744,5 +1808,17 @@ describe("Shipping and COD checkout", () => {
       status: "processing",
       stale: true,
     });
+    jest.spyOn(mockProvider, "getDetails").mockResolvedValue({
+      awb: "RECOVERED-AWB",
+      courier: "Mock Surface",
+    });
+    expect((await admin("get", orderId + "/awb")).status).toBe(200);
+    expect(await Shipment.findById(orderId)).toMatchObject({
+      status: "created",
+      awb: "RECOVERED-AWB",
+      history: [],
+    });
+    expect((await create()).status).toBe(409);
+    expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
   });
 });

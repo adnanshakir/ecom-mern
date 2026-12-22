@@ -47,21 +47,20 @@ export const restoreCustomerSession = createAsyncThunk(
   }
 );
 
-/**
- * Customer Sign-Out thunk.
- * Always clears client-side state even if remote request fails.
- */
 export const customerSignOut = createAsyncThunk(
   "customerAuth/signOut",
-  async (_, { rejectWithValue }) => {
+  async (_, { getState, rejectWithValue }) => {
+    const owner = getState().customerAuth.user?.id;
     try {
-      await authClient.signOut();
-      return true;
+      const { error } = await authClient.signOut();
+      if (error) return rejectWithValue(error.message || "Sign out failed");
     } catch (err) {
-      // Return rejectWithValue so thunk completes, but extraReducer will still clear state
       return rejectWithValue(err.message || "Sign out failed");
     }
-  }
+    if (owner) sessionStorage.removeItem("delivery-address:" + owner);
+    return true;
+  },
+  { condition: (_, { getState }) => getState().customerAuth.status !== "signingOut" }
 );
 
 const customerAuthSlice = createSlice({
@@ -120,11 +119,21 @@ const customerAuthSlice = createSlice({
         state.authReady = true;
       })
       .addCase(customerSignOut.pending, (state) => {
+        state.status = "signingOut";
+        state.authEpoch += 1;
+        state.restorationRequest = null;
+      })
+      .addCase(customerSignOut.fulfilled, (state) => {
         state.user = null;
         state.status = "unauthenticated";
         state.authReady = true;
         state.authEpoch += 1;
         state.restorationRequest = null;
+        state.error = null;
+      })
+      .addCase(customerSignOut.rejected, (state) => {
+        if (state.status === "signingOut")
+          state.status = state.user ? "authenticated" : "unauthenticated";
       });
   },
 });

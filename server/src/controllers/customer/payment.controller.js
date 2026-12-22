@@ -635,6 +635,7 @@ export async function retryPayment(req, res) {
   return res.json({ success: true, data: buildGatewayResponse(order) });
 }
 export async function customerOrderDetail(req, res) {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) throw new ApiError(404, "Order not found");
   const order = await Order.findOne({ _id: req.params.id, customer: req.customerProfile._id })
     .select(publicOrderFields)
     .lean();

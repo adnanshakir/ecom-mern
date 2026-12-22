@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useDispatch, useSelector } from "react-redux";
+import { useSelector } from "react-redux";
 import {
   Search,
   Heart,
@@ -17,8 +17,7 @@ import {
   X,
 } from "lucide-react";
 
-import { customerSignOut } from "@/redux/slices/customerAuthSlice";
-import { resetWishlist } from "@/redux/slices/wishlistSlice";
+import { useCustomerLogout } from "@/hooks/storefront/useCustomerLogout";
 import { selectCartCount } from "@/redux/slices/cartSlice";
 import { useSearchSuggestions } from "@/hooks/storefront/useSearchSuggestions";
 import { formatPrice } from "@/lib/formatCurrency";
@@ -26,19 +25,12 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 export function Navbar() {
-  const dispatch = useDispatch();
-  const router = useRouter();
+  const handleLogout = useCustomerLogout();
   const user = useSelector((state) => state.customerAuth.user);
   const status = useSelector((state) => state.customerAuth.status);
   const authReady = useSelector((state) => state.customerAuth.authReady);
   const isAuthenticated = status === "authenticated";
   const cartCount = useSelector(selectCartCount);
-
-  const handleLogout = async () => {
-    await dispatch(customerSignOut());
-    dispatch(resetWishlist());
-    router.push("/");
-  };
 
   return (
     <header className="border-b bg-background">

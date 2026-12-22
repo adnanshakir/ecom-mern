@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import CustomerProfile from "../models/customer/customer.model.js";
 import ApiError from "../utils/apiError.js";
+import { addressStates } from "../utils/indianStates.js";
 
 export function identityVariants(id) {
   const canonical = String(id ?? "");
@@ -62,16 +63,16 @@ export async function resolveCustomerProfile(id) {
   }
 }
 
-const realName = (value) =>
-  typeof value === "string" &&
-  /\p{L}/u.test(value) &&
-  !/^(?:guest(?: user)?|anonymous|my account)$/i.test(value.trim())
-    ? value.trim()
-    : "";
+const realName = (value) => (typeof value === "string" && /\p{L}/u.test(value) ? value.trim() : "");
 const publicEmail = (value) =>
   typeof value === "string" && !/@customer\.local$/i.test(value.trim()) ? value.trim() : "";
 
-export const customerDisplayName = (user, profile) => profile?.fullName ?? realName(user?.name);
+export const customerDisplayName = (user, profile) =>
+  realName(profile?.fullName) ||
+  (/^(?:guest(?: user)?|anonymous|my account)$/i.test(user?.name?.trim() ?? "") ||
+  (/^customer$/i.test(user?.name?.trim() ?? "") && /@customer\.local$/i.test(user?.email ?? ""))
+    ? ""
+    : realName(user?.name));
 
 export function customerView(user, profile) {
   const phoneNumberVerified = user?.phoneNumberVerified === true;
@@ -84,6 +85,7 @@ export function customerView(user, profile) {
     phoneNumber: phoneNumberVerified ? user.phoneNumber || "" : "",
     phoneNumberVerified,
     addresses: profile?.addresses ?? [],
+    addressStates,
     addressVersion: profile?.__v ?? 0,
     createdAt: user?.createdAt ?? profile?.createdAt,
     updatedAt: profile?.updatedAt ?? user?.updatedAt,
