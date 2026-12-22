@@ -25,6 +25,13 @@ const shipmentSchema = new mongoose.Schema(
     pickupLocation: mongoose.Schema.Types.Mixed,
     returnId: String,
     history: [{ _id: false, status: String, providerStatus: String, at: String, location: String }],
+    lastCarrierEventAt: Date,
+    activeNdr: { type: mongoose.Schema.Types.ObjectId, ref: "Ndr" },
+    resolutionStatus: String,
+    resolutionRequestedAt: Date,
+    reattemptDate: String,
+    returnReceipt: mongoose.Schema.Types.Mixed,
+    codCollection: mongoose.Schema.Types.Mixed,
     bookedAt: Date,
     cancelledAt: Date,
     deliveredAt: Date,
@@ -34,7 +41,11 @@ const shipmentSchema = new mongoose.Schema(
     failureReason: String,
     retryCount: { type: Number, default: 0 },
     cancellationPending: Boolean,
+    cancellationIntent: String,
+    cancellationConflict: String,
     mockFault: String,
+    mockNdrFault: String,
+    mockCancelOutcome: String,
   },
   { timestamps: true, optimisticConcurrency: true }
 );
@@ -44,5 +55,8 @@ shipmentSchema.index(
 );
 
 shipmentSchema.index({ mode: 1, nextPollAt: 1 });
+shipmentSchema.index({ mode: 1, "previousBookings.awb": 1 });
+shipmentSchema.index({ mode: 1, cancellationPending: 1, nextPollAt: 1 });
+shipmentSchema.index({ mode: 1, provider: 1, status: 1, updatedAt: -1 });
 
 export default mongoose.model("Shipment", shipmentSchema);

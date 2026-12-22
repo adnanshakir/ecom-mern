@@ -121,7 +121,9 @@ export function OrderDetail({ id }) {
   const cod = order.payment.method === "cod";
   const hasTracking = hasShipmentDocuments(shipment);
   const estimate =
-    !["cancelled", "delivered"].includes(order.orderStatus) && shipment?.status !== "cancelled"
+    !["cancelled", "delivered"].includes(order.orderStatus) &&
+    !["cancelled", "return_received"].includes(shipment?.status) &&
+    !shipment?.status?.startsWith("rto_")
       ? [shipment?.estimatedDelivery, order.shippingOption?.estimatedDelivery]
           .find(
             (value) =>

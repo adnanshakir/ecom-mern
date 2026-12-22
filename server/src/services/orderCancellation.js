@@ -3,6 +3,8 @@ import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
 import ApiError from "../utils/apiError.js";
 import { adjustStock } from "../utils/inventory.js";
+import { notifyShippingCustomer } from "./shippingNotifications.js";
+import { config } from "../config/config.js";
 import { cancelShipment } from "./shipping.js";
 import { beforePickup } from "./shipmentLifecycle.js";
 import {
@@ -138,10 +140,10 @@ const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
 };
 
 export async function finalizeCancellation(orderId, userId) {
-  return mongoose.connection.transaction(async (session) => {
+  const { order, completed } = await mongoose.connection.transaction(async (session) => {
     const order = await Order.findById(orderId).session(session);
     if (!order) throw new ApiError(404, "Order not found");
-    if (order.orderStatus === "cancelled") return order;
+    if (order.orderStatus === "cancelled") return { order };
     if (order.shippingBookingActive || !["placed", "packed"].includes(order.orderStatus))
       throw new ApiError(409, "Reconcile fulfillment before cancelling this order");
     const cod = order.payment.method === "cod" && order.codConfirmedAt;
@@ -173,14 +175,34 @@ export async function finalizeCancellation(orderId, userId) {
     }
     order.orderStatus = "cancelled";
     order.shippingCancellationRequested = undefined;
+    order.shippingCancellationNextAt = undefined;
     order.fulfillmentRecoveryNeeded = false;
     if (!cod) {
       order.payment.status = "refunded";
       order.payment.refundError = "";
       order.payment.refundClaimedAt = null;
     }
-    return order.save({ session });
+    return { order: await order.save({ session }), completed: true };
   });
+  if (completed) notifyShippingCustomer(order, "cancellation_completed");
+  return order;
+}
+
+export async function resumeOrderCancellation(orderId) {
+  const order = await Order.findOne({ _id: orderId, shippingCancellationRequested: true });
+  if (!order || order.shippingBookingActive || !["placed", "packed"].includes(order.orderStatus))
+    return null;
+  const mode = order.shippingCancellationMode || order.shippingMode;
+  if (mode && mode !== config.shipping.mode) return null;
+  const shipment = await Shipment.findById(orderId);
+  if (
+    shipment &&
+    (shipment.mode !== config.shipping.mode || !["failed", "cancelled"].includes(shipment.status))
+  )
+    return null;
+  return order.payment.method === "cod" && order.codConfirmedAt
+    ? finalizeCancellation(orderId, order.shippingCancellationAdmin)
+    : cancelPaidOrderWithRefundAndRestock(orderId, order.shippingCancellationAdmin);
 }
 
 export function canRequestOrderCancellation(order, shipment) {
@@ -213,6 +235,8 @@ export async function cancelOrder(orderId, userId, customer) {
   if (!["placed", "packed"].includes(current.orderStatus))
     throw new ApiError(409, "Order is past cancellation");
   const existing = await Shipment.findById(orderId);
+  if (existing && existing.mode !== config.shipping.mode)
+    throw new ApiError(409, "Shipment belongs to another shipping environment");
   if (
     existing &&
     !["failed", "cancelled"].includes(existing.status) &&
@@ -224,15 +248,26 @@ export async function cancelOrder(orderId, userId, customer) {
   // Hold rebooking while a full-order cancellation awaits the carrier or refund.
   await Order.updateOne(
     { _id: orderId, orderStatus: { $in: ["placed", "packed"] } },
-    { $set: { shippingCancellationRequested: true } }
+    {
+      $set: {
+        shippingCancellationRequested: true,
+        shippingCancellationMode: config.shipping.mode,
+        ...(userId && { shippingCancellationAdmin: userId }),
+      },
+    }
   );
   const activeShipment = await Shipment.findById(orderId);
   if (activeShipment && !["failed", "cancelled"].includes(activeShipment.status)) {
-    const shipment = await cancelShipment(orderId);
+    const shipment = await cancelShipment(orderId, "order");
     if (shipment.status !== "cancelled")
-      throw new ApiError(409, "Shipment cancellation pending. Retry after carrier confirmation");
+      throw new ApiError(409, "Shipment cancellation pending carrier confirmation");
   }
-  return current.payment.method === "cod" && current.codConfirmedAt
-    ? finalizeCancellation(orderId, userId)
-    : cancelPaidOrderWithRefundAndRestock(orderId, userId);
+  const completed =
+    (await resumeOrderCancellation(orderId)) ??
+    (await Order.findOne({
+      _id: orderId,
+      orderStatus: "cancelled",
+    }));
+  if (!completed) throw new ApiError(409, "Order cancellation requires reconciliation");
+  return completed;
 }

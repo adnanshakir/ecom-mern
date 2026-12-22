@@ -10,7 +10,7 @@ import { createHmac } from "node:crypto";
 const storefront = "http://localhost:3137",
   backend = "http://localhost:5137";
 const screenshotDirectory = new URL(
-  "../../../../docs/testing/phase58-screenshots/",
+  "../../../../docs/testing/advanced-shipping-screenshots/",
   import.meta.url
 );
 Object.assign(process.env, {
@@ -627,6 +627,28 @@ try {
       false
     );
     await navigate("/admin/orders/" + order._id);
+    await click("Simulate unsuccessful delivery");
+    await visible("Customer unavailable");
+    const failedAwb = activeShipment.awb;
+    assert.notEqual(failedAwb, activeShipment.previousBookings[0].awb);
+    for (const width of [390, 768, 1366]) {
+      await resize(width);
+      await noOverflow();
+      await screenshot("admin-delivery-failure-" + width);
+    }
+    await navigate("/admin/delivery-exceptions");
+    await visible(failedAwb);
+    await navigate(detailsPath);
+    await visible("Delivery could not be completed.");
+    await navigate("/admin/orders/" + order._id);
+    await click("Request reattempt");
+    await visible("Corrected address");
+    await click("Submit reattempt");
+    await visible("Delivery reattempt requested");
+    await navigate(detailsPath);
+    await visible("Another delivery attempt");
+    await navigate("/admin/orders/" + order._id);
+    await click("Simulate another delivery attempt");
     await click("Simulate delivery");
     await visible("Collection confirmation pending");
     assert.equal(await evalPage("Boolean(" + byLabel("Synchronize shipment") + ")"), false);
@@ -698,10 +720,143 @@ try {
     });
     await click("Retry");
     await visible("Collection confirmation pending");
+    await navigate("/admin/orders/" + order._id);
+    await click("Simulate collection");
+    await visible("Payment collected");
+    await navigate("/admin/remittances");
+    await visible("Mock remittance summaries");
+    await click("Synchronize remittances");
+    await visible("Remittance date synchronized.");
+    await visible("Reconciled");
+    await visible(failedAwb);
+    for (const width of [390, 768, 1366]) {
+      await resize(width);
+      await noOverflow();
+      await screenshot("admin-remittances-" + width);
+    }
+    await evalPage("document.querySelector('[title=\"Switch to light mode\"]').click()");
+    await waitFor(
+      () => evalPage("document.documentElement.classList.contains('light')"),
+      "remittance light theme"
+    );
+    await delay(300);
+    await screenshot("admin-remittances-light-1366");
+    await evalPage("document.querySelector('[title=\"Switch to dark mode\"]').click()");
+
+    async function checkoutCod() {
+      await Cart.updateOne(
+        { customer: customer._id },
+        { $set: { items: [{ variant: variant._id, quantity: 1 }] } },
+        { upsert: true }
+      );
+      await navigate("/checkout");
+      await visible("Delivery available");
+      await waitFor(
+        () =>
+          evalPage(
+            "!!document.querySelectorAll('input[name=paymentMethod]')[1] && !document.querySelectorAll('input[name=paymentMethod]')[1].disabled"
+          ),
+        "eligible COD"
+      );
+      await evalPage("document.querySelectorAll('input[name=paymentMethod]')[1].click()");
+      await click("Place order");
+      await visible("Delivery progress");
+      const href = await evalPage("location.pathname");
+      return href.split("/").at(-1);
+    }
+    async function enterDelivery(id) {
+      await navigate("/admin/orders/" + id);
+      await click("Book shipment");
+      await click("Schedule pickup");
+      await click("Simulate pickup");
+      await click("Simulate transit");
+      await click("Simulate out for delivery");
+      await click("Simulate unsuccessful delivery");
+      await visible("Customer unavailable");
+    }
+    async function receiveReturn(id, fixture) {
+      await click("Request return to origin");
+      await visible("Return reason");
+      await evalPage(`(() => {
+        const input = document.querySelector('textarea[name="reason"]');
+        input.value = 'Customer refused delivery';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await click("Confirm return to origin");
+      await visible("Return requested");
+      await click("Simulate return started");
+      await click("Simulate return transit");
+      await click("Simulate return delivered");
+      const beforeReceipt = (await Variant.findById(variant._id)).stock;
+      await click("Confirm warehouse receipt");
+      await visible("Inspection notes");
+      for (const width of [390, 768, 1366]) {
+        await resize(width);
+        await noOverflow();
+        await screenshot("admin-warehouse-receipt-" + fixture + "-" + width);
+      }
+      await click("Save inspection");
+      await visible("Warehouse receipt confirmed");
+      assert.equal((await Variant.findById(variant._id)).stock, beforeReceipt + 1);
+      await navigate("/account/orders/" + id);
+      await visible("Returned to sender");
+      assert.equal(
+        await evalPage(
+          `Array.from(document.querySelectorAll('[aria-label="Delivery milestones"] li')).some((node) => node.textContent.trim() === 'Delivered')`
+        ),
+        false
+      );
+      for (const width of [390, 768, 1366]) {
+        await resize(width);
+        await noOverflow();
+        await screenshot("customer-return-" + fixture + "-" + width);
+      }
+    }
+    const codReturn = await checkoutCod();
+    await enterDelivery(codReturn);
+    await receiveReturn(codReturn, "cod");
+    await visible("No payment due");
+    assert.equal((await Order.findById(codReturn)).payment.refundStatus, "none");
+
+    const pendingCancellation = await checkoutCod();
+    await navigate("/admin/orders/" + pendingCancellation);
+    await click("Book shipment");
+    await visible("Cancellation response");
+    await evalPage(`(() => {
+      const select = Array.from(document.querySelectorAll('select')).find((item) =>
+        item.closest('label')?.textContent.includes('Cancellation response'));
+      select.value = 'pending';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    const Shipment = await model("shipment");
+    await waitFor(
+      async () => (await Shipment.findById(pendingCancellation)).mockCancelOutcome === "pending",
+      "pending cancellation configured"
+    );
+    await click("Cancel order");
+    await click("Confirm cancel order");
+    await visible("Cancellation pending");
+    await navigate("/account/orders/" + pendingCancellation);
+    await visible("Cancellation pending");
+    for (const width of [390, 768, 1366]) {
+      await resize(width);
+      await noOverflow();
+      await screenshot("customer-pending-cancellation-" + width);
+    }
+    await navigate("/admin/orders/" + pendingCancellation);
+    await click("Simulate cancellation confirmed");
+    await visible("Order cancelled");
+    await navigate("/account/orders/" + pendingCancellation);
+    await visible("Order cancelled");
+    assert.equal((await Order.findById(pendingCancellation)).stockRestored, true);
+    console.log(
+      "COD reattempt, rebooking, return receipt, remittance and delayed cancellation passed"
+    );
     // Use a test double on both sides of the checkout. No request can reach Razorpay.
     const nativeFetch = globalThis.fetch;
     let gatewayCreates = 0,
-      attemptChecks = 0;
+      attemptChecks = 0,
+      refundCreates = 0;
     globalThis.fetch = async (url, opts) => {
       if (!String(url).startsWith("https://api.razorpay.com/")) return nativeFetch(url, opts);
       let data;
@@ -711,6 +866,14 @@ try {
       } else if (url.endsWith("/orders/order_fixture/payments")) {
         attemptChecks++;
         data = { items: [] };
+      } else if (url.endsWith("/payments/pay_fixture/refund")) {
+        refundCreates++;
+        data = {
+          id: "rfnd_fixture",
+          payment_id: "pay_fixture",
+          amount: 60000,
+          status: "processed",
+        };
       } else if (url.endsWith("/payments/pay_fixture"))
         data = {
           id: "pay_fixture",
@@ -753,6 +916,23 @@ try {
     assert.equal(gatewayCreates, 1);
     assert.equal(attemptChecks, 1);
     assert.equal((await Variant.findById(variant._id)).stock, 6);
+    const prepaid = await Order.findOne({ "payment.razorpayPaymentId": "pay_fixture" });
+    await enterDelivery(prepaid.id);
+    await receiveReturn(prepaid.id, "prepaid");
+    assert.equal(refundCreates, 0);
+    await navigate("/admin/orders/" + prepaid.id);
+    await click("Approve return refund");
+    await visible("Review the warehouse receipt");
+    for (const width of [390, 768, 1366]) {
+      await resize(width);
+      await noOverflow();
+      await screenshot("admin-return-refund-review-" + width);
+    }
+    await click("Confirm approve return refund");
+    await visible("Refund processed");
+    assert.equal(refundCreates, 1);
+    await navigate("/account/orders/" + prepaid.id);
+    await visible("Refund processed");
     console.log(
       "Prepaid modal dismissal, reconciled retry, capture and stock passed with a gateway test double"
     );

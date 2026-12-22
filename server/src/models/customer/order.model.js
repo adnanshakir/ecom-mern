@@ -37,6 +37,11 @@ const orderSchema = new mongoose.Schema(
     quoteId: String,
     shippingBookingActive: Boolean,
     shippingCancellationRequested: Boolean,
+    shippingCancellationAdmin: mongoose.Schema.Types.ObjectId,
+    shippingCancellationMode: String,
+    shippingCancellationNextAt: Date,
+    returnRefundApprovedAt: Date,
+    returnRefundApprovedBy: mongoose.Schema.Types.ObjectId,
     shippingMode: String,
     shippingPackage: { type: mongoose.Schema.Types.Mixed },
     shippingOption: { type: mongoose.Schema.Types.Mixed },
@@ -105,6 +110,11 @@ const orderSchema = new mongoose.Schema(
 orderSchema.index({ "payment.status": 1, createdAt: -1 });
 orderSchema.index({ "payment.status": 1, "payment.paidAt": -1 });
 orderSchema.index({ orderStatus: 1, adminSeen: 1 });
+orderSchema.index({
+  shippingCancellationMode: 1,
+  shippingCancellationRequested: 1,
+  shippingCancellationNextAt: 1,
+});
 orderSchema.index(
   { customer: 1, idempotencyKey: 1 },
   { unique: true, partialFilterExpression: { idempotencyKey: { $type: "string" } } }

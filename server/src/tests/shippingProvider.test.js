@@ -15,6 +15,106 @@ const stub = (body) =>
   jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => body });
 afterEach(() => jest.restoreAllMocks());
 
+it("uses AWB-keyed NDR acknowledgements and the documented per-shipment fields", async () => {
+  const call = stub({ status: "success", status_code: 200, data: { AWB1: { status: "success" } } });
+  const date = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
+  await expect(
+    provider.requestReattempt(
+      { awb: "AWB1" },
+      {
+        reattemptDate: date,
+        reattemptTime: "12:30:00",
+        phone: "9876500111",
+        address: "42 Market Road",
+        addressType: "work",
+      }
+    )
+  ).resolves.toMatchObject({ accepted: true });
+  expect(call.mock.calls[0][0]).toBe(settings.base + "/ndr/add-reattempt-rto.json");
+  expect(JSON.parse(call.mock.calls[0][1].body).data).toMatchObject({
+    access_token: credentials.ITHINK_ACCESS_TOKEN,
+    shipments: [
+      {
+        awb_numbers: "AWB1",
+        ndr_action: "1",
+        reattempt_date: date,
+        reattempt_time: "12:30:00",
+        reattempt_mobile_number: "9876500111",
+        reattempt_address_type: "2",
+      },
+    ],
+  });
+  await provider.requestRto({ awb: "AWB1" }, { reason: "Customer refused delivery" });
+  expect(JSON.parse(call.mock.calls[1][1].body).data.shipments).toEqual([
+    { awb_numbers: "AWB1", ndr_action: "2", rto_remark: "Customer refused delivery" },
+  ]);
+  await expect(
+    provider.requestRto({ awb: "AWB2" }, { reason: "Customer refused delivery" })
+  ).rejects.toMatchObject({ statusCode: 502 });
+});
+
+it("requires staging remittance detail opt-in and preserves zero, unknown and signed amounts", async () => {
+  const date = new Date().toISOString().slice(0, 10);
+  const call = stub({
+    status: "success",
+    status_code: 200,
+    data: [
+      {
+        remittance_id: "00001",
+        cod_generated: "0.00",
+        cod_remitted: "010.91",
+        bill_adjusted: "-1.05",
+      },
+    ],
+  });
+  await expect(provider.getRemittanceDetails(date)).rejects.toMatchObject({ statusCode: 503 });
+  expect(call).not.toHaveBeenCalled();
+  expect(await provider.getRemittances(date)).toMatchObject([
+    {
+      remittanceId: "00001",
+      codGeneratedPaise: 0,
+      codRemittedPaise: 1091,
+      billAdjustedPaise: -105,
+      walletAmountPaise: null,
+    },
+  ]);
+  const path = settings.base + "/remittance/get_details.json";
+  expect(() =>
+    shippingConfig({
+      ...credentials,
+      SHIPPING_MODE: "staging",
+      ITHINK_STAGING_REMITTANCE_DETAILS_URL:
+        "https://my.ithinklogistics.com/api_v3/remittance/get_details.json",
+    })
+  ).toThrow("staging remittance details URL");
+  const staging = ithinkProvider({ ...settings, remittanceDetailsUrl: path });
+  call.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      status: "success",
+      status_code: 200,
+      data: [
+        {
+          airway_bill_no: "AWB-01",
+          order_no: "#01",
+          price: "1.01",
+          delivered_date: "2026-01-01 13:14:16",
+        },
+      ],
+    }),
+  });
+  expect(await staging.getRemittanceDetails(date)).toEqual([
+    {
+      awb: "AWB-01",
+      orderReference: "#01",
+      amountPaise: 101,
+      deliveredAt: "2026-01-01T07:44:16.000Z",
+    },
+  ]);
+  expect(call.mock.calls[1][0]).toBe(path);
+  expect(JSON.parse(call.mock.calls[1][1].body).data.remittance_date).toBe(date);
+});
+
 it("validates environment isolation and credentials at startup", () => {
   expect(shippingConfig({}).mode).toBe("mock");
   expect(() => shippingConfig({ SHIPPING_MODE: "staging" })).toThrow("ITHINK_ACCESS_TOKEN");

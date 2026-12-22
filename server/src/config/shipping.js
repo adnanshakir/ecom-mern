@@ -46,6 +46,21 @@ export function shippingConfig(env) {
       throw new Error("Invalid " + name);
   }
   settings.syncEnabled = env.SHIPPING_SYNC_ENABLED === "true";
+  settings.cancellationReconciliationEnabled = env.CANCELLATION_RECONCILIATION_ENABLED === "true";
+  settings.remittanceSyncEnabled = env.REMITTANCE_SYNC_ENABLED === "true";
+  settings.remittanceSyncMinutes = Number(env.REMITTANCE_SYNC_INTERVAL_MINUTES || 360);
+  if (
+    !Number.isInteger(settings.remittanceSyncMinutes) ||
+    settings.remittanceSyncMinutes < 1 ||
+    settings.remittanceSyncMinutes > 1440
+  )
+    throw new Error("Invalid REMITTANCE_SYNC_INTERVAL_MINUTES");
+  if (mode === "staging" && env.ITHINK_STAGING_REMITTANCE_DETAILS_URL) {
+    const url = new URL(env.ITHINK_STAGING_REMITTANCE_DETAILS_URL.trim());
+    if (url.href !== bases.staging + "/remittance/get_details.json")
+      throw new Error("Unexpected iThink staging remittance details URL");
+    settings.remittanceDetailsUrl = url.href;
+  }
   settings.syncMinutes = Number(env.SHIPPING_SYNC_INTERVAL_MINUTES || 30);
   if (
     !Number.isInteger(settings.syncMinutes) ||

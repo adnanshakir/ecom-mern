@@ -15,10 +15,31 @@ const eventLabels = {
   delivered: "Delivered",
   cancelled: "Shipment cancelled",
   failed: "Shipment failed",
+  delivery_failed: "Delivery attempted",
+  rto_initiated: "Return started",
+  rto_in_transit: "Returning to sender",
+  rto_delivered: "Returned to sender",
+  return_received: "Return received",
 };
 
+export function deliveryStatus(order, shipment = order.shipment) {
+  const status = shipment?.status || order.shipmentStatus;
+  const resolution = shipment?.resolutionStatus || order.deliveryResolution;
+  if (order.orderStatus === "cancelled") return "Order cancelled";
+  if (["rto_delivered", "return_received"].includes(status)) return "Returned to sender";
+  if (["rto_initiated", "rto_in_transit"].includes(status)) return "Returning to sender";
+  if (order.cancellationNeedsReview) return "Cancellation under review";
+  if (order.shippingCancellationRequested) return "Cancellation pending";
+  if (status === "delivery_failed") {
+    if (resolution === "reattempt_accepted") return "Delivery reattempt requested";
+    if (resolution === "rto_accepted") return "Return requested";
+    return "Delivery unsuccessful";
+  }
+  return null;
+}
+
 export const terminalShipment = (status) =>
-  ["cancelled", "delivered", "rto_delivered"].includes(status);
+  ["cancelled", "delivered", "rto_delivered", "return_received"].includes(status);
 export const hasShipmentDocuments = (shipment) =>
   Boolean(shipment?.awb && shipment.status !== "cancelled");
 
@@ -53,6 +74,48 @@ export function trackingEvents(history = []) {
 }
 
 export function deliveryMilestones(order, shipment, events = trackingEvents(shipment?.history)) {
+  const status = shipment?.status || order.shipmentStatus;
+  if (status === "delivery_failed")
+    return [
+      { key: "placed", label: "Order placed", complete: true, at: order.createdAt },
+      {
+        key: "shipped",
+        label: "Shipped",
+        complete: true,
+        at: events.find((event) => event.status === "picked_up")?.at,
+      },
+      {
+        key: "delivery_failed",
+        label: "Delivery attempted",
+        current: true,
+        at: events.findLast((event) => event.status === "delivery_failed")?.at,
+      },
+    ];
+  if (["rto_initiated", "rto_in_transit", "rto_delivered", "return_received"].includes(status)) {
+    const returned = ["rto_delivered", "return_received"].includes(status);
+    return [
+      { key: "placed", label: "Order placed", complete: true, at: order.createdAt },
+      {
+        key: "shipped",
+        label: "Shipped",
+        complete: true,
+        at: events.find((event) => event.status === "picked_up")?.at,
+      },
+      {
+        key: "rto_initiated",
+        label: "Returning to sender",
+        complete: returned,
+        current: !returned,
+        at: events.find((event) => event.status === "rto_initiated")?.at,
+      },
+      {
+        key: "rto_delivered",
+        label: "Returned to sender",
+        complete: returned,
+        at: events.find((event) => event.status === "rto_delivered")?.at,
+      },
+    ];
+  }
   const cancelled = order.orderStatus === "cancelled";
   const paymentPending =
     order.payment?.method !== "cod" && ["pending", "failed"].includes(order.payment?.status);

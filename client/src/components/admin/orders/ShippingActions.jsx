@@ -17,14 +17,8 @@ import { CopyAwb, ShipmentAwb, ShipmentIconButton } from "@/components/orders/Sh
 import { hasShipmentDocuments, terminalShipment } from "@/lib/deliveryTimeline.mjs";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ChevronDown } from "lucide-react";
-
-const mockLabels = {
-  pickup_scheduled: "Schedule pickup",
-  picked_up: "Simulate pickup",
-  in_transit: "Simulate transit",
-  out_for_delivery: "Simulate out for delivery",
-  delivered: "Simulate delivery",
-};
+import { DeliveryOperations } from "./DeliveryOperations";
+import { MockShippingControls } from "./MockShippingControls";
 
 const documents = [
   ["label", "Download shipping label", Tag],
@@ -93,10 +87,6 @@ export function ShippingActions({ order, allowed, reload }) {
     try {
       if (isDocument) await downloadDocument(api, order._id, action);
       else if (action === "create") await api.post("/shipping/create", { orderId: order._id });
-      else if (action === "advance")
-        await api.patch("/shipping/mock/" + order._id + "/status", {
-          status: shipment.nextMockStatus,
-        });
       else if (action === "cancelOrder") await api.post("/orders/" + order._id + "/cancel");
       else if (action === "pack")
         await api.patch("/orders/" + order._id + "/status", { orderStatus: "packed" });
@@ -261,19 +251,8 @@ export function ShippingActions({ order, allowed, reload }) {
           </p>
         )}
       </OrderSection>
-      {allowed && shipment?.mockControls && shipment.nextMockStatus && (
-        <OrderSection title="Mock shipment controls">
-          <Button
-            className="w-fit"
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => run("advance")}
-          >
-            {mockLabels[shipment.nextMockStatus]}
-          </Button>
-        </OrderSection>
-      )}
+      {allowed && shipment && <DeliveryOperations order={order} reload={reload} />}
+      {allowed && shipment?.mockControls && <MockShippingControls order={order} reload={reload} />}
     </>
   );
 }

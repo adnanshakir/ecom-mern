@@ -1,5 +1,8 @@
 import { config } from "../config/config.js";
+import mongoose from "mongoose";
 import Order from "../models/customer/order.model.js";
+import Shipment from "../models/shipment.model.js";
+import { notifyShippingCustomer } from "./shippingNotifications.js";
 import ApiError from "../utils/apiError.js";
 import {
   createRazorpayRefund,
@@ -21,6 +24,85 @@ export const refundMetadata = (refund) => ({
 });
 
 const REFUND_CLAIM_LEASE_MS = 120_000;
+
+export async function approveReturnRefund(orderId, admin) {
+  const receipt = await Shipment.exists({
+    _id: orderId,
+    mode: config.shipping.mode,
+    provider: config.shipping.provider,
+    status: "return_received",
+    "returnReceipt.at": { $type: "date" },
+  });
+  if (!receipt) throw new ApiError(409, "Confirm warehouse receipt before reviewing the refund");
+  const now = new Date();
+  const order = await Order.findOneAndUpdate(
+    {
+      _id: orderId,
+      "payment.method": "razorpay",
+      "payment.paidAt": { $type: "date" },
+      "payment.status": { $in: ["paid", "refund_pending"] },
+      "payment.refundStatus": { $ne: "processed" },
+      $or: [
+        { "payment.refundClaimedAt": null },
+        { "payment.refundClaimedAt": { $lte: new Date(now.getTime() - REFUND_CLAIM_LEASE_MS) } },
+      ],
+    },
+    [
+      {
+        $set: {
+          returnRefundApprovedAt: { $ifNull: ["$returnRefundApprovedAt", now] },
+          returnRefundApprovedBy: {
+            $ifNull: ["$returnRefundApprovedBy", new mongoose.Types.ObjectId(admin)],
+          },
+          "payment.refundClaimedAt": now,
+          "payment.refundStatus": "processing",
+          "payment.status": "refund_pending",
+        },
+      },
+    ],
+    { returnDocument: "before", updatePipeline: true }
+  );
+  if (!order) {
+    const existing = await Order.findById(orderId).select("payment");
+    if (existing?.payment.refundStatus === "processed") return { status: "processed" };
+    throw new ApiError(409, "A captured payment and an available refund claim are required");
+  }
+  const claim = {
+    _id: orderId,
+    "payment.refundClaimedAt": now,
+    "payment.refundStatus": "processing",
+  };
+  try {
+    const refund = await resolveOrderRefund(
+      order,
+      claim,
+      "return_received",
+      Boolean(order.returnRefundApprovedAt)
+    );
+    const processed = refund.status === "processed";
+    const result = await Order.updateOne(claim, {
+      $set: {
+        ...refundMetadata(refund),
+        "payment.status": processed ? "refunded" : "refund_pending",
+        "payment.refundStatus": refund.status,
+        "payment.refundedAt": processed ? new Date() : null,
+        "payment.refundClaimedAt": null,
+        "payment.refundError": refund.status === "failed" ? REFUND_FAILED_MESSAGE : "",
+      },
+    });
+    if (processed && result.modifiedCount) notifyShippingCustomer(order, "refund_completed");
+    return { status: refund.status };
+  } catch (error) {
+    await Order.updateOne(claim, {
+      $set: {
+        "payment.refundStatus": "pending",
+        "payment.refundClaimedAt": null,
+        "payment.refundError": "Refund requires gateway reconciliation",
+      },
+    });
+    throw error;
+  }
+}
 
 export async function resolveOrderRefund(order, claimFilter, reason, reconcile = false) {
   const paymentId = order.payment.razorpayPaymentId;

@@ -2,6 +2,7 @@ import Shipment from "../../models/shipment.model.js";
 import { config } from "../../config/config.js";
 import { shipmentView } from "../../services/shipping.js";
 import { withShipment } from "../../services/shipmentLifecycle.js";
+import { notifyShippingCustomer } from "../../services/shippingNotifications.js";
 import { withOrderImages } from "../../services/orderImages.js";
 import {
   canRequestOrderCancellation,
@@ -604,7 +605,7 @@ export const reconcilePayment = async (req, res, next) => {
 };
 
 const publicOrderFields =
-  "orderNumber items.product items.variantId items.sku items.name items.variant items.image items.quantity items.unitPrice shippingAddress subtotal shipping shippingPaise codFeePaise listSubtotalPaise productDiscountPaise discount tax total totalPaise payment.method payment.status payment.currency payment.paidAt payment.refundStatus payment.refundAmountPaise payment.refundedAt codConfirmedAt orderStatus shippingOption.estimatedDelivery createdAt";
+  "orderNumber items.product items.variantId items.sku items.name items.variant items.image items.quantity items.unitPrice shippingAddress subtotal shipping shippingPaise codFeePaise listSubtotalPaise productDiscountPaise discount tax total totalPaise payment.method payment.status payment.currency payment.paidAt payment.refundStatus payment.refundAmountPaise payment.refundedAt codConfirmedAt orderStatus shippingCancellationRequested shippingOption.estimatedDelivery createdAt";
 export async function retryPayment(req, res) {
   const order = await Order.findOne({ _id: req.params.id, customer: req.customerProfile._id });
   if (!order) throw new ApiError(404, "Order not found");
@@ -675,7 +676,7 @@ export const getCustomerOrders = async (req, res, next) => {
       .lean();
     const [shipments, enriched] = await Promise.all([
       Shipment.find({ _id: { $in: orders.map((o) => o._id) }, mode: config.shipping.mode })
-        .select("status")
+        .select("status resolutionStatus codCollection.status cancellationConflict")
         .lean(),
       withOrderImages(orders),
     ]);
@@ -752,7 +753,7 @@ export const handleRazorpayWebhook = async (req, res, next) => {
           event.event === "refund." + refund.status
         ) {
           const processed = refund.status === "processed";
-          await Order.updateOne(
+          const updated = await Order.updateOne(
             {
               _id: order._id,
               "payment.refundId": refund.id,
@@ -767,12 +768,16 @@ export const handleRazorpayWebhook = async (req, res, next) => {
                   "payment.status": "refunded",
                   "payment.refundedAt": new Date(),
                   "payment.refundClaimedAt": null,
-                  fulfillmentRecoveryNeeded: order.orderStatus !== "cancelled",
+                  fulfillmentRecoveryNeeded:
+                    !order.returnRefundApprovedAt && order.orderStatus !== "cancelled",
                 }),
               },
             }
           );
-          if (processed && order.orderStatus !== "cancelled") await finalizeCancellation(order._id);
+          if (processed && order.returnRefundApprovedAt) {
+            if (updated.modifiedCount) notifyShippingCustomer(order, "refund_completed");
+          } else if (processed && order.orderStatus !== "cancelled")
+            await finalizeCancellation(order._id);
         }
       }
     }

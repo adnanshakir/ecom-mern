@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
@@ -23,6 +23,8 @@ import {
   Sun,
   Moon,
   Loader2,
+  ReceiptText,
+  Truck,
 } from "lucide-react";
 
 import { logout } from "@/redux/slices/authSlice";
@@ -31,6 +33,8 @@ import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { useOrders } from "@/hooks/admin/useOrders";
+import { useOrderResource } from "@/hooks/shared/useOrderResource";
+import api from "@/services/admin/axios";
 
 import { useTheme } from "next-themes";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -85,6 +89,18 @@ const NAV_ITEMS = [
     label: "Notifications",
     icon: Bell,
     allow: ["super_admin", "admin", "staff"],
+  },
+  {
+    href: "/admin/delivery-exceptions",
+    label: "Delivery exceptions",
+    icon: Truck,
+    allow: ["super_admin", "admin"],
+  },
+  {
+    href: "/admin/remittances",
+    label: "COD remittances",
+    icon: ReceiptText,
+    allow: ["super_admin", "admin"],
   },
 ];
 
@@ -166,6 +182,23 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
   const router = useRouter();
   const { theme, setTheme } = useTheme();
   const { stats: orderStats } = useOrders();
+  const canManageShipping = ["admin", "super_admin"].includes(user?.role);
+  const loadAlerts = useCallback(
+    async () => (await api.get("/shipping/operations/alerts")).data.data,
+    []
+  );
+  const { data: shippingAlerts, reload: reloadShippingAlerts } = useOrderResource(
+    canManageShipping && "shipping-alerts:" + user._id + ":" + pathname,
+    loadAlerts
+  );
+
+  useEffect(() => {
+    if (!canManageShipping) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) reloadShippingAlerts();
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [canManageShipping, reloadShippingAlerts]);
 
   const [mounted, setMounted] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -293,6 +326,12 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
               {visibleNavItems.map((item) => {
                 const Icon = item.icon;
                 const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                const alerts =
+                  item.href === "/admin/delivery-exceptions"
+                    ? shippingAlerts?.deliveryExceptions
+                    : item.href === "/admin/remittances"
+                      ? shippingAlerts?.remittances
+                      : 0;
 
                 const navLink = (
                   <Link
@@ -318,6 +357,14 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
                           {orderStats.newCount}
                         </span>
                       )}
+                    {alerts > 0 && (!effectiveCollapsed || mobileOpen) && (
+                      <span
+                        className="ml-auto rounded-md bg-background px-1.5 py-0.5 text-xs text-foreground"
+                        aria-label={alerts + " shipping items need review"}
+                      >
+                        {alerts}
+                      </span>
+                    )}
                   </Link>
                 );
 
