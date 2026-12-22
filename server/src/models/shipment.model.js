@@ -12,6 +12,10 @@ const shipmentSchema = new mongoose.Schema(
     courier: String,
     providerReference: String,
     charges: Number,
+    quotedCarrierCostPaise: Number,
+    billedCarrierCostPaise: Number,
+    customerChargePaise: Number,
+    customerRefreshAfter: Date,
     package: mongoose.Schema.Types.Mixed,
     shippingAddress: mongoose.Schema.Types.Mixed,
     pickupId: String,
@@ -21,6 +25,7 @@ const shipmentSchema = new mongoose.Schema(
     cancelledAt: Date,
     deliveredAt: Date,
     lastSyncAt: Date,
+    nextPollAt: Date,
     estimatedDelivery: String,
     failureReason: String,
     retryCount: { type: Number, default: 0 },
@@ -33,5 +38,7 @@ shipmentSchema.index(
   { mode: 1, awb: 1 },
   { unique: true, partialFilterExpression: { awb: { $type: "string" } } }
 );
+
+shipmentSchema.index({ mode: 1, nextPollAt: 1 });
 
 export default mongoose.model("Shipment", shipmentSchema);

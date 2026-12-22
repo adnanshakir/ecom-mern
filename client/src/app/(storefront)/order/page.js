@@ -1,10 +1,9 @@
-import { OrdersView } from "@/components/storefront/account/OrdersView";
-
-export const metadata = {
-  title: "Your Orders | Fibio Wholesale",
-  robots: { index: false, follow: false },
-};
-
-export default function OrderPage() {
-  return <OrdersView />;
+import { redirect } from "next/navigation";
+export default async function Page({ searchParams }) {
+  const { orderId } = await searchParams;
+  redirect(
+    /^[a-f0-9]{24}$/i.test(typeof orderId === "string" ? orderId : "")
+      ? "/account/orders/" + orderId
+      : "/account/orders"
+  );
 }

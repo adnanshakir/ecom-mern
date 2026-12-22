@@ -2,15 +2,6 @@ import { randomUUID } from "node:crypto";
 import ApiError from "../../utils/apiError.js";
 import { config } from "../../config/config.js";
 
-export const lifecycle = [
-  "created",
-  "pickup_scheduled",
-  "picked_up",
-  "in_transit",
-  "out_for_delivery",
-  "delivered",
-];
-
 export function simulateFault(fault) {
   if (fault === "failure") throw new ApiError(502, "Simulated provider rejection", "MOCK_REJECTED");
   if (fault === "timeout")
@@ -31,19 +22,21 @@ export const mockProvider = {
   async getShippingRates({ parcel, method }) {
     const base =
       config.shippingFeePaise +
-      Math.max(0, Math.ceil(parcel.weightKg) - 1) * 2500 +
-      (method === "cod" ? 3000 : 0);
+      Math.max(0, Math.ceil(parcel.weightKg) - 1) * config.shipping.mockExtraKg;
+    const codFeePaise = method === "cod" ? config.shipping.mockCodFee : 0;
     return [
       {
         courier: "Mock Surface",
         service: "surface",
-        chargePaise: base,
+        chargePaise: base + codFeePaise,
+        codFeePaise,
         estimatedDelivery: "3-5 days",
       },
       {
         courier: "Mock Express",
         service: "air",
-        chargePaise: base + 5000,
+        chargePaise: base + config.shipping.mockExpressPremium + codFeePaise,
+        codFeePaise,
         estimatedDelivery: "1-2 days",
       },
     ];
@@ -68,6 +61,23 @@ export const mockProvider = {
   async cancelShipment(shipment) {
     simulateFault(shipment.mockFault);
     return { confirmed: true };
+  },
+  async getDetails(s, order) {
+    simulateFault(s.mockFault);
+    if (!s.awb) throw new ApiError(409, "Mock booking has no assigned AWB");
+    return { awb: s.awb, orderNumber: order.orderNumber, courier: s.courier };
+  },
+  async getDocument(kind, s, order) {
+    await this.getDetails(s, order);
+    return {
+      contentType: "text/plain",
+      content: [
+        "MOCK SAMPLE " + kind.toUpperCase(),
+        order.orderNumber,
+        "AWB " + s.awb,
+        "Total INR " + order.total,
+      ].join("\n"),
+    };
   },
   async getShippingLabel(shipment) {
     simulateFault(shipment.mockFault);

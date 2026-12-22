@@ -35,6 +35,10 @@ const rows = (data) => {
 const statusMap = new Map(
   Object.entries({
     manifested: "created",
+    created: "created",
+    "pickup scheduled": "pickup_scheduled",
+    failed: "failed",
+    "rto initiated": "rto_initiated",
     "picked up": "picked_up",
     "in transit": "in_transit",
     "reached at destination": "in_transit",
@@ -80,6 +84,23 @@ export function ithinkProvider(settings) {
       if (error instanceof ApiError) throw error;
       throw invalid();
     }
+  }
+  function pdfLink(file) {
+    if (typeof file !== "string" || !URL.canParse(file))
+      throw new ApiError(409, "Shipping label unavailable");
+    const url = new URL(file);
+    if (
+      !["https:", "http:"].includes(url.protocol) ||
+      url.host !== new URL(settings.base).host ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash ||
+      !/^\/uploads\/shipping\/[\w-]+\.pdf$/.test(url.pathname)
+    )
+      throw invalid();
+    url.protocol = "https:";
+    return { contentType: "application/pdf", url: url.href };
   }
   return {
     async checkServiceability(pincode) {
@@ -162,7 +183,7 @@ export function ithinkProvider(settings) {
         shipments: [shipment],
         pickup_address_id: settings.pickupId,
         order_type: "forward",
-        logistics: option.courier,
+        logistics: option.courier.toLowerCase(),
         s_type: option.service,
       });
       const result = data?.["1"];
@@ -208,26 +229,46 @@ export function ithinkProvider(settings) {
         throw invalid();
       return { confirmed: false }; // Tracking distinguishes a cancellation request from final carrier cancellation.
     },
+    async getDetails(shipment, order) {
+      const day = shipment.createdAt.toISOString().slice(0, 10);
+      const { data } = await post("order/get_details", {
+        awb_number_list: shipment.awb || "",
+        order_no: order.orderNumber,
+        start_date: shipment.awb ? "" : day,
+        end_date: shipment.awb ? "" : new Date().toISOString().slice(0, 10),
+      });
+      const matches = rows(data).filter(
+        (row) =>
+          String(row.order) === order.orderNumber &&
+          (!shipment.awb || String(row.awb_no) === shipment.awb)
+      );
+      if (matches.length !== 1 || !/^[a-z\d-]{1,80}$/i.test(String(matches[0].awb_no ?? "")))
+        throw new ApiError(409, "A unique carrier booking could not be confirmed");
+      const row = matches[0];
+      const billed = row.billed_total_charges;
+      const billedCarrierCostPaise = /^\d+(\.\d+)?$/.test(String(billed))
+        ? Math.round(Number(billed) * 100)
+        : undefined;
+      return {
+        orderNumber: order.orderNumber,
+        awb: String(row.awb_no),
+        courier: row.logistic || shipment.courier || null,
+        providerStatus: row.latest_courier_status,
+        estimatedDelivery: row.expected_delivery_date,
+        ...(Number.isSafeInteger(billedCarrierCostPaise) && { billedCarrierCostPaise }),
+      };
+    },
+    async getDocument(kind, shipment, order) {
+      await this.getDetails(shipment, order);
+      const { file_name } = await post("shipping/" + kind, { awb_numbers: shipment.awb });
+      return pdfLink(file_name);
+    },
     async getShippingLabel({ awb }) {
       const { file_name: file } = await post("shipping/label", {
         awb_numbers: awb,
         page_size: "A4",
       });
-      if (typeof file !== "string" || !URL.canParse(file))
-        throw new ApiError(409, "Shipping label unavailable");
-      const url = new URL(file);
-      if (
-        !["https:", "http:"].includes(url.protocol) ||
-        url.host !== new URL(settings.base).host ||
-        url.username ||
-        url.password ||
-        url.search ||
-        url.hash ||
-        !/^\/uploads\/shipping\/[\w-]+\.pdf$/.test(url.pathname)
-      )
-        throw invalid();
-      url.protocol = "https:";
-      return { contentType: "application/pdf", url: url.href };
+      return pdfLink(file);
     },
   };
 }

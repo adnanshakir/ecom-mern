@@ -77,14 +77,14 @@ Fibio Wholesale is a full-stack wholesale e-commerce platform. The frontend is a
 app/
   layout.js, globals.css (tokens, .surface, ticker CSS, print CSS), robots.js, sitemap.js
   (storefront)/  page, product/[slug], category, search, cart, wishlist, sign-in, sign-up,
-                 forgot-password, orders, profile, account/*, contact-us
+                 forgot-password, profile, account/*, contact-us
   admin/login
   admin/(admin)/ dashboard, products, categories, brands, banners, inventory,
-                 csv-import, users, orders, orders/[id]/invoice, notifications
+                 csv-import, users, orders, orders/[id], orders/[id]/invoice, notifications
 components/
   ui/ (shadcn)   layout/   theme-provider.jsx
   admin/         RoleGate, StatusBadge, dashboard/ (KpiCard, SectionCard), banners/,
-                 csv-import/, products/, orders/ (InvoiceTemplate)
+                 csv-import/, products/, orders/ (ShippingActions)
   storefront/    layout/ (Navbar, CategoryNav, Footer, TickerBar), auth/, home/, products/,
                  cart/, wishlist/, category/, account/, reviews/
 hooks/           admin/ (useProducts, useOrders, useNotifications, ...),
@@ -100,14 +100,14 @@ lib/             apiBaseUrl, authClient, jwt, utils (cn), formatCurrency, produc
 Unauthenticated storefront calls (including the ticker) use `services/storefront/publicApi.js`. Admin calls use the `createAuthApi` instance.
 
 ## Routing
-**Storefront:** home, `/product/[slug]` (SSR + ISR 60s), `/category`, `/category/[slug]`, `/search`, `/cart`, `/wishlist`, auth pages, `/profile`, `/account/*`, `/orders`, `/contact-us`. The layout has Navbar, CategoryNav, Footer and ScrollToTop, with the TickerBar above the Navbar.
+**Storefront:** home, `/product/[slug]` (SSR + ISR 60s), `/category`, `/category/[slug]`, `/search`, `/cart`, `/wishlist`, auth pages, `/profile`, `/account/*`, `/account/orders`, `/account/orders/[id]`, `/contact-us`. The layout has Navbar, CategoryNav, Footer and ScrollToTop, with the TickerBar above the Navbar.
 
 **Admin** (auth-guarded layout with sidebar; redirects to `/admin/login`):
 | Route | Roles |
 |---|---|
 | `/admin/dashboard`, `/products`, `/categories`, `/brands`, `/inventory` | all roles |
 | `/admin/banners` | all roles (write: admin and above) |
-| `/admin/orders`, `/admin/orders/[id]/invoice` | all roles |
+| `/admin/orders`, `/admin/orders/[id]`, `/admin/orders/[id]/invoice` | all roles |
 | `/admin/notifications` | admin, super_admin |
 | `/admin/csv-import` | admin, super_admin |
 | `/admin/users` | super_admin |
@@ -122,10 +122,12 @@ Unauthenticated storefront calls (including the ticker) use `services/storefront
 ## API
 Next.js rewrites `/api/:path*` to the backend (`https://ecom-mern-c5wz.onrender.com/api/:path*`) so cookies stay same-origin.
 
-## Orders and invoices (admin)
-- Orders page: filters, paginated table, details sheet, status updates, and a "New" marker for unseen orders. The sidebar shows a badge with the new-order count.
-- Invoice route `/admin/orders/[id]/invoice` opens in a new tab and auto-prints. It has no product images. It includes an Amazon-style Ship To label with a Code128 barcode and QR (order number) and a payment line (PREPAID only when paid; COD amount shown for unpaid COD).
-- Only the invoice prints: `@media print` in `globals.css` hides everything else. Store details live in `lib/storeInfo.js`.
+## Orders and shipping
+
+- Customer history and tracking use `/account/orders` and `/account/orders/[id]`. Legacy order links redirect directly to these routes. The detail request includes the saved shipment snapshot. Refresh tracking explicitly contacts the shipping endpoint when an AWB exists.
+- `/admin/orders` retains the filters and paginated table. Each order links to `/admin/orders/[id]`, where permitted admins can book, synchronize and cancel shipments or cancel eligible orders. The existing `/admin/orders/[id]/invoice` route downloads the shipment invoice.
+- The carrier lifecycle sets order fulfilment. Admins can mark an eligible unbooked order packed. COD payment remains pending through delivery until it is settled separately.
+- Order summaries use the saved product discount, shipping and COD surcharge when available. Historical orders use their saved amounts. A combined COD shipping quote is displayed as such.
 
 ## Notifications
 - **Admin Notification Center** (3 tabs: Send, Templates, History). Send is a 3-step wizard (template card, message, where and when). Templates use `{{variables}}` with friendly labels from `lib/notificationTpl.js`. History auto-refreshes while items are scheduled or sending.

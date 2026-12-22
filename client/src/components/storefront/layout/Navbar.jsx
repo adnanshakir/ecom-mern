@@ -58,7 +58,7 @@ export function Navbar() {
           {/* Action Icons */}
           <div className="flex shrink-0 items-center gap-1">
             <Button variant="ghost" size="icon" asChild title="Your orders">
-              <Link href="/order">
+              <Link href="/account/orders">
                 <Truck className="size-5" />
               </Link>
             </Button>

@@ -227,3 +227,50 @@ it("normalizes documented label links and leaves accepted cancellation pending t
     confirmed: false,
   });
 });
+
+it.each(["invoice", "manifest"])(
+  "confirms ownership before requesting carrier %s",
+  async (kind) => {
+    const shipment = { awb: "123", createdAt: new Date("2026-01-01") },
+      order = { orderNumber: "ABC" };
+    const result = (data) => ({ status_code: 200, status: "success", data });
+    const call = stub(result({ 123: { order: "OTHER", awb_no: "123" } }));
+    await expect(provider.getDocument(kind, shipment, order)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    expect(call).toHaveBeenCalledTimes(1);
+    call
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => result({ 123: { order: "ABC", awb_no: "123" } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          ...result({}),
+          file_name: "https://pre-alpha.ithinklogistics.com/uploads/shipping/document.pdf",
+        }),
+      });
+    expect((await provider.getDocument(kind, shipment, order)).contentType).toBe("application/pdf");
+    const [url, options] = call.mock.calls.at(-1);
+    expect(url).toBe(settings.base + "/shipping/" + kind + ".json");
+    expect(JSON.parse(options.body).data.awb_numbers).toBe("123");
+  }
+);
+it("recovers only an unambiguous AWB for the original order number", async () => {
+  const row = { order: "ORD-A", awb_no: "A123" };
+  const response = (data) => ({ status: "success", status_code: 200, data });
+  const call = stub(response({ A123: row }));
+  const shipment = { createdAt: new Date("2026-01-01") },
+    order = { orderNumber: "ORD-A" };
+  expect((await provider.getDetails(shipment, order)).awb).toBe("A123");
+  expect(JSON.parse(call.mock.calls[0][1].body).data).toMatchObject({
+    order_no: "ORD-A",
+    start_date: "2026-01-01",
+  });
+  call.mockResolvedValue({
+    ok: true,
+    json: async () => response([row, { ...row, awb_no: "A124" }]),
+  });
+  await expect(provider.getDetails(shipment, order)).rejects.toMatchObject({ statusCode: 409 });
+});

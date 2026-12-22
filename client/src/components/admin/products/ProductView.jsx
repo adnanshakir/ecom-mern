@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo } from "react";
 import {
   ImageIcon,
   Star,
@@ -39,10 +39,6 @@ export function ProductView({ product }) {
     return [...variantImages, ...productImages];
   }, [product.images, selectedVariant]);
 
-  useEffect(() => {
-    setActiveImage(0);
-  }, [selectedVariantIndex]);
-
   const totalStock = variants.reduce((sum, v) => sum + (v.stock || 0), 0);
 
   const brandName = typeof product.brand === "object" ? product.brand?.name : null;
@@ -56,7 +52,9 @@ export function ProductView({ product }) {
 
   const discountPercent =
     isDiscounted && selectedVariant.price > 0
-      ? Math.round(((selectedVariant.price - selectedVariant.salePrice) / selectedVariant.price) * 100)
+      ? Math.round(
+          ((selectedVariant.price - selectedVariant.salePrice) / selectedVariant.price) * 100
+        )
       : 0;
 
   return (
@@ -213,15 +211,18 @@ export function ProductView({ product }) {
             </span>
             <div className="flex flex-wrap gap-2">
               {variants.map((v, i) => {
-                const label = v.options?.length
-                  ? v.options.map((o) => o.value).join(" / ")
-                  : v.sku;
+                const label = v.options?.length ? v.options.map((o) => o.value).join(" / ") : v.sku;
                 const isSelected = i === selectedVariantIndex;
 
                 return (
                   <button
                     key={v._id}
-                    onClick={() => setSelectedVariantIndex(i)}
+                    onClick={() => {
+                      if (i !== selectedVariantIndex) {
+                        setActiveImage(0);
+                        setSelectedVariantIndex(i);
+                      }
+                    }}
                     className={cn(
                       "flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium transition-all",
                       isSelected
@@ -231,11 +232,7 @@ export function ProductView({ product }) {
                   >
                     {v.images?.[0] && (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={v.images[0].url}
-                        alt=""
-                        className="size-4 rounded object-cover"
-                      />
+                      <img src={v.images[0].url} alt="" className="size-4 rounded object-cover" />
                     )}
                     <span>{label}</span>
                     {v.stock === 0 && (
@@ -261,7 +258,9 @@ export function ProductView({ product }) {
                     const regularPrice = Math.max(selectedVariant.price, selectedVariant.salePrice);
                     const salePrice = Math.min(selectedVariant.price, selectedVariant.salePrice);
                     const discountPercent =
-                      regularPrice > 0 ? Math.round(((regularPrice - salePrice) / regularPrice) * 100) : 0;
+                      regularPrice > 0
+                        ? Math.round(((regularPrice - salePrice) / regularPrice) * 100)
+                        : 0;
 
                     return (
                       <div className="flex flex-wrap items-baseline gap-4">
@@ -326,7 +325,10 @@ export function ProductView({ product }) {
             {/* Specifications Grid */}
             <div className="grid grid-cols-2 gap-4 rounded-xl border border-border/40 bg-muted/20 p-4 sm:grid-cols-4">
               <div className="grid gap-0.5">
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground" title="Seller wholesale cost per item">
+                <div
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                  title="Seller wholesale cost per item"
+                >
                   <Coins className="size-3.5 text-amber-500" />
                   <span>Cost per item</span>
                 </div>
@@ -425,7 +427,10 @@ export function ProductView({ product }) {
               <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 <span className="font-medium text-foreground">Keywords:</span>
                 {product.seo.keywords.map((kw, i) => (
-                  <span key={i} className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
+                  <span
+                    key={i}
+                    className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-foreground"
+                  >
                     {kw}
                   </span>
                 ))}
@@ -437,4 +442,3 @@ export function ProductView({ product }) {
     </div>
   );
 }
-

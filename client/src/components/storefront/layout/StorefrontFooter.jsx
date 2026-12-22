@@ -9,7 +9,6 @@ const HIDDEN_FOOTER_PATHS = [
   "/account/profile",
   "/account/orders",
   "/profile",
-  "/orders",
   "/account/delete",
 ];
 

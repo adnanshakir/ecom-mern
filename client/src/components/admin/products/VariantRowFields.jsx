@@ -1,14 +1,25 @@
 import { useFieldArray } from "react-hook-form";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
 import { FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
 import { ImageUploader } from "@/components/admin/products/ImageUploader";
 import { weightUnits } from "@/schemas/admin/product";
 
 // name prefix lets this render either `variants.${index}.sku` (inline array,
 // on Create) or just `sku` (single-variant dialog, on Edit).
-export function VariantRowFields({ form, namePrefix = "", stockReadOnly = false, optionTypes = [] }) {
+export function VariantRowFields({
+  form,
+  namePrefix = "",
+  stockReadOnly = false,
+  optionTypes = [],
+}) {
   const field = (name) => (namePrefix ? `${namePrefix}.${name}` : name);
 
   return (
@@ -104,6 +115,22 @@ export function VariantRowFields({ form, namePrefix = "", stockReadOnly = false,
           )}
         />
 
+        {["length", "width", "height"].map((dim) => (
+          <FormField
+            key={dim}
+            control={form.control}
+            name={field("dimensionsCm." + dim)}
+            render={({ field: input }) => (
+              <FormItem>
+                <FormLabel className="capitalize">{dim} (cm)</FormLabel>
+                <FormControl>
+                  <Input type="number" min="0.01" step="any" {...input} value={input.value ?? ""} />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+        ))}
         <div className="grid grid-cols-[1fr_100px] gap-2">
           <FormField
             control={form.control}
@@ -116,7 +143,9 @@ export function VariantRowFields({ form, namePrefix = "", stockReadOnly = false,
                     type="number"
                     step="0.1"
                     value={field.value ?? ""}
-                    onChange={(e) => field.onChange(e.target.value === "" ? undefined : Number(e.target.value))}
+                    onChange={(e) =>
+                      field.onChange(e.target.value === "" ? undefined : Number(e.target.value))
+                    }
                   />
                 </FormControl>
                 <FormMessage />
@@ -185,8 +214,8 @@ function VariantOptionsFields({ form, namePrefix, optionTypes }) {
   if (!optionTypes.length) {
     return (
       <p className="text-xs text-muted-foreground">
-        No option types defined on this product yet — add them in Details to map this variant
-        (e.g. Color: Red).
+        No option types defined on this product yet — add them in Details to map this variant (e.g.
+        Color: Red).
       </p>
     );
   }

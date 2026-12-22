@@ -24,6 +24,10 @@ const MAX_CART_ITEMS = 100;
 const initialState = {
   items: [],
   pricing: null,
+  delivery: null,
+  deliveryAddressId: "",
+  paymentMethod: "prepaid",
+  deliveryRevision: 0,
   status: "idle",
   error: null,
   revision: null,
@@ -157,7 +161,23 @@ function variantForRequest(action) {
 const cartSlice = createSlice({
   name: "cart",
   initialState,
-  reducers: {},
+  reducers: {
+    selectDeliveryAddress(state, { payload }) {
+      state.deliveryAddressId = payload;
+      state.delivery = null;
+    },
+    selectPaymentMethod(state, { payload }) {
+      state.paymentMethod = payload;
+      state.delivery = null;
+    },
+    receiveDelivery(state, { payload }) {
+      state.delivery = payload;
+    },
+    refreshDelivery(state) {
+      state.deliveryRevision++;
+      state.delivery = null;
+    },
+  },
   extraReducers: (builder) => {
     builder
       .addCase(clearAuth, () => initialState)
@@ -214,6 +234,8 @@ const cartSlice = createSlice({
   },
 });
 
+export const { selectDeliveryAddress, selectPaymentMethod, receiveDelivery, refreshDelivery } =
+  cartSlice.actions;
 export const selectCartCount = (state) =>
   state.cart.items.reduce((sum, item) => sum + item.quantity, 0);
 export default cartSlice.reducer;

@@ -31,6 +31,13 @@ const nextConfig = {
     ];
   },
 
+  async redirects() {
+    return [
+      { source: "/orders", destination: "/account/orders", permanent: true },
+      { source: "/orders/:id", destination: "/account/orders/:id", permanent: true },
+    ];
+  },
+
   async rewrites() {
     if (publicApiUrl !== "/api") return [];
     const backend = new URL(

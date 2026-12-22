@@ -11,10 +11,13 @@ export const createPaymentOrderRequest = (addressId, checkoutItem, idempotencyKe
   );
 
 export const getCustomerOrdersRequest = (signal) =>
-  customerApi.get("/customers/payments/orders", { signal });
+  customerApi.get("/customers/payments/orders", { signal, params: { includeAttempts: 1 } });
 
 export const verifyPaymentRequest = (payment) =>
   customerApi.post("/customers/payments/verify", payment);
 
 export const reconcilePaymentRequest = (payment) =>
   customerApi.post("/customers/payments/reconcile", payment);
+
+export const retryPaymentRequest = (id) =>
+  customerApi.post("/customers/payments/orders/" + id + "/retry");

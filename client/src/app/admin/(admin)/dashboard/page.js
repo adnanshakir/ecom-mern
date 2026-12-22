@@ -8,7 +8,6 @@ import {
   IndianRupee,
   LayoutGrid,
   Package,
-  Printer,
   RefreshCw,
   ShoppingBag,
   TriangleAlert,
@@ -175,16 +174,13 @@ export default function DashboardPage() {
                   <th className="text-right font-normal py-2 px-3">Total</th>
                   <th className="text-left font-normal py-2 px-3">Status</th>
                   <th className="text-left font-normal py-2 px-3 hidden sm:table-cell">Time</th>
-                  <th className="py-2 px-2 text-right w-10">
-                    <span className="sr-only">Actions</span>
-                  </th>
                 </tr>
               </thead>
               <tbody>
                 {latestOrders.map((order) => (
                   <tr
                     key={order._id}
-                    onClick={() => router.push("/admin/orders")}
+                    onClick={() => router.push("/admin/orders/" + order._id)}
                     className="cursor-pointer transition-colors hover:bg-black/[0.03] dark:hover:bg-white/5 rounded-lg"
                   >
                     <td className="py-2.5 px-3">
@@ -217,24 +213,6 @@ export default function DashboardPage() {
                     </td>
                     <td className="py-2.5 px-3 text-xs text-muted-foreground whitespace-nowrap hidden sm:table-cell">
                       {timeAgo(order.createdAt)}
-                    </td>
-                    <td className="py-2.5 px-2 text-right">
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label="Print invoice"
-                        className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          window.open(
-                            `/admin/orders/${order._id}/invoice`,
-                            "_blank",
-                            "noopener,noreferrer"
-                          );
-                        }}
-                      >
-                        <Printer className="h-4 w-4" strokeWidth={1.75} />
-                      </Button>
                     </td>
                   </tr>
                 ))}

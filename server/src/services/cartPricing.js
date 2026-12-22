@@ -2,6 +2,7 @@ import { shippingRates } from "./shippingQuotes.js";
 import crypto from "node:crypto";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { config } from "../config/config.js";
+import ApiError from "../utils/apiError.js";
 
 const publicImages = (images) => (images || []).map(({ url }) => ({ url }));
 
@@ -19,6 +20,7 @@ export async function priceCart(requestedItems, delivery) {
     requestedQuantities.set(variantId, (requestedQuantities.get(variantId) ?? 0) + item.quantity);
   }
   let subtotalPaise = 0;
+  let discountPaise = 0;
   let hasUnavailableItems = false;
   const items = requestedItems.map((item) => {
     const variantId = String(item.variantId ?? item.variant).toLowerCase();
@@ -31,12 +33,13 @@ export async function priceCart(requestedItems, delivery) {
 
     const unitPaise = Math.round((variant.salePrice ?? variant.price) * 100);
     const linePaise = unitPaise * quantity;
+    const listLinePaise = Math.max(unitPaise, Math.round(variant.price * 100)) * quantity;
     if (
       !Number.isSafeInteger(quantity) ||
       quantity < 1 ||
       !Number.isSafeInteger(linePaise) ||
       linePaise < 0 ||
-      !Number.isSafeInteger(subtotalPaise + linePaise)
+      !Number.isSafeInteger(subtotalPaise + discountPaise + listLinePaise)
     ) {
       hasUnavailableItems = true;
       return { _id: item._id, variantId, quantity, availability: "unavailable" };
@@ -45,6 +48,7 @@ export async function priceCart(requestedItems, delivery) {
       requestedQuantities.get(variantId) > variant.stock ? "insufficient_stock" : "available";
     hasUnavailableItems ||= availability !== "available";
     subtotalPaise += linePaise;
+    discountPaise += listLinePaise - linePaise;
     return {
       _id: item._id,
       variantId,
@@ -52,7 +56,7 @@ export async function priceCart(requestedItems, delivery) {
       availability,
       unitPrice: unitPaise / 100,
       lineTotal: linePaise / 100,
-      listLineTotal: (Math.round(variant.price * 100) * quantity) / 100,
+      listLineTotal: listLinePaise / 100,
       variant: {
         _id: variant._id,
         sku: variant.sku,
@@ -72,13 +76,32 @@ export async function priceCart(requestedItems, delivery) {
       : null;
   const shippingPaise =
     deliveryQuote?.options[0].chargePaise ?? (items.length ? config.shippingFeePaise : 0);
+  const quotedCodFee = delivery?.method === "cod" ? deliveryQuote?.options[0].codFeePaise : 0;
+  const codFeePaise =
+    Number.isSafeInteger(quotedCodFee) && quotedCodFee >= 0 && quotedCodFee <= shippingPaise
+      ? quotedCodFee
+      : undefined;
   const totalPaise = subtotalPaise + shippingPaise;
+  if (!Number.isSafeInteger(totalPaise))
+    throw new ApiError(422, "Checkout amount exceeds supported limits");
   // The quote ID identifies the priced items for stale checkout detection.
   const quoteId = crypto
     .createHash("sha256")
     .update(
       JSON.stringify([
         shippingPaise,
+        codFeePaise,
+        discountPaise,
+        ...(deliveryQuote
+          ? [
+              delivery.address,
+              delivery.method,
+              deliveryQuote.mode,
+              deliveryQuote.options[0].courier,
+              deliveryQuote.options[0].service,
+              deliveryQuote.parcel,
+            ]
+          : []),
         items
           .map(({ variantId, quantity, unitPrice, availability }) => [
             variantId,
@@ -97,6 +120,10 @@ export async function priceCart(requestedItems, delivery) {
       quoteId,
       currency: "INR",
       subtotal: subtotalPaise / 100,
+      listSubtotalPaise: subtotalPaise + discountPaise,
+      discountPaise,
+      shippingPaise: shippingPaise - (codFeePaise ?? 0),
+      ...(codFeePaise !== undefined && { codFeePaise }),
       shipping: shippingPaise / 100,
       total: totalPaise / 100,
       totalPaise,

@@ -1,3 +1,5 @@
+import Cart from "../models/customer/cart.model.js";
+import Order from "../models/customer/order.model.js";
 import ApiError from "../utils/apiError.js";
 import { config } from "../config/config.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
@@ -64,7 +66,29 @@ export async function shippingRates(items, address, method) {
     throw new ApiError(422, "Delivery is unavailable for the selected payment method");
   const { parcel, mrp } = await packageItems(items);
   const options = await provider.getShippingRates({ parcel, pincode, method, mrp });
+  if (options.some(({ chargePaise }) => !Number.isSafeInteger(chargePaise) || chargePaise < 0))
+    throw new ApiError(502, "Invalid shipping rate");
   options.sort((a, b) => a.chargePaise - b.chargePaise || a.courier.localeCompare(b.courier));
   if (!options.length) throw new ApiError(422, "No eligible courier for this parcel");
   return { mode: config.shipping.mode, parcel, options };
+}
+
+export async function customerRates(profile, { orderId, addressId, paymentMethod }) {
+  if (orderId) {
+    const order = await Order.findOne({ _id: orderId, customer: profile._id });
+    if (!order) throw new ApiError(404, "Order not found");
+    return shippingRates(
+      order.items,
+      order.shippingAddress,
+      paymentMethod || (order.payment.method === "cod" ? "cod" : "prepaid")
+    );
+  }
+  const address = profile.addresses.id(addressId);
+  if (!address) throw new ApiError(404, "Address not found");
+  const cart = await Cart.findOne({ customer: profile._id }).lean();
+  return shippingRates(
+    (cart?.items || []).map((i) => ({ variantId: i.variant, quantity: i.quantity })),
+    address,
+    paymentMethod || "prepaid"
+  );
 }

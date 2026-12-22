@@ -121,3 +121,10 @@ export const createRazorpayRefund = async (razorpayPaymentId, amount, notes, att
   );
   return validateRefund(refund, razorpayPaymentId, amount);
 };
+
+export const fetchOrderPayments = (id) =>
+  razorpayFetch(
+    "https://api.razorpay.com/v1/orders/" + encodeURIComponent(id) + "/payments",
+    { headers: { Authorization: getRazorpayAuthHeader() } },
+    "Unable to check payment attempts"
+  );

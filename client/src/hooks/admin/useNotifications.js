@@ -364,7 +364,7 @@ export function useNotifications() {
       case "category":
         return selectedCategory?.slug ? `/category/${selectedCategory.slug}` : "";
       case "orders":
-        return "/orders";
+        return "/account/orders";
       case "custom":
         return customLink.trim();
       default:

@@ -1,14 +1,19 @@
 "use client";
 
+import { PricingBreakdown } from "@/components/orders/OrderSections";
+
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
 import { ArrowLeft, Loader2, MapPin, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
+import { setCustomerAuthSession } from "@/redux/slices/customerAuthSlice";
+import { selectDeliveryAddress, selectPaymentMethod } from "@/redux/slices/cartSlice";
 import { refreshCustomerCart } from "@/redux/slices/cartSlice";
 import {
   createPaymentOrderRequest,
+  retryPaymentRequest,
   quoteCheckoutRequest,
   reconcilePaymentRequest,
   verifyPaymentRequest,
@@ -20,7 +25,7 @@ import {
 import { formatPrice } from "@/lib/formatCurrency";
 import { Button } from "@/components/ui/button";
 
-const RAZORPAY_SCRIPT = "https://checkout.razorpay.com/v1/checkout.js";
+import { loadRazorpay } from "@/services/storefront/razorpay";
 const RECONCILIATION_STORAGE_KEY = "fibio:pending-reconciliation";
 const RECONCILIATION_POLL_MS = 4000;
 const EMPTY_ADDRESS = {
@@ -54,18 +59,6 @@ const getDefaultFullName = (currentUser) => {
   return candidate;
 };
 
-/** Load the Razorpay checkout constructor once it is available in the browser. */
-const loadRazorpay = () =>
-  new Promise((resolve, reject) => {
-    if (window.Razorpay) return resolve(window.Razorpay);
-    const script = document.createElement("script");
-    script.src = RAZORPAY_SCRIPT;
-    script.async = true;
-    script.onload = () => resolve(window.Razorpay);
-    script.onerror = () => reject(new Error("Unable to load payment gateway"));
-    document.body.appendChild(script);
-  });
-
 export function CheckoutView() {
   const router = useRouter();
   const dispatch = useDispatch();
@@ -77,6 +70,9 @@ export function CheckoutView() {
   const cartQuoteId = useSelector((state) => state.cart.pricing?.quoteId);
   const [directCheckoutItem, setDirectCheckoutItem] = useState(undefined);
   const [quoteResult, setQuoteResult] = useState(null);
+  const paymentMethod = useSelector((s) => s.cart.paymentMethod);
+  const setPaymentMethod = (value) => dispatch(selectPaymentMethod(value));
+  const [alternate, setAlternate] = useState(null);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [isPaying, setIsPaying] = useState(false);
   const [addresses, setAddresses] = useState([]);
@@ -168,7 +164,12 @@ export function CheckoutView() {
         const savedAddresses = data.data?.addresses || [];
         setAddresses(savedAddresses);
         setSelectedAddressId(
-          savedAddresses.find((address) => address.isDefault)?._id || savedAddresses[0]?._id || ""
+          savedAddresses.find(
+            (a) => a._id === sessionStorage.getItem("delivery-address:" + customerId)
+          )?._id ||
+            savedAddresses.find((address) => address.isDefault)?._id ||
+            savedAddresses[0]?._id ||
+            ""
         );
       })
       .catch(() => {
@@ -186,7 +187,8 @@ export function CheckoutView() {
   const selectionKey = directCheckoutItem
     ? `${directCheckoutItem.variantId}:${directCheckoutItem.quantity}`
     : cartQuoteId || "cart";
-  const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${quoteAttempt}`;
+  const addressVersion = JSON.stringify(addresses.find((a) => a._id === selectedAddressId));
+  const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${addressVersion}:${paymentMethod}:${quoteAttempt}`;
   const quote = quoteResult?.key === quoteKey ? quoteResult.data : null;
   const quoteError = quoteResult?.key === quoteKey ? quoteResult.error : null;
   useEffect(() => {
@@ -197,8 +199,27 @@ export function CheckoutView() {
     )
       return;
     const controller = new AbortController();
+    const other = paymentMethod === "cod" ? "prepaid" : "cod";
+    if (selectedAddressId) {
+      dispatch(selectDeliveryAddress(selectedAddressId));
+      sessionStorage.setItem("delivery-address:" + customerId, selectedAddressId);
+      quoteCheckoutRequest(
+        { ...directCheckoutItem, addressId: selectedAddressId, paymentMethod: other },
+        controller.signal
+      )
+        .then(({ data }) => {
+          if (!controller.signal.aborted)
+            setAlternate({
+              key: quoteKey,
+              available: Boolean(data.data.delivery?.options?.length),
+            });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setAlternate({ key: quoteKey, available: false });
+        });
+    }
     quoteCheckoutRequest(
-      { ...directCheckoutItem, addressId: selectedAddressId || undefined },
+      { ...directCheckoutItem, addressId: selectedAddressId || undefined, paymentMethod },
       controller.signal
     )
       .then(({ data }) => {
@@ -211,18 +232,33 @@ export function CheckoutView() {
             error: error.response?.data?.message || "Unable to load current checkout prices.",
           });
       });
-    return () => controller.abort();
-  }, [authStatus, directCheckoutItem, quoteKey, selectedAddressId]);
+    const timer = setTimeout(() => setQuoteAttempt((n) => n + 1), 300000);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [
+    authStatus,
+    directCheckoutItem,
+    quoteKey,
+    selectedAddressId,
+    customerId,
+    paymentMethod,
+    dispatch,
+  ]);
 
   const checkoutItems = quote?.items ?? [];
   const checkoutCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
 
-  useEffect(() => {
-    if (!paymentReconciliation && !sessionStorage.getItem(reconciliationKey)) {
-      idempotencyKeyRef.current = "";
-    }
-  }, [selectedAddressId, quote?.pricing.quoteId, paymentReconciliation, reconciliationKey]);
-
+  const checkoutKey =
+    "checkout-attempt:" +
+    JSON.stringify([
+      customerId,
+      selectionKey,
+      selectedAddressId,
+      paymentMethod,
+      quote?.pricing.quoteId,
+    ]);
   const applyPaymentOutcome = ({
     outcomeStatus,
     orderId,
@@ -237,8 +273,10 @@ export function CheckoutView() {
       persistPendingReconciliation(null);
       if (!directCheckoutItem) dispatch(refreshCustomerCart());
       sessionStorage.removeItem("fibio:buy-now");
+      sessionStorage.removeItem(checkoutKey);
+      sessionStorage.removeItem(checkoutKey + ":order");
       toast.success("Payment successful");
-      router.replace(`/order?orderId=${orderId}`);
+      router.replace(`/account/orders/${orderId}`);
       return true;
     }
     if (outcomeStatus === "refunded") {
@@ -363,6 +401,7 @@ export function CheckoutView() {
     try {
       const { data } = await updateCustomerProfileRequest({ addresses: nextAddresses });
       const saved = data.data.addresses || nextAddresses;
+      dispatch(setCustomerAuthSession({ ...user, addresses: saved }));
       setAddresses(saved);
       setSelectedAddressId(nextAddress._id || saved[saved.length - 1]?._id || "");
       setAddressForm(null);
@@ -379,6 +418,7 @@ export function CheckoutView() {
         addresses: addresses.filter((address) => address._id !== addressId),
       });
       const saved = data.data.addresses || [];
+      dispatch(setCustomerAuthSession({ ...user, addresses: saved }));
       setAddresses(saved);
       setSelectedAddressId(saved[0]?._id || "");
     } catch (error) {
@@ -408,21 +448,44 @@ export function CheckoutView() {
     paymentInProgress.current = true;
     setIsPaying(true);
     try {
-      const Razorpay = await loadRazorpay();
-      if (typeof Razorpay !== "function") throw new Error("Payment gateway is unavailable");
+      const Razorpay = paymentMethod === "prepaid" ? await loadRazorpay() : null;
+      if (paymentMethod === "prepaid" && typeof Razorpay !== "function")
+        throw new Error("Payment gateway is unavailable");
+      idempotencyKeyRef.current = sessionStorage.getItem(checkoutKey) || "";
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current =
           typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
             ? crypto.randomUUID()
             : `chk_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
       }
-      const { data: orderResponse } = await createPaymentOrderRequest(
-        selectedAddressId,
-        directCheckoutItem,
-        idempotencyKeyRef.current,
-        quote.pricing.quoteId
-      );
+      sessionStorage.setItem(checkoutKey, idempotencyKeyRef.current);
+      const previousOrderId =
+        paymentMethod === "prepaid" && sessionStorage.getItem(checkoutKey + ":order");
+      const { data: orderResponse } = previousOrderId
+        ? await retryPaymentRequest(previousOrderId)
+        : await createPaymentOrderRequest(
+            selectedAddressId,
+            { ...directCheckoutItem, paymentMethod },
+            idempotencyKeyRef.current,
+            quote.pricing.quoteId
+          );
       const order = orderResponse.data;
+      if (previousOrderId && order.status) {
+        sessionStorage.removeItem(checkoutKey);
+        sessionStorage.removeItem(checkoutKey + ":order");
+        if (!directCheckoutItem) dispatch(refreshCustomerCart());
+        router.replace("/account/orders/" + previousOrderId);
+        return;
+      }
+      if (paymentMethod === "prepaid")
+        sessionStorage.setItem(checkoutKey + ":order", order.orderId);
+      if (paymentMethod === "cod") {
+        sessionStorage.removeItem(checkoutKey);
+        sessionStorage.removeItem("fibio:buy-now");
+        if (!directCheckoutItem) dispatch(refreshCustomerCart());
+        router.replace("/account/orders/" + order.orderId);
+        return;
+      }
       const selectedAddress = addresses.find((address) => address._id === selectedAddressId);
       const razorpay = new Razorpay({
         key: order.keyId,
@@ -557,6 +620,14 @@ export function CheckoutView() {
         >
           {quoteError ? "Refresh checkout" : "Back to cart"}
         </Button>
+        {quoteError && selectedAddressId && alternate?.key === quoteKey && alternate.available && (
+          <Button
+            variant="outline"
+            onClick={() => setPaymentMethod(paymentMethod === "cod" ? "prepaid" : "cod")}
+          >
+            Switch to {paymentMethod === "cod" ? "online payment" : "Cash on Delivery"}
+          </Button>
+        )}
         {quoteError && selectedAddressId && (
           <Button className="mt-4" onClick={() => setSelectedAddressId("")}>
             Choose another address
@@ -683,6 +754,7 @@ export function CheckoutView() {
                 <input
                   key={key}
                   className="h-10 rounded-md border bg-background px-3 text-sm"
+                  aria-label={placeholder}
                   placeholder={placeholder}
                   value={addressForm[key] || ""}
                   onChange={(event) =>
@@ -702,61 +774,43 @@ export function CheckoutView() {
 
         <div className="h-fit rounded-lg border bg-card p-6">
           <h2 className="text-xl font-semibold">Order summary</h2>
-          <div className="mt-6 grid gap-3 border-b pb-4">
-            {checkoutItems.map((item) => {
-              const product = item.product || item.variant?.product;
-              const variant = item.variant;
-              const thumbnail = variant?.images?.[0]?.url || product?.images?.[0]?.url;
-
+          <fieldset className="mt-5 space-y-2">
+            <legend className="font-semibold">Payment method</legend>
+            {["prepaid", "cod"].map((value) => {
+              const disabled =
+                !selectedAddressId ||
+                (value !== paymentMethod && !(alternate?.key === quoteKey && alternate.available));
               return (
-                <div key={item._id || item.variantId} className="flex gap-3">
-                  <div className="size-16 shrink-0 overflow-hidden rounded-md border bg-muted">
-                    {thumbnail ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={thumbnail}
-                        alt={product?.name || "Product"}
-                        className="size-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex size-full items-center justify-center text-xs text-muted-foreground">
-                        No image
-                      </div>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 text-sm">
-                    <p className="line-clamp-2 font-medium">
-                      {product?.name || "Unavailable item"}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      SKU: {variant?.sku || "—"} · Qty: {item.quantity}
-                    </p>
-                    {item.lineTotal !== undefined && (
-                      <p className="mt-1 font-semibold">{formatPrice(item.lineTotal)}</p>
-                    )}
-                    {item.availability !== "available" && (
-                      <p className="text-xs text-destructive">Requested quantity is unavailable.</p>
-                    )}
-                  </div>
-                </div>
+                <label key={value} className="flex items-center gap-2 text-sm">
+                  <input
+                    type="radio"
+                    name="paymentMethod"
+                    checked={paymentMethod === value}
+                    disabled={disabled || isPaying}
+                    onChange={() => setPaymentMethod(value)}
+                  />
+                  {value === "cod" ? "Cash on Delivery" : "Pay online with Razorpay"}
+                  {disabled &&
+                    value !== paymentMethod &&
+                    (alternate?.key === quoteKey ? " (unavailable)" : " (checking)")}
+                </label>
               );
             })}
-          </div>
-          <div className="mt-6 grid gap-3 border-b pb-4 text-sm">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">
-                {checkoutCount} item{checkoutCount === 1 ? "" : "s"}
-              </span>
-              <span>{formatPrice(quote.pricing.subtotal)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">Delivery</span>
-              <span>{formatPrice(quote.pricing.shipping)}</span>
-            </div>
-          </div>
-          <div className="mt-4 flex justify-between text-lg font-semibold">
-            <span>Total</span>
-            <span>{formatPrice(quote.pricing.total)}</span>
+            {quote.delivery && (
+              <p className="text-sm">
+                Delivery available{" "}
+                {quote.delivery.options[0]?.estimatedDelivery &&
+                  " · " + quote.delivery.options[0].estimatedDelivery}
+              </p>
+            )}
+          </fieldset>
+          <div className="mt-6 border-t pt-4">
+            <PricingBreakdown
+              pricing={quote.pricing}
+              method={paymentMethod}
+              shippingAvailable={Boolean(selectedAddressId)}
+              checkout
+            />
           </div>
           {paymentReconciliation && (
             <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
@@ -806,17 +860,21 @@ export function CheckoutView() {
             {isPaying ? (
               <>
                 <Loader2 className="mr-2 size-4 animate-spin" />
-                Opening payment…
+                {paymentMethod === "cod" ? "Placing order…" : "Opening payment…"}
               </>
             ) : paymentReconciliation ? (
               "Reconciling previous checkout…"
+            ) : paymentMethod === "cod" ? (
+              "Place order"
             ) : (
               "Pay securely"
             )}
           </Button>
           <p className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
             <ShieldCheck className="size-4" />
-            Payments secured by Razorpay
+            {paymentMethod === "cod"
+              ? "Pay when your order arrives"
+              : "Payments secured by Razorpay"}
           </p>
         </div>
       </div>

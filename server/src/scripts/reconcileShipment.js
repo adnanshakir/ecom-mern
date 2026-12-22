@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 import { config } from "../config/config.js";
 import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
+import { shipmentEvent, synchronizeShipment } from "../services/shipmentLifecycle.js";
 import { provider } from "../services/shippingQuotes.js";
 
 // Run after checking the original order number with iThink. This command never books a parcel.
@@ -37,31 +38,30 @@ async function reconcile() {
     const result = await provider.trackShipment({ awb });
     if (String(result.orderReference) !== order.orderNumber)
       throw new ReconciliationError("AWB did not verify against the original order number");
-    Object.assign(shipment, {
-      awb,
-      providerReference: order.orderNumber,
-      courier: result.courier,
-      status: result.status,
-      providerStatus: result.providerStatus,
-      history: result.history,
-      lastSyncAt: new Date(),
-      estimatedDelivery: result.estimatedDelivery,
-      failureReason: null,
+    const recovered = await synchronizeShipment(orderId, (current) => {
+      if (current.status !== "processing" || current.awb)
+        throw new ReconciliationError("Booking has already been reconciled");
+      return {
+        awb,
+        providerReference: order.orderNumber,
+        courier: result.courier,
+        status: result.status === "unknown" ? "created" : result.status,
+        providerStatus: result.providerStatus,
+        history: result.history.length ? result.history : [shipmentEvent("created")],
+        bookedAt: new Date(),
+        lastSyncAt: new Date(),
+        estimatedDelivery: result.estimatedDelivery,
+        failureReason: null,
+      };
     });
-    if (result.status === "cancelled") shipment.cancelledAt = new Date();
-    if (result.status === "delivered") shipment.deliveredAt = new Date();
-  } else {
-    shipment.status = "failed";
-    shipment.failureReason = "Operator confirmed the original booking is absent";
+    console.info("Shipping reconciliation completed", { status: recovered.status });
+    return;
   }
+  shipment.status = "failed";
+  shipment.failureReason = "Operator confirmed the original booking is absent";
   await mongoose.connection.transaction(async (session) => {
     await shipment.save({ session });
-    if (["failed", "cancelled"].includes(shipment.status))
-      await Order.updateOne(
-        { _id: orderId },
-        { $unset: { shippingBookingActive: 1 } },
-        { session }
-      );
+    await Order.updateOne({ _id: orderId }, { $unset: { shippingBookingActive: 1 } }, { session });
   });
   console.info("Shipping reconciliation completed", { status: shipment.status });
 }

@@ -1,3 +1,4 @@
+import { startShippingScheduler } from "./src/services/shippingScheduler.js";
 import app from "./src/app.js";
 import { connectDB } from "./src/config/db.js";
 import { createCustomerAuth } from "./src/config/customerAuth.js";
@@ -10,6 +11,7 @@ const startServer = async () => {
   await createCustomerAuth();
   await seedNotificationTemplates();
   startNotificationScheduler();
+  startShippingScheduler();
 
   app.listen(config.port, () => {
     console.log(`Server running on - ${config.port}`);

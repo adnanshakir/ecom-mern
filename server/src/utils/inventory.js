@@ -7,7 +7,15 @@ const INCREASING_TYPES = ["initial", "restock", "return"];
 const DECREASING_TYPES = ["sale", "damage"];
 // "correction" can go either way — the caller supplies a signed quantityChange directly
 
-export const adjustStock = async ({ variantId, type, quantity, reason, userId, session }) => {
+export const adjustStock = async ({
+  variantId,
+  type,
+  quantity,
+  reason,
+  userId,
+  orderId,
+  session,
+}) => {
   const variant = await ProductVariant.findById(variantId).session(session);
   if (!variant) throw new ApiError(404, "Variant not found");
 
@@ -26,7 +34,10 @@ export const adjustStock = async ({ variantId, type, quantity, reason, userId, s
   const newStock = previousStock + quantityChange;
 
   if (newStock < 0) {
-    throw new ApiError(400, `Insufficient stock: cannot reduce below 0 (current: ${previousStock})`);
+    throw new ApiError(
+      400,
+      `Insufficient stock: cannot reduce below 0 (current: ${previousStock})`
+    );
   }
 
   variant.stock = newStock;
@@ -43,6 +54,7 @@ export const adjustStock = async ({ variantId, type, quantity, reason, userId, s
         newStock,
         reason,
         user: userId,
+        order: orderId,
       },
     ],
     { session }

@@ -2,7 +2,6 @@
 
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { usePublicCategories } from "@/hooks/storefront/usePublicCategories";
 import { buildChildrenMap } from "@/lib/categoryTree";
@@ -12,7 +11,6 @@ const MAX_VISIBLE = 6;
 
 export function CategoryNav() {
   const { categories, loading } = usePublicCategories();
-  const pathname = usePathname();
   const [openId, setOpenId] = useState(null); // Tap toggle state
   const [hoverId, setHoverId] = useState(null); // Mouse hover state
   const containerRef = useRef(null);
@@ -51,15 +49,6 @@ export function CategoryNav() {
       document.removeEventListener("touchstart", handleOutsideClick);
     };
   }, []);
-
-  // Close whenever route changes
-  useEffect(() => {
-    setOpenId(null);
-    setHoverId(null);
-  }, [pathname]);
-
-  // Render ONLY on homepage ("/")
-  if (pathname !== "/") return null;
 
   if (loading || categories.length === 0) return null;
 
@@ -126,7 +115,9 @@ export function CategoryNav() {
                   }}
                   className="rounded-r-md px-1.5 py-2 text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
-                  <ChevronDown className={cn("size-3.5 transition-transform", isShown && "rotate-180")} />
+                  <ChevronDown
+                    className={cn("size-3.5 transition-transform", isShown && "rotate-180")}
+                  />
                 </button>
               </div>
 

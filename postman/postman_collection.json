@@ -4429,6 +4429,286 @@
               "body": "{\n  \"success\": false,\n  \"message\": \"Shipment cannot be cancelled in its current state\"\n}"
             }
           ]
+        },
+        {
+          "name": "Invoice as customer",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/shipping/{{orderId}}/invoice",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shipping", "{{orderId}}", "invoice"]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [
+            {
+              "name": "Example 200",
+              "code": 200,
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/api/shipping/{{orderId}}/invoice",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "shipping", "{{orderId}}", "invoice"]
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"contentType\": \"text/plain\",\n    \"content\": \"MOCK SAMPLE INVOICE\\nORD-EXAMPLE\\nAWB MOCK-example\\nTotal INR 630\"\n  },\n  \"mode\": \"mock\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Manifest as admin",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/shipping/{{orderId}}/manifest",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shipping", "{{orderId}}", "manifest"]
+            }
+          },
+          "response": [
+            {
+              "name": "Example 200",
+              "code": 200,
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/api/shipping/{{orderId}}/manifest",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "shipping", "{{orderId}}", "manifest"]
+                }
+              },
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"contentType\": \"text/plain\",\n    \"content\": \"MOCK SAMPLE MANIFEST\\nORD-EXAMPLE\\nAWB MOCK-example\\nTotal INR 630\"\n  },\n  \"mode\": \"mock\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Look up assigned AWB",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/shipping/{{orderId}}/awb",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shipping", "{{orderId}}", "awb"]
+            }
+          },
+          "response": [
+            {
+              "name": "Example 200",
+              "code": 200,
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/api/shipping/{{orderId}}/awb",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "shipping", "{{orderId}}", "awb"]
+                }
+              },
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"orderNumber\": \"ORD-EXAMPLE\",\n    \"awb\": \"MOCK-example\",\n    \"courier\": \"Mock Surface\"\n  },\n  \"mode\": \"mock\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Inspect carrier booking",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/shipping/{{orderId}}/details",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shipping", "{{orderId}}", "details"]
+            }
+          },
+          "response": [
+            {
+              "name": "Example 200",
+              "code": 200,
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/api/shipping/{{orderId}}/details",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "shipping", "{{orderId}}", "details"]
+                }
+              },
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"orderNumber\": \"ORD-EXAMPLE\",\n    \"awb\": \"MOCK-example\",\n    \"courier\": \"Mock Surface\"\n  },\n  \"mode\": \"mock\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Synchronize tracking",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/shipping/{{orderId}}/sync",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "shipping", "{{orderId}}", "sync"]
+            }
+          },
+          "response": [
+            {
+              "name": "Example 200",
+              "code": 200,
+              "originalRequest": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/api/shipping/{{orderId}}/sync",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "shipping", "{{orderId}}", "sync"]
+                }
+              },
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"orderId\": \"{{orderId}}\",\n    \"shipmentId\": \"{{orderId}}\",\n    \"mode\": \"mock\",\n    \"provider\": \"mock\",\n    \"status\": \"created\",\n    \"providerStatus\": \"created\",\n    \"awb\": \"MOCK-example\",\n    \"courier\": \"Mock Surface\",\n    \"charges\": 130,\n    \"history\": [\n      {\n        \"status\": \"created\",\n        \"providerStatus\": \"created\",\n        \"at\": \"2026-01-10T09:00:00Z\",\n        \"location\": \"\"\n      }\n    ],\n    \"stale\": false\n  },\n  \"mode\": \"mock\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Get customer order",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/customers/payments/orders/{{orderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "customers", "payments", "orders", "{{orderId}}"]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [
+            {
+              "name": "Example 200",
+              "code": 200,
+              "originalRequest": {
+                "method": "GET",
+                "url": {
+                  "raw": "{{baseUrl}}/api/customers/payments/orders/{{orderId}}",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "customers", "payments", "orders", "{{orderId}}"]
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"orderNumber\": \"ORD-EXAMPLE\",\n    \"orderStatus\": \"placed\",\n    \"payment\": {\n      \"method\": \"cod\",\n      \"status\": \"pending\"\n    }\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Cancel customer order",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/customers/payments/orders/{{orderId}}/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "customers", "payments", "orders", "{{orderId}}", "cancel"]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [
+            {
+              "name": "Example 200",
+              "code": 200,
+              "originalRequest": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/api/customers/payments/orders/{{orderId}}/cancel",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "customers", "payments", "orders", "{{orderId}}", "cancel"]
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"orderStatus\": \"cancelled\"\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Reconcile before retrying prepaid",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/api/customers/payments/orders/{{orderId}}/retry",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "customers", "payments", "orders", "{{orderId}}", "retry"]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": [
+            {
+              "name": "Example 200",
+              "code": 200,
+              "originalRequest": {
+                "method": "POST",
+                "url": {
+                  "raw": "{{baseUrl}}/api/customers/payments/orders/{{orderId}}/retry",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "customers", "payments", "orders", "{{orderId}}", "retry"]
+                },
+                "auth": {
+                  "type": "noauth"
+                }
+              },
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"data\": {\n    \"status\": \"paid\"\n  }\n}"
+            }
+          ]
         }
       ]
     }

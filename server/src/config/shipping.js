@@ -36,5 +36,22 @@ export function shippingConfig(env) {
     throw new Error("Invalid ITHINK_TIMEOUT_MS");
   if (!Number.isFinite(settings.paddingCm) || settings.paddingCm < 0 || settings.paddingCm > 100)
     throw new Error("Invalid SHIPPING_BOX_PADDING_CM");
+  for (const [key, name] of Object.entries({
+    mockCodFee: "SHIPPING_MOCK_COD_FEE_PAISE",
+    mockExtraKg: "SHIPPING_MOCK_EXTRA_KG_PAISE",
+    mockExpressPremium: "SHIPPING_MOCK_EXPRESS_PREMIUM_PAISE",
+  })) {
+    settings[key] = Number(env[name] || 0);
+    if (!Number.isSafeInteger(settings[key]) || settings[key] < 0)
+      throw new Error("Invalid " + name);
+  }
+  settings.syncEnabled = env.SHIPPING_SYNC_ENABLED === "true";
+  settings.syncMinutes = Number(env.SHIPPING_SYNC_INTERVAL_MINUTES || 30);
+  if (
+    !Number.isInteger(settings.syncMinutes) ||
+    settings.syncMinutes < 1 ||
+    settings.syncMinutes > 1440
+  )
+    throw new Error("Invalid SHIPPING_SYNC_INTERVAL_MINUTES");
   return Object.freeze(settings);
 }

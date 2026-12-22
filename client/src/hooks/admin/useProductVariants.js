@@ -65,6 +65,7 @@ export function useProductVariants(productId) {
       salePrice: variant.salePrice || "",
       costPrice: variant.costPrice || "",
       barcode: variant.barcode || "",
+      dimensionsCm: variant.dimensionsCm,
       weight: variant.weight || undefined,
       images: variant.images || [],
       options: variant.options || [],
