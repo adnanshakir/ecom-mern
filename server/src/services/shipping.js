@@ -201,7 +201,9 @@ export async function trackShipment(id, { customer = false } = {}) {
       ...(update.estimatedDelivery && { estimatedDelivery: update.estimatedDelivery }),
       ...(update.cancellationRejected &&
         s.cancellationPending &&
-        current.cancellationPending && {
+        current.cancellationPending &&
+        (!s.cancellationRequestedAt || s.cancellationAcceptedAt) &&
+        current.cancellationRequestedAt?.getTime() === s.cancellationRequestedAt?.getTime() && {
           cancellationPending: false,
         }),
       lastSyncAt: new Date(),
@@ -221,6 +223,7 @@ export async function cancelShipment(id) {
   if (!s.awb || s.deliveredAt || !beforePickup(s.status))
     throw conflict("Shipment cannot be cancelled in its current state");
 
+  const requestedAt = new Date();
   const claimed = await Shipment.findOneAndUpdate(
     {
       _id: id,
@@ -228,7 +231,11 @@ export async function cancelShipment(id) {
       status: { $in: ["created", "pickup_scheduled"] },
       cancellationPending: { $ne: true },
     },
-    { $set: { cancellationPending: true }, $inc: { __v: 1 } },
+    {
+      $set: { cancellationPending: true, cancellationRequestedAt: requestedAt },
+      $unset: { cancellationAcceptedAt: 1 },
+      $inc: { __v: 1 },
+    },
     { returnDocument: "after" }
   );
   if (!claimed) {
@@ -237,20 +244,35 @@ export async function cancelShipment(id) {
     throw conflict("Shipment cannot be cancelled in its current state");
   }
 
+  const cancellationClaim = {
+    _id: id,
+    awb: claimed.awb,
+    cancellationPending: true,
+    cancellationRequestedAt: requestedAt,
+  };
   let confirmation;
   try {
     confirmation = await provider.cancelShipment(claimed);
   } catch (error) {
     if (settings.mode === "mock")
       await Shipment.updateOne(
-        { _id: id, awb: claimed.awb, cancellationPending: true },
+        cancellationClaim,
         { $set: { cancellationPending: false }, $inc: { __v: 1 } }
       );
     throw error;
   }
-  if (!confirmation.confirmed) return trackShipment(id);
+  if (!confirmation.confirmed) {
+    await Shipment.updateOne(cancellationClaim, {
+      $set: { cancellationAcceptedAt: new Date() },
+      $inc: { __v: 1 },
+    });
+    return trackShipment(id);
+  }
   const cancelled = await synchronizeShipment(id, (current) =>
-    current.cancellationPending && beforePickup(current.status)
+    current.awb === claimed.awb &&
+    current.cancellationPending &&
+    current.cancellationRequestedAt?.getTime() === requestedAt.getTime() &&
+    beforePickup(current.status)
       ? {
           status: "cancelled",
           providerStatus: "cancelled",

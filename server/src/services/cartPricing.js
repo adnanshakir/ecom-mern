@@ -2,7 +2,6 @@ import { shippingRates } from "./shippingQuotes.js";
 import crypto from "node:crypto";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { config } from "../config/config.js";
-import ApiError from "../utils/apiError.js";
 
 const publicImages = (images) => (images || []).map(({ url }) => ({ url }));
 
@@ -82,9 +81,8 @@ export async function priceCart(requestedItems, delivery) {
       ? quotedCodFee
       : undefined;
   const totalPaise = subtotalPaise + shippingPaise;
-  if (!Number.isSafeInteger(totalPaise))
-    throw new ApiError(422, "Checkout amount exceeds supported limits");
-  // The quote ID identifies the priced items for stale checkout detection.
+  const hasSafeTotal = Number.isSafeInteger(totalPaise) && totalPaise >= 0;
+  // Bind checkout to the priced items, normalized address, and selected carrier option.
   const quoteId = crypto
     .createHash("sha256")
     .update(
@@ -92,10 +90,9 @@ export async function priceCart(requestedItems, delivery) {
         shippingPaise,
         codFeePaise,
         discountPaise,
+        ...(delivery ? [delivery.address, delivery.method] : []),
         ...(deliveryQuote
           ? [
-              delivery.address,
-              delivery.method,
               deliveryQuote.mode,
               deliveryQuote.options[0].courier,
               deliveryQuote.options[0].service,
@@ -125,9 +122,9 @@ export async function priceCart(requestedItems, delivery) {
       shippingPaise: shippingPaise - (codFeePaise ?? 0),
       ...(codFeePaise !== undefined && { codFeePaise }),
       shipping: shippingPaise / 100,
-      total: totalPaise / 100,
-      totalPaise,
-      canCheckout: items.length > 0 && !hasUnavailableItems,
+      total: hasSafeTotal ? totalPaise / 100 : null,
+      totalPaise: hasSafeTotal ? totalPaise : null,
+      canCheckout: items.length > 0 && !hasUnavailableItems && hasSafeTotal,
     },
   };
 }

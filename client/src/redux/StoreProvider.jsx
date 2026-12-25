@@ -6,6 +6,7 @@ import { makeStore } from "@/redux/store";
 import { injectStore } from "@/services/admin/axios";
 import { injectCustomerStore } from "@/services/storefront/customerAxios";
 import { restoreCustomerSession } from "@/redux/slices/customerAuthSlice";
+import { GUEST_CART_STORAGE_KEY } from "@/lib/guestStorage";
 import { fetchCart, loadGuestCart } from "@/redux/slices/cartSlice";
 import { fetchWishlist, loadGuestWishlist } from "@/redux/slices/wishlistSlice";
 
@@ -37,7 +38,9 @@ export default function StoreProvider({ children }) {
     });
 
     // Multi-tab and cross-component sync for guest cart & wishlist
-    const handleGuestCartUpdate = () => {
+    const handleGuestCartUpdate = (event) => {
+      if (event.type === "storage" && event.key !== null && event.key !== GUEST_CART_STORAGE_KEY)
+        return;
       const state = store.getState();
       if (state.customerAuth.status !== "authenticated") {
         store.dispatch(loadGuestCart());

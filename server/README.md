@@ -575,6 +575,14 @@ pnpm test
 
 ---
 
+## Shipping and checkout deployment
+
+Deploy the checkout API to every instance serving storefront checkout before deploying the storefront. Verify that `POST /api/customers/payments/quote` returns a delivery quote with an authenticated test shopper. During a rollback, roll the storefront back first so it can reach a compatible API.
+
+Route all order-admin traffic to shipping-aware servers before accepting carrier bookings or COD orders. An older order-admin server can refund and restock a booked order while the carrier can still deliver it. Older servers also cannot manage confirmed COD orders. During rollback, keep the shipping-aware order-admin and shipping routes serving those orders until all affected bookings and COD orders are resolved.
+
+If a carrier cancellation remains pending, check the original AWB with the carrier. When the carrier confirms it never received a cancellation, run `node src/scripts/reconcileShipment.js ORDER_ID --confirm-cancel-not-submitted AWB` from the server directory in that shipping environment. The command checks that the claim is settled and the booking remains cancellable. Then retry shipment cancellation from the admin UI. Cancel or refund the order only after the carrier confirms cancellation.
+
 ## 🚀 Environment Setup & Quick Start
 
 ### 1. Requirements
