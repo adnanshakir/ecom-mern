@@ -18,7 +18,7 @@ Object.assign(process.env, {
   BETTER_AUTH_URL: backend,
   SMS_PROVIDER: "msg91",
   MSG91_AUTH_KEY: "browser-fixture-key",
-  MSG91_SMS_TEMPLATE_ID: "browser-fixture-template",
+  MSG91_OTP_TEMPLATE_ID: "browser-fixture-template",
 });
 
 const { default: app } = await import("../../app.js");
@@ -39,24 +39,31 @@ async function until(read, label, timeout = 30000) {
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-try {
-  await connectTestDB();
+async function startApi() {
   await createCustomerAuth({
     async smsFetch(url, options) {
-      assert.equal(url, "https://control.msg91.com/api/v5/flow");
+      assert.equal(`${url.origin}${url.pathname}`, "https://control.msg91.com/api/v5/otp");
+      assert.equal(options.method, "POST");
       assert.equal(options.headers.authkey, "browser-fixture-key");
-      const body = JSON.parse(options.body);
-      assert.equal(body.template_id, "browser-fixture-template");
-      const recipient = body.recipients[0];
+      assert.equal(url.searchParams.get("template_id"), "browser-fixture-template");
+      const recipient = {
+        mobile: url.searchParams.get("mobile"),
+        otp: url.searchParams.get("otp"),
+      };
       sent.push(recipient);
       await delay(450, undefined, { signal: options.signal });
-      return recipient.mobiles === failingNumber
+      return recipient.mobile === failingNumber
         ? Response.json({ type: "error", code: 301, message: "Insufficient balance" })
-        : Response.json({ type: "success", message: requestId });
+        : Response.json({ type: "success", request_id: requestId });
     },
   });
   apiServer = app.listen(5138, "localhost");
   await once(apiServer, "listening");
+}
+
+try {
+  await connectTestDB();
+  await startApi();
   profile = await mkdtemp(path.join(tmpdir(), "msg91-browser-"));
   browser = spawn(
     process.env.EDGE_PATH || "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -163,6 +170,10 @@ try {
   await text("We couldn't send a verification code");
   assert.equal(sent.length, 1);
   await text("Send code in");
+  await new Promise((resolve, reject) =>
+    apiServer.close((error) => (error ? reject(error) : resolve()))
+  );
+  await startApi();
   await command("Page.navigate", { url: login });
   await text("Send Verification Code");
   await fill("#signin-phone", failingNumber.slice(2));
@@ -189,7 +200,7 @@ try {
   await submitTwice("#signin-phone");
   await text("Enter 6-Digit OTP");
   assert.equal(sent.length, 3);
-  const activeCode = sent.at(-1).OTP;
+  const activeCode = sent.at(-1).otp;
   await fill("#signin-otp", activeCode === "654321" ? "123456" : "654321");
   await submitTwice("#signin-otp");
   await text("Invalid or expired verification code");
@@ -200,7 +211,7 @@ try {
   await press("Resend OTP");
   await text("A new verification code was requested");
   const beforeVerify = authRequests.filter((route) => route.endsWith("/verify")).length;
-  await fill("#signin-otp", sent.at(-1).OTP);
+  await fill("#signin-otp", sent.at(-1).otp);
   await submitTwice("#signin-otp");
   await until(() => evaluate("location.pathname === '/account/profile'"), "the sign-in redirect");
   const signedIn = await session();
@@ -218,7 +229,7 @@ try {
   await fill("#signin-phone", workingNumber.slice(2));
   await submitTwice("#signin-phone");
   await text("Enter 6-Digit OTP");
-  await fill("#signin-otp", sent.at(-1).OTP);
+  await fill("#signin-otp", sent.at(-1).otp);
   await submitTwice("#signin-otp");
   await until(
     () => evaluate("location.pathname === '/account/profile'"),

@@ -20,9 +20,9 @@ export function loadSmsConfig(env, nodeEnv) {
   const authKey = String(env.MSG91_AUTH_KEY ?? "").trim();
   if (!/^[!-~]+$/.test(authKey)) throw new Error("Set a valid MSG91_AUTH_KEY for MSG91 SMS");
 
-  const smsTemplateId = String(env.MSG91_SMS_TEMPLATE_ID ?? "").trim();
-  if (!/^[a-zA-Z0-9_-]+$/.test(smsTemplateId)) {
-    throw new Error("Set a valid MSG91_SMS_TEMPLATE_ID for MSG91 SMS");
+  const otpTemplateId = String(env.MSG91_OTP_TEMPLATE_ID ?? "").trim();
+  if (!/^[a-zA-Z0-9_-]+$/.test(otpTemplateId)) {
+    throw new Error("Set MSG91_OTP_TEMPLATE_ID to an approved MSG91 SendOTP template ID");
   }
 
   const timeout = String(env.MSG91_TIMEOUT_MS ?? "10000").trim() || "10000";
@@ -31,5 +31,5 @@ export function loadSmsConfig(env, nodeEnv) {
     throw new Error("MSG91_TIMEOUT_MS must be an integer between 1000 and 30000");
   }
 
-  return Object.freeze({ provider, authKey, smsTemplateId, timeoutMs });
+  return Object.freeze({ provider, authKey, otpTemplateId, timeoutMs });
 }

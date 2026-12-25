@@ -21,10 +21,10 @@ import {
 const msg91TestEnv = {
   SMS_PROVIDER: "msg91",
   MSG91_AUTH_KEY: "fixture-msg91-auth-key",
-  MSG91_SMS_TEMPLATE_ID: "fixture-msg91-template-id",
+  MSG91_OTP_TEMPLATE_ID: "fixture-msg91-template-id",
 };
 const msg91RequestId = "abcdefabcdefabcdefabcdef";
-const msg91Acceptance = () => Response.json({ type: "success", message: msg91RequestId });
+const msg91Acceptance = () => Response.json({ type: "success", request_id: msg91RequestId });
 
 beforeAll(async () => {
   await connectTestDB();
@@ -488,7 +488,7 @@ describe("Customer Auth - baseURL validation in production", () => {
     process.env.NODE_ENV = originalEnv;
     process.env.SMS_PROVIDER = originalSmsProvider;
     process.env.MSG91_AUTH_KEY = "";
-    process.env.MSG91_SMS_TEMPLATE_ID = "";
+    process.env.MSG91_OTP_TEMPLATE_ID = "";
     process.env.FRONTEND_URL = originalFrontendUrl;
     process.env.TRUSTED_ORIGINS = originalTrustedOrigins;
     if (originalBetterAuthUrl !== undefined) {
@@ -876,7 +876,8 @@ describe("Customer Auth - SMS limits", () => {
     await createCustomerAuth();
     const limited = await send(10);
     expect(limited.status).toBe(429);
-    expect(Number(limited.headers["x-retry-after"])).toBeGreaterThan(0);
+    expect(Number(limited.headers["x-retry-after"])).toBeGreaterThan(60);
+    expect(limited.headers["retry-after"]).toBe(limited.headers["x-retry-after"]);
   });
 
   it("limits repeated verification requests across different numbers from one IP", async () => {
@@ -949,7 +950,7 @@ describe("Customer Auth - SMS providers", () => {
 
   it("signs up and signs back in on the same profile using codes passed to MSG91", async () => {
     const transport = jest.fn(async () => msg91Acceptance());
-    const sentCode = () => JSON.parse(transport.mock.calls.at(-1)[1].body).recipients[0].OTP;
+    const sentCode = () => transport.mock.calls.at(-1)[0].searchParams.get("otp");
     const start = () => requestPhoneOtp(phoneNumber);
     await withSmsSettings(
       msg91TestEnv,
@@ -961,7 +962,13 @@ describe("Customer Auth - SMS providers", () => {
         expect(sent.headers["access-control-expose-headers"]).toContain("X-OTP-Resend-After");
         const code = sentCode();
         expect(code).toBe(await getTestPhoneOtp(phoneNumber));
-        expect((await start()).status).toBe(429);
+        await createCustomerAuth({ smsFetch: transport });
+        const denied = await start();
+        expect(denied.status).toBe(429);
+        const wait = Number(denied.headers["retry-after"]);
+        expect(wait).toBeGreaterThan(0);
+        expect(wait).toBeLessThanOrEqual(60);
+        expect(denied.headers["x-retry-after"]).toBeUndefined();
         expect(transport).toHaveBeenCalledTimes(1);
         expect(
           (await verifyPhoneOtp(phoneNumber, code === "123456" ? "654321" : "123456")).status
@@ -1005,11 +1012,11 @@ describe("Customer Auth - SMS providers", () => {
     const transport = jest
       .fn()
       .mockImplementationOnce(
-        (_url, { body }) =>
+        (url) =>
           new Promise((resolve) => {
             rejectDelivery = () =>
               resolve(Response.json({ type: "error", code: 301, message: "Insufficient balance" }));
-            notifyRequest(JSON.parse(body).recipients[0].OTP);
+            notifyRequest(url.searchParams.get("otp"));
           })
       )
       .mockImplementation(async () => msg91Acceptance());
@@ -1042,7 +1049,7 @@ describe("Customer Auth - SMS providers", () => {
         expect(await mongoose.connection.db.collection("customerSession").countDocuments()).toBe(0);
         await elapseSmsCooldown();
         expect((await requestPhoneOtp(phoneNumber)).status).toBe(200);
-        const replacement = JSON.parse(transport.mock.calls[1][1].body).recipients[0].OTP;
+        const replacement = transport.mock.calls[1][0].searchParams.get("otp");
         expect((await verifyPhoneOtp(phoneNumber, replacement)).status).toBe(200);
       },
       transport
@@ -1062,11 +1069,11 @@ describe("Customer Auth - SMS providers", () => {
     const transport = jest
       .fn()
       .mockImplementationOnce(async () => msg91Acceptance())
-      .mockImplementationOnce(async (_url, options) =>
+      .mockImplementationOnce(async (url, options) =>
         Response.json({
           type: "error",
           code: 207,
-          message: `${options.headers.authkey} ${options.body}`,
+          message: `${options.headers.authkey} ${url.href}`,
         })
       );
     const send = (phoneNumber) =>
@@ -1098,13 +1105,13 @@ describe("Customer Auth - SMS providers", () => {
             sent.body,
             failed.body,
           ]);
-          for (const [, { body }] of transport.mock.calls) {
-            const { mobiles, OTP } = JSON.parse(body).recipients[0];
-            expect(output).not.toContain(mobiles);
-            expect(output).not.toContain(OTP);
+          for (const [url] of transport.mock.calls) {
+            expect(output).not.toContain(url.href);
+            expect(output).not.toContain(url.searchParams.get("mobile"));
+            expect(output).not.toContain(url.searchParams.get("otp"));
           }
           expect(output).not.toContain(settings.MSG91_AUTH_KEY);
-          expect(output).not.toContain(settings.MSG91_SMS_TEMPLATE_ID);
+          expect(output).not.toContain(settings.MSG91_OTP_TEMPLATE_ID);
         },
         transport
       );

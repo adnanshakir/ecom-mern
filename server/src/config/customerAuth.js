@@ -291,7 +291,15 @@ export async function createCustomerAuth({ smsFetch } = {}) {
     trustedOrigins: allowedOrigins,
   });
 
-  customerAuthHandler = toNodeHandler(auth);
+  customerAuthHandler = toNodeHandler(async (request) => {
+    const response = await auth.handler(request);
+    const ipRetryAfter = response.headers.get("X-Retry-After");
+    // Better Auth's native IP limiter emits X-Retry-After. Expose the standard header too.
+    if (response.status === 429 && ipRetryAfter && !response.headers.has("Retry-After")) {
+      response.headers.set("Retry-After", ipRetryAfter);
+    }
+    return response;
+  });
   customerAuthInstance = auth;
   customerPhoneOtpLimits = phoneOtpLimits;
   return auth;

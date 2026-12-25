@@ -6,7 +6,7 @@ import { createMsg91SmsProvider } from "../services/sms/providers/msg91.provider
 const env = {
   SMS_PROVIDER: "msg91",
   MSG91_AUTH_KEY: "fixture-auth-key",
-  MSG91_SMS_TEMPLATE_ID: "fixture-template",
+  MSG91_OTP_TEMPLATE_ID: "fixture-template",
 };
 const config = loadSmsConfig(env, "test");
 const delivery = {
@@ -15,7 +15,7 @@ const delivery = {
   variables: { code: "001234" },
 };
 const requestId = "34676b6d426b303131363537";
-const success = () => Response.json({ type: "success", message: requestId });
+const success = () => Response.json({ type: "success", request_id: requestId });
 
 it("validates MSG91 configuration at process startup while mock needs no MSG91 credentials", () => {
   expect(loadSmsConfig({ SMS_PROVIDER: "mock" }, "development").provider).toBe("mock");
@@ -31,9 +31,13 @@ it("validates MSG91 configuration at process startup while mock needs no MSG91 c
   };
   expect(loadConfig(production).sms.timeoutMs).toBe(10000);
   expect(() => loadConfig({ ...production, MSG91_AUTH_KEY: "" })).toThrow(/MSG91_AUTH_KEY/);
-  expect(() => loadConfig({ ...production, MSG91_SMS_TEMPLATE_ID: "" })).toThrow(
-    /MSG91_SMS_TEMPLATE_ID/
-  );
+  expect(() =>
+    loadConfig({
+      ...production,
+      MSG91_OTP_TEMPLATE_ID: "",
+      MSG91_SMS_TEMPLATE_ID: "old-flow-template",
+    })
+  ).toThrow(/MSG91_OTP_TEMPLATE_ID/);
   expect(() => loadConfig({ ...production, SMS_PROVIDER: "mock" })).toThrow(/forbidden/);
   expect(() => loadConfig({ ...production, MSG91_AUTH_KEY: "x\r\ny" })).toThrow(/MSG91_AUTH_KEY/);
   for (const timeout of ["500", "30001", "1e4", "invalid"]) {
@@ -43,16 +47,17 @@ it("validates MSG91 configuration at process startup while mock needs no MSG91 c
   }
 });
 
-it("sends the documented Flow payload with a leading-zero code and returns acceptance", async () => {
+it("sends the documented SendOTP request with a leading-zero code and returns acceptance", async () => {
   const network = jest.fn(async () => success());
   const provider = createMsg91SmsProvider(config, network);
   await expect(provider.send(delivery)).resolves.toEqual({ status: "accepted", requestId });
   expect(network).toHaveBeenCalledTimes(1);
   const [url, options] = network.mock.calls[0];
-  expect(url).toBe("https://control.msg91.com/api/v5/flow");
+  expect(`${url.origin}${url.pathname}`).toBe("https://control.msg91.com/api/v5/otp");
   expect(options).toMatchObject({
     method: "POST",
     redirect: "error",
+    cache: "no-store",
     headers: {
       authkey: env.MSG91_AUTH_KEY,
       accept: "application/json",
@@ -60,9 +65,14 @@ it("sends the documented Flow payload with a leading-zero code and returns accep
     },
     signal: expect.any(AbortSignal),
   });
-  expect(JSON.parse(options.body)).toEqual({
-    template_id: env.MSG91_SMS_TEMPLATE_ID,
-    recipients: [{ mobiles: "919876500003", OTP: "001234" }],
+  expect(options.body).toBe("{}");
+  expect(Object.fromEntries(url.searchParams)).toEqual({
+    template_id: env.MSG91_OTP_TEMPLATE_ID,
+    mobile: "919876500003",
+    otp: "001234",
+    otp_length: "6",
+    otp_expiry: "5",
+    realTimeResponse: "1",
   });
 });
 
@@ -110,7 +120,8 @@ it.each([
   () => new Response("broken JSON"),
   () => Response.json(["success", requestId]),
   () => Response.json({ type: "success" }),
-  () => Response.json({ type: "success", message: "sent" }),
+  () => Response.json({ type: "success", message: requestId }),
+  () => Response.json({ type: "success", request_id: "sent" }),
 ])("rejects malformed or undocumented acceptance responses", async (response) => {
   const network = jest.fn(async () => response());
   await expect(createMsg91SmsProvider(config, network).send(delivery)).rejects.toMatchObject({
@@ -120,7 +131,13 @@ it.each([
 });
 
 it("does not disclose the upstream payload, credentials or raw network errors", async () => {
-  const sensitive = [delivery.to, delivery.variables.code, env.MSG91_AUTH_KEY];
+  const sensitive = [
+    delivery.to.slice(1),
+    delivery.variables.code,
+    env.MSG91_AUTH_KEY,
+    env.MSG91_OTP_TEMPLATE_ID,
+    "https://control.msg91.com/api/v5/otp?",
+  ];
   const network = jest
     .fn()
     .mockResolvedValueOnce(
@@ -130,7 +147,9 @@ it("does not disclose the upstream payload, credentials or raw network errors", 
         message: sensitive.join(" "),
       })
     )
-    .mockRejectedValueOnce(new Error(sensitive.join(" ")));
+    .mockImplementationOnce(async (url) => {
+      throw new Error(`Request failed for ${url} with ${env.MSG91_AUTH_KEY}`);
+    });
   const provider = createMsg91SmsProvider(config, network);
   for (const category of ["rejected", "network"]) {
     const failure = await provider.send(delivery).catch((error) => error);

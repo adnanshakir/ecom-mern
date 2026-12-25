@@ -104,7 +104,7 @@ export function SignInView() {
               setIpDeadline(current + Number(ipDelay) * 1000);
             }
             const wait = phoneDelay ?? (response.ok ? "60" : null);
-            if (wait !== null && Number.isFinite(Number(wait))) {
+            if (ipDelay === null && wait !== null && Number.isFinite(Number(wait))) {
               setPhoneDeadlines((deadlines) => ({
                 ...deadlines,
                 [phone]: current + Number(wait) * 1000,

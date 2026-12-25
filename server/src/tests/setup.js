@@ -25,7 +25,7 @@ Object.assign(process.env, {
   SMS_PROVIDER: "mock",
   SMS_MOCK_LOG_OTP: "false",
   MSG91_AUTH_KEY: "",
-  MSG91_SMS_TEMPLATE_ID: "",
+  MSG91_OTP_TEMPLATE_ID: "",
   MSG91_TIMEOUT_MS: "10000",
   LOG_DEVELOPMENT_OTP: "false",
   RAZORPAY_KEY_ID: "",

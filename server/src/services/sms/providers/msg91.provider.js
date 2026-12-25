@@ -1,7 +1,7 @@
 import { isCanonicalIndianPhoneNumber } from "../../../utils/phoneUtils.js";
 import { SmsDeliveryError } from "../sms.errors.js";
 
-const sendUrl = "https://control.msg91.com/api/v5/flow";
+const sendOtpUrl = "https://control.msg91.com/api/v5/otp";
 const providerErrors = new Map([
   [101, "recipient"],
   [201, "credentials"],
@@ -39,29 +39,36 @@ function responseError(status, body) {
 }
 
 export function createMsg91SmsProvider(config, fetchImpl = globalThis.fetch) {
-  const templates = { "phone-verification": config.smsTemplateId };
   return {
     async send({ to, template, variables }) {
-      if (!Object.hasOwn(templates, template)) throw new SmsDeliveryError("template");
+      if (template !== "phone-verification") throw new SmsDeliveryError("template");
       if (!isCanonicalIndianPhoneNumber(to)) throw new SmsDeliveryError("recipient");
 
       const { code } = variables ?? {};
       if (typeof code !== "string" || !/^\d{6}$/.test(code)) throw new SmsDeliveryError("message");
+      // The provider requires the code in the query. Keep the full URL out of diagnostics.
+      const url = new URL(sendOtpUrl);
+      url.search = new URLSearchParams({
+        template_id: config.otpTemplateId,
+        mobile: to.slice(1),
+        otp: code,
+        otp_length: "6",
+        otp_expiry: "5",
+        realTimeResponse: "1",
+      }).toString();
       const signal = AbortSignal.timeout(config.timeoutMs);
       let response;
       let body;
       try {
-        response = await fetchImpl(sendUrl, {
+        response = await fetchImpl(url, {
           method: "POST",
           headers: {
             accept: "application/json",
             authkey: config.authKey,
             "content-type": "application/json",
           },
-          body: JSON.stringify({
-            template_id: templates[template],
-            recipients: [{ mobiles: to.slice(1), OTP: code }],
-          }),
+          body: "{}",
+          cache: "no-store",
           redirect: "error",
           signal,
         });
@@ -72,7 +79,7 @@ export function createMsg91SmsProvider(config, fetchImpl = globalThis.fetch) {
         throw responseError(response.status);
       }
 
-      const requestId = body?.message;
+      const requestId = body?.request_id;
       if (
         !response.ok ||
         body?.type !== "success" ||
