@@ -86,7 +86,9 @@ export async function synchronizeShipment(id, getUpdate) {
       const delivered = history.find(
         (event) => event.status === "delivered" && Number.isFinite(Date.parse(event.at))
       );
-      if (delivered) shipment.deliveredAt = new Date(delivered.at);
+      shipment.deliveredAt = delivered
+        ? new Date(delivered.at)
+        : (fields.lastSyncAt ?? new Date());
     }
     if (next === "cancelled") {
       shipment.cancelledAt ??= new Date();

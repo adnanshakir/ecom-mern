@@ -92,15 +92,14 @@ export const quoteCheckout = async (req, res, next) => {
     const address = req.body.addressId && checkoutAddress(req.customerProfile, req.body.addressId);
     res.json({
       success: true,
-      data: await getCheckoutQuote(
-        req.customerProfile._id,
-        req.body,
-        address && {
-          address,
-          method: req.body.paymentMethod || "prepaid",
-          includeEligibility: true,
-        }
-      ),
+      data: {
+        ...(await getCheckoutQuote(
+          req.customerProfile._id,
+          req.body,
+          address && { address, method: req.body.paymentMethod || "prepaid", includeEligibility: true }
+        )),
+        ...(address && { shippingAddress: address }),
+      },
     });
   } catch (error) {
     next(error);
@@ -279,7 +278,7 @@ export const createPaymentOrder = async (req, res, next) => {
     if (quoteId && quoteId !== quote.pricing.quoteId) {
       throw new ApiError(
         409,
-        "Cart prices or availability changed. Review your updated checkout.",
+        "Prices, availability, or the delivery address changed. Review your updated checkout.",
         "QUOTE_CHANGED"
       );
     }
@@ -608,12 +607,29 @@ const publicOrderFields =
 export async function retryPayment(req, res) {
   const order = await Order.findOne({ _id: req.params.id, customer: req.customerProfile._id });
   if (!order) throw new ApiError(404, "Order not found");
+  if (order.payment.method !== "razorpay")
+    throw new ApiError(409, "This payment cannot be retried");
+
+  const { status, refundStatus } = order.payment;
+  if (status === "refunded" || refundStatus === "processed")
+    throw new ApiError(
+      409,
+      "This order was refunded. Start a new checkout.",
+      "PAYMENT_ATTEMPT_CLOSED"
+    );
   if (
-    order.payment.method !== "razorpay" ||
-    !order.payment.razorpayOrderId ||
-    order.orderStatus === "cancelled" ||
-    !["pending", "failed", "paid"].includes(order.payment.status)
+    status === "refund_pending" ||
+    ["pending", "processing"].includes(refundStatus) ||
+    (order.orderStatus === "cancelled" && status === "paid")
   )
+    throw new ApiError(409, "Payment confirmation pending");
+  if (order.orderStatus === "cancelled")
+    throw new ApiError(
+      409,
+      "This order was cancelled. Start a new checkout.",
+      "PAYMENT_ATTEMPT_CLOSED"
+    );
+  if (!order.payment.razorpayOrderId || !["pending", "failed", "paid"].includes(status))
     throw new ApiError(409, "This payment cannot be retried");
   if (order.payment.status === "paid") return res.json({ success: true, data: { status: "paid" } });
   const attempts = await fetchOrderPayments(order.payment.razorpayOrderId);

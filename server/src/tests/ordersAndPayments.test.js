@@ -13,7 +13,7 @@ import CustomerProfile from "../models/customer/customer.model.js";
 import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
 import { mockProvider } from "../providers/shipping/mock.js";
-import { trackShipment } from "../services/shipping.js";
+import { reconcileShipmentCancellation, trackShipment } from "../services/shipping.js";
 import { syncDueShipments } from "../services/shippingScheduler.js";
 import Cart from "../models/customer/cart.model.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
@@ -160,7 +160,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
     const quote = await request(app)
       .post("/api/customers/payments/quote")
       .set("Cookie", customerCookies)
-      .send({});
+      .send({ addressId });
     expect(quote.status).toBe(200);
     await ProductVariant.findByIdAndUpdate(variantA._id, { salePrice: 900 });
     global.fetch = jest.fn();
@@ -168,6 +168,33 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
       .post("/api/customers/payments/orders")
       .set("Cookie", customerCookies)
       .send({ addressId, quoteId: quote.body.data.pricing.quoteId, total: 1 });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("QUOTE_CHANGED");
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
+  it("rejects a quoted address after an edit with the same pincode and shipping charge", async () => {
+    const getQuote = () =>
+      request(app)
+        .post("/api/customers/payments/quote")
+        .set("Cookie", customerCookies)
+        .send({ addressId });
+    const first = await getQuote();
+    expect(first.status).toBe(200);
+    expect(first.body.data.shippingAddress.line1).toBe("42 Market Road");
+
+    customerProfile.addresses[0].line1 = "17 Market Road";
+    await customerProfile.save();
+    const current = await getQuote();
+    expect(current.body.data.shippingAddress.line1).toBe("17 Market Road");
+    expect(current.body.data.pricing.totalPaise).toBe(first.body.data.pricing.totalPaise);
+
+    global.fetch = jest.fn();
+    const response = await request(app)
+      .post("/api/customers/payments/orders")
+      .set("Cookie", customerCookies)
+      .send({ addressId, quoteId: first.body.data.pricing.quoteId });
     expect(response.status).toBe(409);
     expect(response.body.code).toBe("QUOTE_CHANGED");
     expect(global.fetch).not.toHaveBeenCalled();
@@ -484,12 +511,24 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
         .set("Cookie", customerCookies);
     expect((await retry()).body.data.razorpayOrderId).toBe(gatewayId);
     status = "authorized";
-    expect((await retry()).status).toBe(409);
+    const uncertain = await retry();
+    expect(uncertain.status).toBe(409);
+    expect(uncertain.body.code).toBeUndefined();
     status = "captured";
     expect((await retry()).body.data.status).toBe("paid");
     expect((await retry()).body.data.status).toBe("paid");
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
     expect(await Order.countDocuments()).toBe(1);
+    await Order.findByIdAndUpdate(created.body.data.orderId, {
+      $set: { orderStatus: "cancelled", "payment.status": "refund_pending", "payment.refundStatus": "pending" },
+    });
+    expect((await retry()).body.code).toBeUndefined();
+    await Order.findByIdAndUpdate(created.body.data.orderId, {
+      $set: { "payment.status": "refunded", "payment.refundStatus": "processed" },
+    });
+    const closed = await retry();
+    expect(closed.status).toBe(409);
+    expect(closed.body.code).toBe("PAYMENT_ATTEMPT_CLOSED");
   });
   it("verifyPayment and reconcilePayment refuse to mark authorized (non-captured) payments as paid", async () => {
     const rzpOrderId = "order_auth_only_1";
@@ -1418,6 +1457,29 @@ describe("Shipping and COD checkout", () => {
     expect(await Order.countDocuments()).toBe(0);
   });
 
+  it("keeps alternative payment eligibility when one method has no carrier rate", async () => {
+    const ratesForMethod = mockProvider.getShippingRates.bind(mockProvider);
+    jest.spyOn(mockProvider, "getShippingRates").mockImplementation((input) =>
+      input.method === "prepaid" ? Promise.resolve([]) : ratesForMethod(input)
+    );
+    const quote = (paymentMethod) =>
+      request(app).post("/api/customers/payments/quote").set("Cookie", customerCookies)
+        .send({ addressId, paymentMethod });
+    const prepaid = await quote("prepaid");
+    expect(prepaid.status).toBe(200);
+    expect(prepaid.body.data).toMatchObject({
+      eligibility: { prepaid: true, cod: true },
+      deliveryError: { code: "NO_ELIGIBLE_COURIER" },
+      pricing: { canCheckout: false },
+    });
+    expect(prepaid.body.data.delivery).toBeUndefined();
+    expect((await quote("cod")).body.data.pricing.canCheckout).toBe(true);
+    const order = await request(app).post("/api/customers/payments/orders").set("Cookie", customerCookies)
+      .send({ addressId, paymentMethod: "prepaid", quoteId: prepaid.body.data.pricing.quoteId });
+    expect(order.status).toBe(422);
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
   it("checks pincodes and quotes prepaid and COD from stored cart data", async () => {
     expect((await publicCall("01234")).status).toBe(400);
     expect((await publicCall("999999")).body.data.serviceable).toBe(false);
@@ -1430,8 +1492,98 @@ describe("Shipping and COD checkout", () => {
       prepaid.options[0].chargePaise
     );
   });
+  it("lets admins complete older paid orders without allowing carrier-managed transitions", async () => {
+    const id = await checkout();
+    const status = (orderStatus) =>
+      request(app).patch("/api/orders/" + id + "/status")
+        .set("Authorization", "Bearer " + adminToken)
+        .send({ orderStatus });
+    await Order.findByIdAndUpdate(id, { $set: { "payment.status": "paid" } });
+    expect((await status("shipped")).status).toBe(409);
+    await Order.findByIdAndUpdate(id, {
+      $unset: { shippingMode: 1 },
+      $set: { shippingCancellationRequested: true },
+    });
+    expect((await status("shipped")).status).toBe(409);
+    await Order.findByIdAndUpdate(id, { $unset: { shippingCancellationRequested: 1 } });
+    expect((await status("shipped")).body.data.orderStatus).toBe("shipped");
+    await Shipment.create({ _id: id, mode: "staging", status: "processing" });
+    expect((await status("delivered")).status).toBe(409);
+    await Shipment.deleteOne({ _id: id });
+    expect((await status("delivered")).body.data.orderStatus).toBe("delivered");
+  });
+
+  it("recovers a delivered AWB with the carrier scan time or observation time", async () => {
+    const id = await checkout();
+    const order = await Order.findById(id);
+    await Order.updateOne({ _id: id }, { $set: { shippingBookingActive: true } });
+    await Shipment.create({ _id: id, mode: "mock", status: "processing" });
+
+    const awb = "RECOVERED-AWB";
+    jest.spyOn(mockProvider, "getDetails").mockResolvedValue({ awb, providerStatus: "Created" });
+    const carrier = jest.spyOn(mockProvider, "trackShipment").mockResolvedValue({
+      orderReference: "another-order", status: "delivered", providerStatus: "Delivered", history: [],
+    });
+    expect((await admin("get", id + "/awb")).status).toBe(409);
+    expect((await Shipment.findById(id)).awb).toBeUndefined();
+
+    const deliveryScan = "2026-12-22T12:00:00Z";
+    carrier.mockResolvedValue({
+      orderReference: order.orderNumber,
+      status: "delivered",
+      providerStatus: "Delivered",
+      history: [{ status: "delivered", providerStatus: "Delivered", at: deliveryScan }],
+    });
+    const recoveries = await Promise.all([admin("get", id + "/awb"), admin("get", id + "/awb")]);
+    for (const recovered of recoveries) {
+      expect(recovered.status).toBe(200);
+      expect(recovered.body.data).toMatchObject({ awb, status: "delivered", providerStatus: "Delivered" });
+    }
+    expect(await Shipment.findById(id)).toMatchObject({ status: "delivered", deliveredAt: new Date(deliveryScan) });
+    expect((await Order.findById(id)).orderStatus).toBe("delivered");
+
+    await Shipment.updateOne({ _id: id }, { $unset: { deliveredAt: 1 } });
+    carrier.mockResolvedValue({ status: "delivered", providerStatus: "Delivered", history: [] });
+    const observed = Date.now();
+    await trackShipment(id);
+    expect((await Shipment.findById(id)).deliveredAt.getTime()).toBeGreaterThanOrEqual(observed);
+  });
+
+  it("clears only the verified carrier rejection with a lost local acknowledgement", async () => {
+    const id = await checkout();
+    expect((await admin("post", "create").send({ orderId: id })).status).toBe(201);
+    const { awb } = await Shipment.findById(id);
+    const requestedAt = new Date(Date.now() - 120_000);
+    await Shipment.updateOne({ _id: id }, { $set: { cancellationPending: true, cancellationRequestedAt: requestedAt } });
+    const carrier = jest.spyOn(mockProvider, "trackShipment").mockResolvedValue({
+      status: "created", providerStatus: "Created", history: [], cancellationRejected: true,
+    });
+    expect(await trackShipment(id)).toMatchObject({ cancellationPending: true });
+    await expect(reconcileShipmentCancellation(id, awb, {
+      rejectedAt: new Date(requestedAt.getTime() - 1).toISOString(),
+    })).rejects.toMatchObject({ statusCode: 409 });
+    carrier.mockResolvedValue({ status: "created", providerStatus: "Created", history: [] });
+    await expect(reconcileShipmentCancellation(id, awb, {
+      rejectedAt: requestedAt.toISOString(),
+    })).rejects.toMatchObject({ statusCode: 409 });
+    carrier.mockResolvedValue({
+      status: "created", providerStatus: "Created", history: [], cancellationRejected: true,
+    });
+    await reconcileShipmentCancellation(id, awb, { rejectedAt: requestedAt.toISOString() });
+    expect((await Shipment.findById(id)).cancellationPending).toBe(false);
+    expect((await Order.findById(id)).shippingBookingActive).toBe(true);
+  });
+
   it("books exactly once, restricts access, and delivers through the mock lifecycle", async () => {
     const orderId = await checkout();
+    const getStats = () =>
+      request(app).get("/api/orders/stats").set("Authorization", "Bearer " + adminToken);
+    expect((await getStats()).body.data).toMatchObject({
+      newCount: 1,
+      pendingCount: 1,
+      todayCount: 0,
+      todayRevenue: 0,
+    });
     const create = () => admin("post", "create").send({ orderId });
     expect((await request(app).post("/api/shipping/create").send({ orderId })).status).toBe(401);
     expect(
@@ -1503,6 +1655,9 @@ describe("Shipping and COD checkout", () => {
       expect((await Order.findById(orderId)).orderStatus).toBe(orderStatus);
       expect((await adminDetail()).body.data.orderStatus).toBe(orderStatus);
       expect((await customerDetail()).body.data.orderStatus).toBe(orderStatus);
+      if (status === "out_for_delivery") {
+        expect((await getStats()).body.data).toMatchObject({ pendingCount: 1, todayRevenue: 0 });
+      }
       if (status === "picked_up")
         expect(
           (
@@ -1628,6 +1783,12 @@ describe("Shipping and COD checkout", () => {
     expect((await cancel()).status).toBe(409);
     expect((await cancel()).status).toBe(409);
     expect(providerCancel).toHaveBeenCalledTimes(1);
+    const pending = await Shipment.findById(id);
+    expect(pending.cancellationPending).toBe(true);
+    expect(pending.cancellationRequestedAt).toBeInstanceOf(Date);
+    expect(pending.cancellationAcceptedAt.getTime()).toBeGreaterThanOrEqual(
+      pending.cancellationRequestedAt.getTime()
+    );
     expect((await ProductVariant.findById(variantA.id)).stock).toBe(8);
     expect((await Order.findById(id)).orderStatus).toBe("packed");
     jest
@@ -1811,6 +1972,13 @@ describe("Shipping and COD checkout", () => {
     jest.spyOn(mockProvider, "getDetails").mockResolvedValue({
       awb: "RECOVERED-AWB",
       courier: "Mock Surface",
+    });
+    const pending = await Shipment.findById(orderId);
+    jest.spyOn(mockProvider, "trackShipment").mockResolvedValue({
+      orderReference: pending.bookingReference,
+      status: "created",
+      providerStatus: "Created",
+      history: [],
     });
     expect((await admin("get", orderId + "/awb")).status).toBe(200);
     expect(await Shipment.findById(orderId)).toMatchObject({

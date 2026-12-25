@@ -15,7 +15,12 @@ const eventLabels = {
   delivered: "Delivered",
   cancelled: "Shipment cancelled",
   failed: "Shipment failed",
+  rto_initiated: "Shipment returning to sender",
+  rto_delivered: "Shipment returned to sender",
 };
+
+export const returnShipmentNotice = (status) =>
+  status === "rto_initiated" || status === "rto_delivered" ? eventLabels[status] : null;
 
 export const terminalShipment = (status) =>
   ["cancelled", "delivered", "rto_delivered"].includes(status);

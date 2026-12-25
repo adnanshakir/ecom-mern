@@ -3,7 +3,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
-import { deliveryMilestones, trackingEvents } from "@/lib/deliveryTimeline.mjs";
+import { deliveryMilestones, returnShipmentNotice, trackingEvents } from "@/lib/deliveryTimeline.mjs";
 import { orderDate } from "./OrderSections";
 
 export function CarrierEvents({ history, courier }) {
@@ -118,6 +118,9 @@ export function DeliveryTimeline({ order, shipment }) {
           </li>
         ))}
       </ol>
+      {returnShipmentNotice(shipment?.status) && (
+        <p role="status" className="text-sm font-medium">{returnShipmentNotice(shipment.status)}</p>
+      )}
       {issue && <p className="text-sm text-muted-foreground">{issue}</p>}
       <CarrierEvents history={shipment?.history} courier={shipment?.courier} />
     </div>

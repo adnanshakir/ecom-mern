@@ -4,7 +4,17 @@
 
 Set `SHIPPING_SYNC_ENABLED=true` on the long-running backend process that starts `server.js` to persist carrier updates for active shipments. Set `SHIPPING_SYNC_INTERVAL_MINUTES` to control the time between attempts for each shipment. It defaults to 30 minutes. The backend checks immediately on startup and every minute thereafter and claims up to ten due shipments per tick.
 
-Customers see the persisted tracking state in their orders. Admin users can also synchronize an active shipment manually. Monitor delayed tracking updates and bookings awaiting carrier cancellation confirmation after deployment.
+Customers can refresh active carrier tracking from the order page. This serves as a fallback when the scheduler is stopped. Admin users can also synchronize the shipment.
+
+## Customer profile and replacement booking rollout
+
+Before switching customer profile writers, run `node --env-file=.env src/scripts/auditCustomerIdentity.js --dry-run` from the server directory and back up the database. Resolve ambiguous aliases and duplicate profiles with writes paused. Keep the chosen profile's addresses and reassign dependent orders, carts, wishlists, reviews, device tokens, and notification logs before retiring a duplicate. Resolve unique-key conflicts explicitly for carts, wishlists, and reviews. The audit reports duplicates without exposing customer IDs.
+
+With older customer writers drained, run `node --env-file=.env src/scripts/auditCustomerIdentity.js --normalize-profile-keys` on a replica set and rerun the audit before allowing writes. The command refuses ambiguous or duplicate profiles, keeps existing profile IDs, and updates redundant review ownership references for verified aliases. The same canonical string key then works for both profile writers. Both writers use the Better Auth customer record for display names. If a deployment already wrote different profile-only names, reconcile those names before rollback.
+
+Live and staging replacement bookings require `SHIPPING_REBOOK_ENABLED=true`. Enable them only after all shipping API and reconciliation processes support booking references. For rollback, disable new replacements first and keep replacement-aware tracking, document downloads, cancellations, and reconciliation running while any replacement bookings are active or awaiting verification. Use the exact current booking reference when confirming a replacement is absent. The display order number and archived AWBs cannot identify a replacement.
+
+The storefront can use the previous API's priced delivery quote. A quote without a carrier rate cannot authorize checkout. When the selected method has no eligible courier, customers can choose another available payment method for the same address.
 
 A high-performance, enterprise-grade Node.js & Express REST API built with MongoDB (Mongoose) powering the Fibio wholesale e-commerce storefront and admin dashboard.
 
@@ -580,6 +590,19 @@ pnpm test
 ```
 
 ---
+
+## Shipping and checkout deployment
+
+Deploy the checkout API to every instance serving storefront checkout before deploying the storefront. Verify that `POST /api/customers/payments/quote` returns a delivery quote with an authenticated test shopper. During a rollback, roll the storefront back first so it can reach a compatible API.
+
+Route all order-admin traffic to shipping-aware servers before accepting carrier bookings or COD orders. An older order-admin server can refund and restock a booked order while the carrier can still deliver it. Older servers also cannot manage confirmed COD orders. During rollback, keep the shipping-aware order-admin and shipping routes serving those orders until all affected bookings and COD orders are resolved.
+
+If a carrier cancellation remains pending, check the original AWB with the carrier. Run reconciliation from the server directory in that shipping environment.
+
+- If the carrier confirms it never received the request, run `node src/scripts/reconcileShipment.js ORDER_ID --confirm-cancel-not-submitted AWB`.
+- If the carrier confirms it rejected the current request, copy the request timestamp from the admin shipment view. Verify that the carrier's rejection belongs to that request, then run `node src/scripts/reconcileShipment.js ORDER_ID --confirm-cancel-rejected AWB REQUESTED_AT` with the displayed ISO timestamp.
+
+After reconciliation, retry shipment cancellation from the admin UI. The order's booking remains active until the carrier confirms cancellation. Fulfil existing paid orders without a carrier booking using the status controls on the admin order page. An already-shipped order can be marked delivered, and an older placed or packed order without a shipping mode can be marked shipped or delivered.
 
 ## 🚀 Environment Setup & Quick Start
 

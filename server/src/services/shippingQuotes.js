@@ -79,7 +79,8 @@ export async function shippingRates(items, address, method, eligibility) {
   if (options.some(({ chargePaise }) => !Number.isSafeInteger(chargePaise) || chargePaise < 0))
     throw new ApiError(502, "Invalid shipping rate");
   options.sort((a, b) => a.chargePaise - b.chargePaise || a.courier.localeCompare(b.courier));
-  if (!options.length) throw new ApiError(422, "No eligible courier for this parcel");
+  if (!options.length)
+    throw new ApiError(422, "No eligible courier for this parcel", "NO_ELIGIBLE_COURIER");
   return { mode: config.shipping.mode, parcel, options };
 }
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deliveryMilestones, trackingEvents } from "../src/lib/deliveryTimeline.mjs";
+import { deliveryMilestones, returnShipmentNotice, trackingEvents } from "../src/lib/deliveryTimeline.mjs";
 
 const delivery = { status: "delivered", at: "2026-12-22T12:00:00.000Z" };
 const pickup = { status: "picked_up", at: "2026-12-21T08:00:00.000Z", location: "Mumbai" };
@@ -13,6 +13,12 @@ test("displays carrier events chronologically and deduplicates an equivalent tim
     ["Picked up", "Delivered"]
   );
   assert.equal(events[0].location, "Mumbai");
+});
+
+test("labels a return from shipment state without a carrier history scan", () => {
+  assert.equal(returnShipmentNotice("rto_initiated"), "Shipment returning to sender");
+  assert.equal(returnShipmentNotice("rto_delivered"), "Shipment returned to sender");
+  assert.equal(returnShipmentNotice("out_for_delivery"), null);
 });
 
 test("delivered completes the final stage using recorded shipment time", () => {

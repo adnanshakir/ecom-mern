@@ -19,6 +19,7 @@ export function numericAddressInput(field, input) {
 }
 
 export function addressDraft(user, address) {
+  const country = address?.country?.trim().toLowerCase();
   return {
     fullName: user?.name || "",
     line1: "",
@@ -26,8 +27,8 @@ export function addressDraft(user, address) {
     city: "",
     state: "",
     postalCode: "",
-    country: "India",
     ...address,
+    country: country === "in" ? "IN" : (country === "india" ? "India" : (address?.country || "India")),
     state: addressState(address?.state, user?.addressStates ?? {}) || address?.state || "",
     phone: mobileDigits(address ? address.phone : user?.phoneNumber),
     type: address?.type || (/^(work|office)$/i.test(address?.label || "") ? "work" : "home"),

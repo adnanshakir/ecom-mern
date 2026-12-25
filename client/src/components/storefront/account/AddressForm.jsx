@@ -25,6 +25,8 @@ const fields = [
   ["postalCode", "Pincode", "postal-code"],
 ];
 
+const inlineErrorFields = new Set(["type", ...fields.map(([name]) => name)]);
+
 function StatePicker({ id, value, states, onChange, onBlur, invalid, disabled }) {
   const names = [...new Set(Object.values(states))];
   return (
@@ -85,7 +87,7 @@ function StatePicker({ id, value, states, onChange, onBlur, invalid, disabled })
   );
 }
 
-export function AddressForm({ user, address, onSave, onCancel }) {
+export function AddressForm({ user, address, onSave, onCancel, saveBlocked = false }) {
   const [draft, setDraft] = useState(() => addressDraft(user, address));
   const [errors, setErrors] = useState({});
   const [message, setMessage] = useState("");
@@ -119,7 +121,7 @@ export function AddressForm({ user, address, onSave, onCancel }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (lock.current) return;
+    if (lock.current || saveBlocked) return;
     const result = validateAddress(draft, states);
     const issues = { ...result.errors, ...rejected.current };
     setErrors(issues);
@@ -131,8 +133,14 @@ export function AddressForm({ user, address, onSave, onCancel }) {
       await onSave(result.address);
     } catch (error) {
       const detail = error.response?.data;
-      setErrors(detail?.fields ?? {});
-      setMessage(detail?.fields ? "" : detail?.message || "Could not save the address");
+      const fieldErrors = detail?.fields ?? {};
+      setErrors(fieldErrors);
+      const keys = Object.keys(fieldErrors);
+      setMessage(
+        keys.length && keys.every((key) => inlineErrorFields.has(key))
+          ? ""
+          : detail?.message || "Could not save the address"
+      );
     } finally {
       lock.current = false;
       setBusy(false);
@@ -266,7 +274,7 @@ export function AddressForm({ user, address, onSave, onCancel }) {
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy}>
+        <Button type="submit" disabled={busy || saveBlocked}>
           Save address
         </Button>
         <Button type="button" variant="outline" disabled={busy} onClick={onCancel}>

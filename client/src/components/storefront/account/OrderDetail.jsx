@@ -145,6 +145,10 @@ export function OrderDetail({ id }) {
     try {
       if (kind === "invoice") await downloadDocument(api, id, "invoice");
       if (kind === "cancel") await api.post(base + "/cancel");
+      if (kind === "track") {
+        const { data } = await api.get("/shipping/" + id + "/track");
+        setMessage(data.data.stale ? "Showing the last available tracking update." : "Tracking refreshed.");
+      }
     } catch (actionError) {
       setMessage(actionError.response?.data?.message || "Action unavailable");
     } finally {
@@ -248,7 +252,16 @@ export function OrderDetail({ id }) {
       )}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="grid min-w-0 gap-4">
-          <OrderSection title="Delivery progress">
+          <OrderSection
+            title="Delivery progress"
+            actions={
+              hasTracking && !terminalShipment(shipment.status) && (
+                <Button variant="outline" size="sm" disabled={busy} onClick={() => action("track")}>
+                  Refresh tracking
+                </Button>
+              )
+            }
+          >
             <DeliveryTimeline order={order} shipment={shipment} />
           </OrderSection>
           <OrderSection title="Purchased items">

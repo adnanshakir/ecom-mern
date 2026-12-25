@@ -34,6 +34,8 @@ const shipmentSchema = new mongoose.Schema(
     failureReason: String,
     retryCount: { type: Number, default: 0 },
     cancellationPending: Boolean,
+    cancellationRequestedAt: Date,
+    cancellationAcceptedAt: Date,
     mockFault: String,
   },
   { timestamps: true, optimisticConcurrency: true }
