@@ -107,7 +107,7 @@ function Amount({ label, value, negative = false }) {
     <div className="flex justify-between gap-3">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="shrink-0 text-right tabular-nums">
-        {negative && "?"}
+        {negative && "−"}
         {formatPrice(value)}
       </dd>
     </div>

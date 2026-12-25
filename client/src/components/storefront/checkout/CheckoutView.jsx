@@ -4,7 +4,7 @@ import { PricingBreakdown } from "@/components/orders/OrderSections";
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import { ArrowLeft, Loader2, MapPin, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -66,6 +66,19 @@ export function CheckoutView() {
   const authReady = useSelector((state) => state.customerAuth.authReady);
   const user = useSelector((state) => state.customerAuth.user);
   const customerId = user?.id;
+  const authEpoch = useSelector((state) => state.customerAuth.authEpoch);
+  const store = useStore();
+  const currentAddressSession = () => {
+    const auth = store.getState().customerAuth;
+    if (
+      auth.status !== "authenticated" ||
+      auth.user?.id !== customerId ||
+      auth.authEpoch !== authEpoch
+    ) {
+      return null;
+    }
+    return auth.user;
+  };
   const reconciliationKey = `${RECONCILIATION_STORAGE_KEY}:${customerId}`;
   const cartQuoteId = useSelector((state) => state.cart.pricing?.quoteId);
   const [directCheckoutItem, setDirectCheckoutItem] = useState(undefined);
@@ -259,6 +272,12 @@ export function CheckoutView() {
       paymentMethod,
       quote?.pricing.quoteId,
     ]);
+  const clearCheckoutAttempt = () => {
+    idempotencyKeyRef.current = "";
+    sessionStorage.removeItem(checkoutKey);
+    sessionStorage.removeItem(checkoutKey + ":order");
+  };
+
   const applyPaymentOutcome = ({
     outcomeStatus,
     orderId,
@@ -269,18 +288,16 @@ export function CheckoutView() {
     notifyPending = true,
   }) => {
     if (outcomeStatus === "paid") {
-      idempotencyKeyRef.current = "";
+      clearCheckoutAttempt();
       persistPendingReconciliation(null);
       if (!directCheckoutItem) dispatch(refreshCustomerCart());
       sessionStorage.removeItem("fibio:buy-now");
-      sessionStorage.removeItem(checkoutKey);
-      sessionStorage.removeItem(checkoutKey + ":order");
       toast.success("Payment successful");
       router.replace(`/account/orders/${orderId}`);
       return true;
     }
     if (outcomeStatus === "refunded") {
-      idempotencyKeyRef.current = "";
+      clearCheckoutAttempt();
       persistPendingReconciliation(null);
       toast.error(
         message || "An item went out of stock after checkout began. Your payment has been refunded."
@@ -398,32 +415,40 @@ export function CheckoutView() {
       ? addresses.map((address) => (address._id === nextAddress._id ? nextAddress : address))
       : [...addresses, { ...nextAddress, isDefault: addresses.length === 0 }];
 
+    if (!currentAddressSession()) return;
     try {
       const { data } = await updateCustomerProfileRequest({ addresses: nextAddresses });
+      const current = currentAddressSession();
+      if (!current) return;
       const saved = data.data.addresses || nextAddresses;
-      dispatch(setCustomerAuthSession({ ...user, addresses: saved }));
+      dispatch(setCustomerAuthSession({ ...current, addresses: saved }));
       setAddresses(saved);
       setSelectedAddressId(nextAddress._id || saved[saved.length - 1]?._id || "");
       setQuoteAttempt((attempt) => attempt + 1);
       setAddressForm(null);
       toast.success("Address saved");
     } catch (error) {
-      toast.error(error.response?.data?.message || "Unable to save address");
+      if (currentAddressSession())
+        toast.error(error.response?.data?.message || "Unable to save address");
     }
   };
 
   /** Replace the saved addresses after removing the selected address. */
   const removeAddress = async (addressId) => {
+    if (!currentAddressSession()) return;
     try {
       const { data } = await updateCustomerProfileRequest({
         addresses: addresses.filter((address) => address._id !== addressId),
       });
+      const current = currentAddressSession();
+      if (!current) return;
       const saved = data.data.addresses || [];
-      dispatch(setCustomerAuthSession({ ...user, addresses: saved }));
+      dispatch(setCustomerAuthSession({ ...current, addresses: saved }));
       setAddresses(saved);
       setSelectedAddressId(saved[0]?._id || "");
     } catch (error) {
-      toast.error(error.response?.data?.message || "Unable to remove address");
+      if (currentAddressSession())
+        toast.error(error.response?.data?.message || "Unable to remove address");
     }
   };
 
@@ -472,8 +497,7 @@ export function CheckoutView() {
           );
       const order = orderResponse.data;
       if (previousOrderId && order.status) {
-        sessionStorage.removeItem(checkoutKey);
-        sessionStorage.removeItem(checkoutKey + ":order");
+        if (order.status === "paid" || order.status === "refunded") clearCheckoutAttempt();
         if (!directCheckoutItem) dispatch(refreshCustomerCart());
         router.replace("/account/orders/" + previousOrderId);
         return;
@@ -587,7 +611,13 @@ export function CheckoutView() {
       });
       razorpay.open();
     } catch (error) {
-      if (error.response?.data?.code === "QUOTE_CHANGED") {
+      const code = error.response?.data?.code;
+      if (code === "PAYMENT_ATTEMPT_CLOSED") {
+        clearCheckoutAttempt();
+        setQuoteAttempt((attempt) => attempt + 1);
+        if (!directCheckoutItem) dispatch(refreshCustomerCart());
+      }
+      if (code === "QUOTE_CHANGED") {
         idempotencyKeyRef.current = "";
         setQuoteAttempt((attempt) => attempt + 1);
         dispatch(refreshCustomerCart());

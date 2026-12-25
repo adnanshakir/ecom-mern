@@ -81,6 +81,21 @@ describe("POST /api/products/:productId/variants", () => {
   });
 });
 
+it("keeps dimensions when omitted and removes them on an explicit clear", async () => {
+  const variant = await ProductVariant.findOne({ sku: "TS-SM-RED" });
+  const update = (payload) =>
+    request(app).put(`/api/products/${productId}/variants/${variant.id}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send(payload);
+  const dimensionsCm = { length: 10, width: 20, height: 30 };
+  expect((await update({ dimensionsCm })).body.data.dimensionsCm).toEqual(dimensionsCm);
+  expect((await update({ price: 30 })).body.data.dimensionsCm).toEqual(dimensionsCm);
+  expect((await update({ dimensionsCm: null, price: 35 })).status).toBe(200);
+  const stored = await ProductVariant.collection.findOne({ _id: variant._id });
+  expect(stored).not.toHaveProperty("dimensionsCm");
+  expect(stored.price).toBe(35);
+});
+
 describe("DELETE /api/products/:productId/variants/:id", () => {
   it("blocks deleting the only remaining variant", async () => {
     const variant = await ProductVariant.findOne({ sku: "TS-SM-RED" });

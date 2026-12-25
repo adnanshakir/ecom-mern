@@ -15,7 +15,7 @@ import { mockControls } from "../validations/shipping.js";
 
 const settings = config.shipping;
 const conflict = (message) => new ApiError(409, message);
-export function shipmentView(s, stale = false, includeMockControls = true) {
+export function shipmentView(s, stale = false, includeAdminFields = true) {
   return {
     orderId: s._id,
     shipmentId: s._id,
@@ -24,6 +24,8 @@ export function shipmentView(s, stale = false, includeMockControls = true) {
     status: s.status,
     providerStatus: s.providerStatus,
     cancellationPending: Boolean(s.cancellationPending),
+    ...(includeAdminFields &&
+      s.cancellationPending && { cancellationRequestedAt: s.cancellationRequestedAt }),
     awb: s.awb,
     courier: s.courier,
     charges: s.charges,
@@ -33,7 +35,7 @@ export function shipmentView(s, stale = false, includeMockControls = true) {
     bookedAt: s.bookedAt,
     deliveredAt: s.deliveredAt,
     stale,
-    ...(includeMockControls &&
+    ...(includeAdminFields &&
       mockControls &&
       s.mode === "mock" && {
         mockControls: true,
@@ -202,8 +204,10 @@ export async function trackShipment(id, { customer = false } = {}) {
       ...(update.cancellationRejected &&
         s.cancellationPending &&
         current.cancellationPending &&
-        (!s.cancellationRequestedAt || s.cancellationAcceptedAt) &&
-        current.cancellationRequestedAt?.getTime() === s.cancellationRequestedAt?.getTime() && {
+        // iThink reports an order-level rejection without identifying the cancellation request.
+        // A timestamped claim can only be cleared after an operator verifies that specific attempt.
+        !s.cancellationRequestedAt &&
+        !current.cancellationRequestedAt && {
           cancellationPending: false,
         }),
       lastSyncAt: new Date(),
@@ -284,6 +288,49 @@ export async function cancelShipment(id) {
   return shipmentView(cancelled);
 }
 
+export async function reconcileShipmentCancellation(id, awb, { rejectedAt = null } = {}) {
+  const shipment = await findShipment(id);
+  const order = await ownedOrder(id);
+  const requestedAt = shipment.cancellationRequestedAt;
+  const settlingTime = Math.max(settings.timeoutMs * 2, 60_000);
+  if (
+    shipment.awb !== awb ||
+    !shipment.cancellationPending ||
+    !order.shippingBookingActive ||
+    Date.now() - (requestedAt ?? shipment.updatedAt).getTime() < settlingTime ||
+    (rejectedAt
+      ? requestedAt?.toISOString() !== rejectedAt
+      : Boolean(shipment.cancellationAcceptedAt))
+  ) {
+    throw conflict("No settled cancellation matches the specified carrier request");
+  }
+
+  const tracking = await provider.trackShipment(shipment);
+  if (
+    (settings.mode !== "mock" && String(tracking.orderReference) !== order.orderNumber) ||
+    !beforePickup(tracking.status) ||
+    (rejectedAt && !tracking.cancellationRejected)
+  ) {
+    throw conflict("Carrier tracking did not verify the cancellation outcome for this booking");
+  }
+
+  // A carrier rejection alone cannot identify the request. The operator verifies the exact
+  // requested-at timestamp with the carrier, while the query prevents resetting a newer claim.
+  const result = await Shipment.updateOne(
+    {
+      _id: id,
+      mode: settings.mode,
+      awb,
+      status: { $in: ["created", "pickup_scheduled"] },
+      cancellationPending: true,
+      cancellationRequestedAt: requestedAt ?? null,
+      ...(!rejectedAt && { cancellationAcceptedAt: null }),
+    },
+    { $set: { cancellationPending: false }, $inc: { __v: 1 } }
+  );
+  if (!result.modifiedCount) throw conflict("Cancellation changed during reconciliation");
+}
+
 export async function mockControl(id, { status, fault }) {
   if (!mockControls) throw new ApiError(404, "Mock controls unavailable");
   await findShipment(id);
@@ -310,34 +357,56 @@ export async function ownedOrder(id, customer) {
   return order;
 }
 
+export async function recoverShipmentTracking(shipment, order, { awb, courier }) {
+  const tracking = await provider.trackShipment({ awb });
+  if (
+    String(tracking.orderReference) !== order.orderNumber ||
+    ![...shipmentStages, "cancelled", "rto_initiated", "rto_delivered"].includes(tracking.status)
+  ) {
+    throw conflict("Carrier tracking did not verify the booking status. Retry before attaching the AWB.");
+  }
+
+  const observedAt = new Date();
+  return synchronizeShipment(shipment._id, (current) => {
+    if (current.awb || current.status !== "processing")
+      throw conflict("Booking has already been reconciled");
+    return {
+      awb,
+      providerReference: order.orderNumber,
+      courier: tracking.courier || courier || order.shippingOption?.courier,
+      status: tracking.status,
+      providerStatus: tracking.providerStatus,
+      history: tracking.history,
+      bookedAt: observedAt,
+      lastSyncAt: observedAt,
+      estimatedDelivery: tracking.estimatedDelivery || order.shippingOption?.estimatedDelivery,
+      failureReason: null,
+    };
+  });
+}
+
 export async function inspectBooking(id, recover = false) {
   const shipment = await findShipment(id);
   const order = await ownedOrder(id);
   const details = await provider.getDetails(shipment, order);
-  if (recover && !shipment.awb && shipment.status === "processing") {
-    await synchronizeShipment(id, (current) =>
-      !current.awb && current.status === "processing"
-        ? {
-            awb: details.awb,
-            providerReference: order.orderNumber,
-            courier: details.courier || order.shippingOption?.courier,
-            status: "created",
-            providerStatus: "created",
-            bookedAt: new Date(),
-            lastSyncAt: new Date(),
-            estimatedDelivery: details.estimatedDelivery || order.shippingOption?.estimatedDelivery,
-            failureReason: null,
-            history: [shipmentEvent("created")],
-          }
-        : null
-    );
-  }
+  const recovered =
+    recover && !shipment.awb && shipment.status === "processing"
+      ? await recoverShipmentTracking(shipment, order, details)
+      : null;
   if (details.billedCarrierCostPaise !== undefined)
     await Shipment.updateOne(
       { _id: id, awb: details.awb },
       { $set: { billedCarrierCostPaise: details.billedCarrierCostPaise } }
     );
-  return details;
+  return recovered
+    ? {
+        ...details,
+        courier: recovered.courier,
+        status: recovered.status,
+        providerStatus: recovered.providerStatus,
+        estimatedDelivery: recovered.estimatedDelivery,
+      }
+    : details;
 }
 
 export async function shipmentDocument(id, kind, customer) {

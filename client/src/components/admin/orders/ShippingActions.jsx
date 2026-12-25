@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { Copy, MoreHorizontal } from "lucide-react";
 import api from "@/services/admin/axios";
 import { downloadDocument } from "@/services/shippingDocuments";
@@ -45,7 +46,9 @@ export function ShippingActions({ order, allowed, reload }) {
     !order.stockRestored &&
     !order.fulfillmentRecoveryNeeded &&
     (!payment.refundStatus || payment.refundStatus === "none") &&
-    (!order.shippingMode || order.shippingMode === order.shipmentSetup?.mode) &&
+    (order.shippingMode
+      ? order.shippingMode === order.shipmentSetup?.mode
+      : order.shipmentSetup?.mode !== "production") &&
     (payment.method === "cod"
       ? order.codConfirmedAt && payment.status === "pending"
       : payment.status === "paid" &&
@@ -57,7 +60,7 @@ export function ShippingActions({ order, allowed, reload }) {
   const parcel = order.shippingPackage;
   const base = "/shipping/" + order._id;
 
-  async function run(action) {
+  async function run(action, targetStatus) {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
@@ -70,6 +73,7 @@ export function ShippingActions({ order, allowed, reload }) {
       "cancel",
       "cancelOrder",
       "pack",
+      "legacyStatus",
     ].includes(action);
     try {
       if (["label", "invoice", "manifest"].includes(action)) {
@@ -91,8 +95,10 @@ export function ShippingActions({ order, allowed, reload }) {
         });
       } else if (action === "cancelOrder") {
         await api.post("/orders/" + order._id + "/cancel");
-      } else if (action === "pack") {
-        await api.patch("/orders/" + order._id + "/status", { orderStatus: "packed" });
+      } else if (action === "pack" || action === "legacyStatus") {
+        await api.patch("/orders/" + order._id + "/status", {
+          orderStatus: action === "pack" ? "packed" : targetStatus,
+        });
       } else if (action === "details" || action === "awb") {
         const { data } = await api.get(base + "/" + action);
         const details = data.data;
@@ -207,6 +213,12 @@ export function ShippingActions({ order, allowed, reload }) {
             )}
           </dl>
         )}
+        {allowed && shipment?.cancellationPending && shipment.cancellationRequestedAt && (
+          <p className="text-sm text-muted-foreground">
+            Cancellation requested at{" "}
+            <time dateTime={shipment.cancellationRequestedAt}>{shipment.cancellationRequestedAt}</time>
+          </p>
+        )}
         <DeliveryProgress order={order} shipment={shipment} />
         {allowed && (
           <div className="flex flex-wrap gap-2 border-t pt-3">
@@ -219,6 +231,22 @@ export function ShippingActions({ order, allowed, reload }) {
               <Button variant="outline" disabled={busy} onClick={() => run("pack")}>
                 Mark packed
               </Button>
+            )}
+            {order.legacyFulfillmentTargets?.includes("shipped") && (
+              <ConfirmOrderAction
+                title="Mark shipped"
+                description="Mark this paid order as shipped without a carrier booking."
+                disabled={busy}
+                onConfirm={() => run("legacyStatus", "shipped")}
+              />
+            )}
+            {order.legacyFulfillmentTargets?.includes("delivered") && (
+              <ConfirmOrderAction
+                title="Mark delivered"
+                description="Mark this paid order as delivered without a carrier booking."
+                disabled={busy}
+                onConfirm={() => run("legacyStatus", "delivered")}
+              />
             )}
             {shipment?.status === "processing" && !shipment.awb && (
               <Button disabled={busy} onClick={() => run("awb")}>
@@ -252,18 +280,27 @@ export function ShippingActions({ order, allowed, reload }) {
           </Button>
         </OrderSection>
       )}
-      {allowed && hasDocuments && (
+      {((allowed && hasDocuments) || payment.status === "paid") && (
         <OrderSection title="Documents">
           <div className="flex flex-wrap gap-2">
-            {[
-              ["label", "Shipping label"],
-              ["invoice", "Invoice"],
-              ["manifest", "Manifest"],
-            ].map(([kind, title]) => (
-              <Button key={kind} variant="outline" disabled={busy} onClick={() => run(kind)}>
-                {title}
+            {payment.status === "paid" && (
+              <Button asChild variant="outline">
+                <Link href={"/admin/orders/" + order._id + "/invoice"}>Order invoice</Link>
               </Button>
-            ))}
+            )}
+            {allowed && hasDocuments && (
+              <>
+                <Button variant="outline" disabled={busy} onClick={() => run("label")}>
+                  Shipping label
+                </Button>
+                <Button variant="outline" disabled={busy} onClick={() => run("invoice")}>
+                  Carrier invoice
+                </Button>
+                <Button variant="outline" disabled={busy} onClick={() => run("manifest")}>
+                  Manifest
+                </Button>
+              </>
+            )}
           </div>
         </OrderSection>
       )}

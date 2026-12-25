@@ -62,6 +62,46 @@ const customerDetails = async (orders) => {
 const baseQuery = () => ({ "payment.status": "paid" });
 const confirmedCodQuery = { codConfirmedAt: { $type: "date" } };
 const placedOrderQuery = { $or: [baseQuery(), confirmedCodQuery] };
+const unbookedOrder = {
+  shippingBookingActive: { $ne: true },
+  stockRestored: { $ne: true },
+  fulfillmentRecoveryNeeded: { $ne: true },
+  "payment.refundStatus": { $in: ["none", null] },
+};
+
+function legacyFulfillmentTargets(order, shipment) {
+  if (
+    shipment ||
+    order.payment?.status !== "paid" ||
+    order.shippingBookingActive ||
+    order.stockRestored ||
+    order.fulfillmentRecoveryNeeded ||
+    !["none", null, undefined].includes(order.payment.refundStatus)
+  ) {
+    return [];
+  }
+  if (order.orderStatus === "shipped") return ["delivered"];
+  if (!order.shippingMode && ["placed", "packed"].includes(order.orderStatus))
+    return ["shipped", "delivered"];
+  return [];
+}
+
+async function updateLegacyFulfillment(id, targetStatus) {
+  return mongoose.connection.transaction(async (session) => {
+    const existing = await Order.findById(id).session(session);
+    const shipment = await Shipment.exists({ _id: id }).session(session);
+    if (!existing || !legacyFulfillmentTargets(existing, shipment).includes(targetStatus))
+      throw new ApiError(409, "Fulfilment status is managed by the shipment lifecycle");
+    // Booking also updates the order in a transaction, so it cannot race a legacy transition.
+    const order = await Order.findOneAndUpdate(
+      { _id: id, ...baseQuery(), ...unbookedOrder, orderStatus: existing.orderStatus },
+      { $set: { orderStatus: targetStatus } },
+      { session, returnDocument: "after", runValidators: true }
+    );
+    if (!order) throw new ApiError(409, "The order changed. Refresh and try again.");
+    return order;
+  });
+}
 
 export const getAdminOrders = async (req, res, next) => {
   try {
@@ -160,16 +200,18 @@ export const getAdminOrder = async (req, res, next) => {
       throw new ApiError(400, "Invalid order id");
     const order = await Order.findOne({ _id: req.params.id }).populate("customer");
     if (!order) throw new ApiError(404, "Order not found");
-    const [customers, shipment] = await Promise.all([
+    const [customers, existingShipment] = await Promise.all([
       customerDetails([order]),
-      Shipment.findOne({ _id: order._id, mode: config.shipping.mode }).lean(),
+      Shipment.findById(order._id).lean(),
     ]);
+    const shipment = existingShipment?.mode === config.shipping.mode ? existingShipment : null;
     const [enriched] = await withOrderImages(customers);
     res.json({
       success: true,
       data: {
         ...withShipment(enriched, shipment),
         cancellationEligible: canRequestOrderCancellation(order, shipment),
+        legacyFulfillmentTargets: legacyFulfillmentTargets(order, existingShipment),
         shipment: shipment
           ? shipmentView(shipment, false, ["admin", "super_admin"].includes(req.user.role))
           : null,
@@ -193,6 +235,10 @@ export const updateAdminOrderStatus = async (req, res, next) => {
     if (req.body.orderStatus === "cancelled")
       return res.json({ success: true, data: await cancelOrder(req.params.id, req.user.id) });
     const targetStatus = req.body.orderStatus;
+    if (["shipped", "delivered"].includes(targetStatus)) {
+      const order = await updateLegacyFulfillment(req.params.id, targetStatus);
+      return res.json({ success: true, data: order });
+    }
     if (targetStatus !== "packed")
       throw new ApiError(409, "Fulfilment status is managed by the shipment lifecycle");
     const order = await Order.findOneAndUpdate(

@@ -13,7 +13,7 @@ import CustomerProfile from "../models/customer/customer.model.js";
 import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
 import { mockProvider } from "../providers/shipping/mock.js";
-import { trackShipment } from "../services/shipping.js";
+import { reconcileShipmentCancellation, trackShipment } from "../services/shipping.js";
 import Cart from "../models/customer/cart.model.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import { cleanupLegacyOrderIndexes } from "../config/db.js";
@@ -505,12 +505,24 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
         .set("Cookie", customerCookies);
     expect((await retry()).body.data.razorpayOrderId).toBe(gatewayId);
     status = "authorized";
-    expect((await retry()).status).toBe(409);
+    const uncertain = await retry();
+    expect(uncertain.status).toBe(409);
+    expect(uncertain.body.code).toBeUndefined();
     status = "captured";
     expect((await retry()).body.data.status).toBe("paid");
     expect((await retry()).body.data.status).toBe("paid");
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
     expect(await Order.countDocuments()).toBe(1);
+    await Order.findByIdAndUpdate(created.body.data.orderId, {
+      $set: { orderStatus: "cancelled", "payment.status": "refund_pending", "payment.refundStatus": "pending" },
+    });
+    expect((await retry()).body.code).toBeUndefined();
+    await Order.findByIdAndUpdate(created.body.data.orderId, {
+      $set: { "payment.status": "refunded", "payment.refundStatus": "processed" },
+    });
+    const closed = await retry();
+    expect(closed.status).toBe(409);
+    expect(closed.body.code).toBe("PAYMENT_ATTEMPT_CLOSED");
   });
   it("verifyPayment and reconcilePayment refuse to mark authorized (non-captured) payments as paid", async () => {
     const rzpOrderId = "order_auth_only_1";
@@ -1420,6 +1432,80 @@ describe("Shipping and COD checkout", () => {
       prepaid.options[0].chargePaise
     );
   });
+  it("lets admins complete older paid orders without allowing carrier-managed transitions", async () => {
+    const id = await checkout();
+    const status = (orderStatus) =>
+      request(app).patch("/api/orders/" + id + "/status")
+        .set("Authorization", "Bearer " + adminToken)
+        .send({ orderStatus });
+    await Order.findByIdAndUpdate(id, { $set: { "payment.status": "paid" } });
+    expect((await status("shipped")).status).toBe(409);
+    await Order.findByIdAndUpdate(id, { $unset: { shippingMode: 1 } });
+    expect((await status("shipped")).body.data.orderStatus).toBe("shipped");
+    await Shipment.create({ _id: id, mode: "staging", status: "processing" });
+    expect((await status("delivered")).status).toBe(409);
+    await Shipment.deleteOne({ _id: id });
+    expect((await status("delivered")).body.data.orderStatus).toBe("delivered");
+  });
+
+  it("recovers a delivered AWB with the carrier scan time or observation time", async () => {
+    const id = await checkout();
+    const order = await Order.findById(id);
+    await Order.updateOne({ _id: id }, { $set: { shippingBookingActive: true } });
+    await Shipment.create({ _id: id, mode: "mock", status: "processing" });
+
+    const awb = "RECOVERED-AWB";
+    jest.spyOn(mockProvider, "getDetails").mockResolvedValue({ awb, providerStatus: "Created" });
+    const carrier = jest.spyOn(mockProvider, "trackShipment").mockResolvedValue({
+      orderReference: "another-order", status: "delivered", providerStatus: "Delivered", history: [],
+    });
+    expect((await admin("get", id + "/awb")).status).toBe(409);
+    expect((await Shipment.findById(id)).awb).toBeUndefined();
+
+    const deliveryScan = "2026-12-22T12:00:00Z";
+    carrier.mockResolvedValue({
+      orderReference: order.orderNumber,
+      status: "delivered",
+      providerStatus: "Delivered",
+      history: [{ status: "delivered", providerStatus: "Delivered", at: deliveryScan }],
+    });
+    const recovered = await admin("get", id + "/awb");
+    expect(recovered.body.data).toMatchObject({ awb, status: "delivered", providerStatus: "Delivered" });
+    expect(await Shipment.findById(id)).toMatchObject({ status: "delivered", deliveredAt: new Date(deliveryScan) });
+    expect((await Order.findById(id)).orderStatus).toBe("delivered");
+
+    await Shipment.updateOne({ _id: id }, { $unset: { deliveredAt: 1 } });
+    carrier.mockResolvedValue({ status: "delivered", providerStatus: "Delivered", history: [] });
+    const observed = Date.now();
+    await trackShipment(id);
+    expect((await Shipment.findById(id)).deliveredAt.getTime()).toBeGreaterThanOrEqual(observed);
+  });
+
+  it("clears only the verified carrier rejection with a lost local acknowledgement", async () => {
+    const id = await checkout();
+    expect((await admin("post", "create").send({ orderId: id })).status).toBe(201);
+    const { awb } = await Shipment.findById(id);
+    const requestedAt = new Date(Date.now() - 120_000);
+    await Shipment.updateOne({ _id: id }, { $set: { cancellationPending: true, cancellationRequestedAt: requestedAt } });
+    const carrier = jest.spyOn(mockProvider, "trackShipment").mockResolvedValue({
+      status: "created", providerStatus: "Created", history: [], cancellationRejected: true,
+    });
+    expect(await trackShipment(id)).toMatchObject({ cancellationPending: true });
+    await expect(reconcileShipmentCancellation(id, awb, {
+      rejectedAt: new Date(requestedAt.getTime() - 1).toISOString(),
+    })).rejects.toMatchObject({ statusCode: 409 });
+    carrier.mockResolvedValue({ status: "created", providerStatus: "Created", history: [] });
+    await expect(reconcileShipmentCancellation(id, awb, {
+      rejectedAt: requestedAt.toISOString(),
+    })).rejects.toMatchObject({ statusCode: 409 });
+    carrier.mockResolvedValue({
+      status: "created", providerStatus: "Created", history: [], cancellationRejected: true,
+    });
+    await reconcileShipmentCancellation(id, awb, { rejectedAt: requestedAt.toISOString() });
+    expect((await Shipment.findById(id)).cancellationPending).toBe(false);
+    expect((await Order.findById(id)).shippingBookingActive).toBe(true);
+  });
+
   it("books exactly once, restricts access, and delivers through the mock lifecycle", async () => {
     const orderId = await checkout();
     const getStats = () =>

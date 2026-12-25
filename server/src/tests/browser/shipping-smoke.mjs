@@ -1,4 +1,5 @@
-// Run alongside a local Next dev server using the loopback URLs below.
+// In PowerShell, run from client/: $env:NEXT_PUBLIC_API_URL='http://localhost:5137/api'; pnpm dev --hostname localhost --port 3137
+// From the repository root, run: node server/src/tests/browser/shipping-smoke.mjs
 // All API records live in a disposable MongoDB replica set.
 import { connectTestDB, closeTestDB, getTestPhoneOtp } from "../../tests/setup.js";
 import { spawn } from "node:child_process";
@@ -414,6 +415,17 @@ try {
     assert.equal(gatewayCreates, 1);
     assert.equal(attemptChecks, 1);
     assert.equal((await Variant.findById(variant._id)).stock, 6);
+    const paidOrder = await Order.findOne({ "payment.razorpayOrderId": "order_fixture" });
+    await navigate("/admin/orders/" + paidOrder.id + "/invoice");
+    await visible("Print order invoice");
+    await visible(paidOrder.orderNumber);
+    await visible("Shipping test shirt");
+    const Shipment = await model("shipment");
+    await Shipment.create({ _id: paidOrder._id, mode: "mock", status: "cancelled", awb: "QA-CANCELLED" });
+    await navigate("/admin/orders/" + paidOrder.id + "/invoice");
+    await visible("Print order invoice");
+    assert.equal(await evalPage("document.body.innerText.includes('Download carrier invoice')"), false);
+    console.log("Paid order invoices are available without a booking and after carrier cancellation");
     console.log(
       "Prepaid modal dismissal, reconciled retry, capture and stock passed with a gateway test double"
     );

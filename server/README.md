@@ -581,7 +581,12 @@ Deploy the checkout API to every instance serving storefront checkout before dep
 
 Route all order-admin traffic to shipping-aware servers before accepting carrier bookings or COD orders. An older order-admin server can refund and restock a booked order while the carrier can still deliver it. Older servers also cannot manage confirmed COD orders. During rollback, keep the shipping-aware order-admin and shipping routes serving those orders until all affected bookings and COD orders are resolved.
 
-If a carrier cancellation remains pending, check the original AWB with the carrier. When the carrier confirms it never received a cancellation, run `node src/scripts/reconcileShipment.js ORDER_ID --confirm-cancel-not-submitted AWB` from the server directory in that shipping environment. The command checks that the claim is settled and the booking remains cancellable. Then retry shipment cancellation from the admin UI. Cancel or refund the order only after the carrier confirms cancellation.
+If a carrier cancellation remains pending, check the original AWB with the carrier. Run reconciliation from the server directory in that shipping environment.
+
+- If the carrier confirms it never received the request, run `node src/scripts/reconcileShipment.js ORDER_ID --confirm-cancel-not-submitted AWB`.
+- If the carrier confirms it rejected the current request, copy the request timestamp from the admin shipment view. Verify that the carrier's rejection belongs to that request, then run `node src/scripts/reconcileShipment.js ORDER_ID --confirm-cancel-rejected AWB REQUESTED_AT` with the displayed ISO timestamp.
+
+After reconciliation, retry shipment cancellation from the admin UI. The order's booking remains active until the carrier confirms cancellation. Fulfil existing paid orders without a carrier booking using the status controls on the admin order page. An already-shipped order can be marked delivered, and an older placed or packed order without a shipping mode can be marked shipped or delivered.
 
 ## 🚀 Environment Setup & Quick Start
 
