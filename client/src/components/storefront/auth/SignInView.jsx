@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
 import { Loader2, Phone, ArrowLeft, CheckCircle2, AlertCircle } from "lucide-react";
@@ -26,10 +26,23 @@ export function SignInView() {
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [step, setStep] = useState("input"); // "input" | "otp"
-  const [loading, setLoading] = useState(false);
-  const [resendLoading, setResendLoading] = useState(false);
+  const inFlight = useRef(false);
+  const [pending, setPending] = useState(null);
+  const [phoneDeadlines, setPhoneDeadlines] = useState({});
+  const [ipDeadline, setIpDeadline] = useState(0);
+  const [now, setNow] = useState(Date.now);
   const [error, setError] = useState(null);
   const [resendMessage, setResendMessage] = useState(null);
+
+  const deadline = Math.max(phoneDeadlines[phone] ?? 0, ipDeadline);
+  const secondsUntilSend = Math.max(0, Math.ceil((deadline - now) / 1000));
+
+  const coolingDown = secondsUntilSend > 0;
+  useEffect(() => {
+    if (!coolingDown) return;
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [coolingDown]);
 
   // If already authenticated, redirect safely
   useEffect(() => {
@@ -63,100 +76,97 @@ export function SignInView() {
     setPhone(raw.slice(0, 10));
   };
 
-  // SEND OTP HANDLER (Single route for login & registration)
-  const handleSendOtp = async (e) => {
-    if (e) e.preventDefault();
-    setError(null);
-    setResendMessage(null);
-
-    if (phone.length !== 10) {
-      setError("Please enter a valid 10-digit mobile number.");
+  async function sendOtp(isResend) {
+    if (inFlight.current || Date.now() < deadline) return;
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      setError("Please enter a valid 10-digit Indian mobile number.");
       return;
     }
-    setLoading(true);
-    try {
-      const formattedPhone = `+91${phone}`;
-      const { error: apiErr } = await authClient.phoneNumber.sendOtp({
-        phoneNumber: formattedPhone,
-      });
 
-      if (apiErr) {
-        setError(
-          apiErr.message || "Failed to send verification code. Please check your phone number."
-        );
-      } else {
-        setStep("otp");
-      }
-    } catch (err) {
-      setError(err.message || "An unexpected error occurred while sending OTP.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // RESEND OTP HANDLER
-  const handleResendOtp = async () => {
+    inFlight.current = true;
+    setPending(isResend ? "resend" : "send");
     setError(null);
     setResendMessage(null);
-    setResendLoading(true);
-
+    // An admitted send replaces the earlier challenge, even if delivery fails.
+    if (isResend) setOtp("");
     try {
-      const formattedPhone = `+91${phone}`;
-      const { error: apiErr } = await authClient.phoneNumber.sendOtp({
-        phoneNumber: formattedPhone,
-      });
-      if (apiErr) {
-        setError(apiErr.message || "Failed to resend OTP.");
-      } else {
-        setResendMessage("Verification code resent successfully!");
-        setTimeout(() => setResendMessage(null), 4000);
-      }
-    } catch (err) {
-      setError(err.message || "Failed to resend verification code.");
-    } finally {
-      setResendLoading(false);
-    }
-  };
-
-  // VERIFY OTP HANDLER
-  const handleVerifyOtp = async (e) => {
-    if (e) e.preventDefault();
-    if (otp.length !== 6) {
-      setError("Please enter the complete 6-digit verification code.");
-      return;
-    }
-    setError(null);
-    setLoading(true);
-
-    try {
-      const formattedPhone = `+91${phone}`;
-      const { error: apiErr } = await authClient.phoneNumber.verify({
-        phoneNumber: formattedPhone,
-        code: otp,
-      });
-
-      if (apiErr) {
-        setError(apiErr.message || "Invalid or expired verification code.");
-        setLoading(false);
+      const { error: apiError } = await authClient.phoneNumber.sendOtp(
+        { phoneNumber: `+91${phone}` },
+        {
+          retry: 0,
+          onResponse({ response }) {
+            const ipDelay = response.headers.get("X-Retry-After");
+            const phoneDelay = response.headers.get(
+              response.ok ? "X-OTP-Resend-After" : "Retry-After"
+            );
+            const current = Date.now();
+            if (ipDelay !== null && Number.isFinite(Number(ipDelay))) {
+              setIpDeadline(current + Number(ipDelay) * 1000);
+            }
+            const wait = phoneDelay ?? (response.ok ? "60" : null);
+            if (wait !== null && Number.isFinite(Number(wait))) {
+              setPhoneDeadlines((deadlines) => ({
+                ...deadlines,
+                [phone]: current + Number(wait) * 1000,
+              }));
+            }
+            setNow(current);
+          },
+        }
+      );
+      if (apiError) {
+        setError(apiError.message || "Could not send a verification code. Please try again.");
         return;
       }
 
-      // Success: Hydrate Redux session and user state
+      setStep("otp");
+      if (isResend) setResendMessage("A new verification code was requested.");
+    } catch {
+      setError("Could not send a verification code. Please try again.");
+    } finally {
+      inFlight.current = false;
+      setPending(null);
+    }
+  }
+
+  async function handleVerifyOtp(event) {
+    event.preventDefault();
+    if (inFlight.current) return;
+    if (!/^\d{6}$/.test(otp)) {
+      setError("Please enter the complete 6-digit verification code.");
+      return;
+    }
+
+    inFlight.current = true;
+    setPending("verify");
+    setError(null);
+    setResendMessage(null);
+
+    try {
+      const { error: apiError } = await authClient.phoneNumber.verify(
+        { phoneNumber: `+91${phone}`, code: otp },
+        { retry: 0 }
+      );
+      if (apiError) {
+        setError(apiError.message || "Invalid or expired verification code.");
+        return;
+      }
+
       const result = await dispatch(restoreCustomerSession());
       if (restoreCustomerSession.fulfilled.match(result) && result.payload) {
         dispatch(fetchCart());
         dispatch(fetchWishlist());
-        const from = searchParams.get("from");
-        router.push(getSafeRedirectUrl(from));
+        router.push(getSafeRedirectUrl(searchParams.get("from")));
       } else {
         setError("Signed in but failed to restore session. Please try again.");
       }
-    } catch (err) {
-      setError(err.message || "Verification failed. Please try again.");
+    } catch {
+      setError("Verification failed. Please try again.");
     } finally {
-      setLoading(false);
+      inFlight.current = false;
+      setPending(null);
     }
-  };
+  }
 
   if (!authReady || authStatus === "authenticated") return null;
 
@@ -171,21 +181,33 @@ export function SignInView() {
         </div>
 
         {error && (
-          <div className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive">
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive"
+          >
             <AlertCircle className="size-4 shrink-0 mt-0.5" />
             <div className="flex-1">{error}</div>
           </div>
         )}
 
         {resendMessage && (
-          <div className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-700 dark:text-emerald-300">
+          <div
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-700 dark:text-emerald-300"
+          >
             <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
             <span>{resendMessage}</span>
           </div>
         )}
 
         {step === "input" ? (
-          <form onSubmit={handleSendOtp} className="space-y-4">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              sendOtp(false);
+            }}
+            className="space-y-4"
+          >
             <div>
               <label
                 htmlFor="signin-phone"
@@ -208,6 +230,7 @@ export function SignInView() {
                   onKeyDown={handlePhoneKeyDown}
                   onChange={handlePhoneChange}
                   maxLength={10}
+                  disabled={Boolean(pending)}
                 />
               </div>
               <p className="mt-1.5 text-[11px] text-muted-foreground">
@@ -218,13 +241,15 @@ export function SignInView() {
             <Button
               type="submit"
               className="w-full bg-primary text-primary-foreground font-semibold h-11"
-              disabled={loading || phone.length !== 10}
+              disabled={Boolean(pending) || coolingDown || !/^[6-9]\d{9}$/.test(phone)}
             >
-              {loading ? (
+              {pending === "send" ? (
                 <>
                   <Loader2 className="size-4 animate-spin mr-2" />
                   Sending Code...
                 </>
+              ) : coolingDown ? (
+                `Send code in ${secondsUntilSend}s`
               ) : (
                 "Send Verification Code"
               )}
@@ -243,7 +268,9 @@ export function SignInView() {
                   setStep("input");
                   setError(null);
                   setOtp("");
+                  setResendMessage(null);
                 }}
+                disabled={Boolean(pending)}
                 className="inline-flex items-center gap-1 text-xs text-primary hover:underline font-semibold shrink-0"
               >
                 <ArrowLeft className="size-3" /> Change
@@ -251,12 +278,18 @@ export function SignInView() {
             </div>
 
             <div className="space-y-2 text-center">
-              <label className="block text-xs font-semibold text-foreground text-left">
+              <label
+                htmlFor="signin-otp"
+                className="block text-xs font-semibold text-foreground text-left"
+              >
                 Enter 6-Digit OTP *
               </label>
               <div className="flex justify-center pt-1">
                 <InputOTP
+                  id="signin-otp"
                   maxLength={6}
+                  autoComplete="one-time-code"
+                  disabled={Boolean(pending)}
                   pattern={REGEXP_ONLY_DIGITS}
                   value={otp}
                   onChange={(val) => {
@@ -279,9 +312,9 @@ export function SignInView() {
             <Button
               type="submit"
               className="w-full bg-primary text-primary-foreground font-semibold h-11"
-              disabled={loading || otp.length !== 6}
+              disabled={Boolean(pending) || otp.length !== 6}
             >
-              {loading ? (
+              {pending === "verify" ? (
                 <>
                   <Loader2 className="size-4 animate-spin mr-2" />
                   Verifying...
@@ -294,11 +327,15 @@ export function SignInView() {
             <div className="text-center pt-1">
               <button
                 type="button"
-                onClick={handleResendOtp}
-                disabled={resendLoading || loading}
+                onClick={() => sendOtp(true)}
+                disabled={Boolean(pending) || coolingDown}
                 className="text-xs text-muted-foreground hover:text-foreground font-medium disabled:opacity-50"
               >
-                {resendLoading ? "Resending..." : "Didn't receive the code? Resend OTP"}
+                {pending === "resend"
+                  ? "Resending..."
+                  : coolingDown
+                    ? `Resend in ${secondsUntilSend}s`
+                    : "Didn't receive the code? Resend OTP"}
               </button>
             </div>
           </form>

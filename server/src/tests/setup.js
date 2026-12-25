@@ -22,8 +22,12 @@ Object.assign(process.env, {
   FIREBASE_SERVICE_ACCOUNT_B64: "",
   ENABLE_PUSH_STUB: "",
   PUSH_ALLOWLIST_CUSTOMER_IDS: "",
-  ALLOW_MASTER_OTP: "",
-  MASTER_OTP_CODE: "",
+  SMS_PROVIDER: "mock",
+  SMS_MOCK_LOG_OTP: "false",
+  MSG91_AUTH_KEY: "",
+  MSG91_SMS_TEMPLATE_ID: "",
+  MSG91_TIMEOUT_MS: "10000",
+  LOG_DEVELOPMENT_OTP: "false",
   RAZORPAY_KEY_ID: "",
   RAZORPAY_KEY_SECRET: "",
 });
@@ -35,6 +39,14 @@ export const getTestPhoneOtp = async (phoneNumber) => {
     identifier: `phone-number-otp-${normalizePhoneNumber(phoneNumber)}`,
   });
   return doc?.value?.split(":")[0];
+};
+
+export const elapseSmsCooldown = async () => {
+  await mongoose.connection.db.collection("customerSmsLimits").updateMany({}, [
+    {
+      $set: { requests: { $map: { input: "$requests", in: { $subtract: ["$$this", 61_000] } } } },
+    },
+  ]);
 };
 
 export const connectTestDB = async () => {

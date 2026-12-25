@@ -1,5 +1,6 @@
 ﻿import { shippingConfig } from "./shipping.js";
 import dotenv from "dotenv";
+import { loadSmsConfig } from "../services/sms/sms.config.js";
 import { fileURLToPath } from "node:url";
 
 // Development loads server/.env. Tests inject isolated values and production uses deployment secrets.
@@ -110,13 +111,8 @@ export function loadConfig(env = process.env) {
       accessExpiry: "15m",
       refreshExpiry: "7d",
     },
-    masterOtp: {
-      get isAllowed() {
-        return !production() && value("ALLOW_MASTER_OTP") === "true";
-      },
-      get masterCode() {
-        return value("MASTER_OTP_CODE");
-      },
+    get sms() {
+      return loadSmsConfig(env, this.nodeEnv);
     },
     get logDevelopmentOtp() {
       return this.nodeEnv === "development" && value("LOG_DEVELOPMENT_OTP") === "true";
@@ -185,6 +181,7 @@ export function loadConfig(env = process.env) {
     }
   }
 
+  void config.sms;
   return Object.freeze(config);
 }
 

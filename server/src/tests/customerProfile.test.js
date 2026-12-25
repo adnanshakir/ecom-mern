@@ -2,7 +2,13 @@ import { jest, describe, it, expect, beforeAll, afterEach, afterAll } from "@jes
 import request from "supertest";
 import mongoose from "mongoose";
 import app from "../app.js";
-import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
+import {
+  connectTestDB,
+  closeTestDB,
+  clearTestDB,
+  elapseSmsCooldown,
+  getTestPhoneOtp,
+} from "./setup.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import CustomerProfile from "../models/customer/customer.model.js";
 import { auditCustomerIdentity } from "../scripts/auditCustomerIdentity.js";
@@ -21,10 +27,11 @@ afterAll(async () => {
 });
 
 async function loginWithPhone(phoneNumber) {
-  await request(app)
+  const sent = await request(app)
     .post("/api/v1/customers/auth/phone-number/send-otp")
     .set("Origin", "http://localhost:3000")
     .send({ phoneNumber });
+  expect(sent.status).toBe(200);
 
   const code = await getTestPhoneOtp(phoneNumber);
   const verifyRes = await request(app)
@@ -327,6 +334,7 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
     expect(requests.every(({ status }) => status === 200)).toBe(true);
     const [profile] = await CustomerProfile.find({ authUserId });
     expect(await CustomerProfile.countDocuments({ authUserId })).toBe(1);
+    await elapseSmsCooldown();
     const returning = await loginWithPhone("+919876543210");
     expect(returning.verifyRes.body.user.profileId).toBe(String(profile._id));
   });

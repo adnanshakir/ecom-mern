@@ -1,6 +1,11 @@
 import mongoose from "mongoose";
 import { pathToFileURL } from "node:url";
 import { createHmac, randomBytes } from "node:crypto";
+import {
+  isCanonicalIndianPhoneNumber,
+  normalizePhoneNumber,
+  storedIndianPhoneVariants,
+} from "../utils/phoneUtils.js";
 
 const collections = [
   "customerAccount",
@@ -37,12 +42,42 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
     createHmac("sha256", auditSalt).update(String(value)).digest("hex").slice(0, 12);
   const users = new Map();
   const ambiguousAuthIds = new Set();
-  for await (const user of db.collection("customerUser").find({}, { projection: { id: 1 } })) {
+  const seenPhones = new Set();
+  const duplicatePhones = new Set();
+  const phoneFormats = { canonical: 0, compactLegacy: 0, other: 0, canonicalConflicts: 0 };
+  const needsPhone = [];
+  for await (const user of db
+    .collection("customerUser")
+    .find({}, { projection: { id: 1, phoneNumber: 1, email: 1, emailVerified: 1 } })) {
     for (const id of new Set([user._id, user.id].filter(validId).map(String))) {
       if (users.has(id) && users.get(id) !== String(user._id)) ambiguousAuthIds.add(id);
       users.set(id, String(user._id));
     }
+    const canonical = normalizePhoneNumber(user.phoneNumber);
+    const compatible =
+      isCanonicalIndianPhoneNumber(canonical) &&
+      storedIndianPhoneVariants(canonical).includes(user.phoneNumber);
+    if (compatible) {
+      if (user.phoneNumber === canonical) phoneFormats.canonical++;
+      else phoneFormats.compactLegacy++;
+    } else {
+      const missingPhone = user.phoneNumber == null || user.phoneNumber === "";
+      if (user.phoneNumber != null) phoneFormats.other++;
+      const email = typeof user.email === "string" ? user.email.trim() : "";
+      const hasRealEmail =
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/@customer\.local$/i.test(email);
+      needsPhone.push({
+        userId: String(user._id),
+        phone: missingPhone ? "missing" : "unsupported",
+        email: hasRealEmail ? (user.emailVerified === true ? "verified" : "unverified") : "missing",
+      });
+    }
+    if (isCanonicalIndianPhoneNumber(canonical)) {
+      if (seenPhones.has(canonical)) duplicatePhones.add(canonical);
+      seenPhones.add(canonical);
+    }
   }
+  phoneFormats.canonicalConflicts = duplicatePhones.size;
 
   const profiles = new Map();
   const byAuthId = new Map();
@@ -110,6 +145,16 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
     authenticationUsersWithoutProfiles: counts.customerUser - matchedUsers.size,
     bsonObjectIdProfileReferences: bsonAuthRefs,
     ambiguousAuthAliases: ambiguousAuthIds.size,
+    phoneFormats,
+    phoneEnrollment: {
+      accounts: needsPhone.length,
+      missingPhone: needsPhone.filter(({ phone }) => phone === "missing").length,
+      unsupportedPhone: needsPhone.filter(({ phone }) => phone === "unsupported").length,
+      verifiedEmail: needsPhone.filter(({ email }) => email === "verified").length,
+      unverifiedEmail: needsPhone.filter(({ email }) => email === "unverified").length,
+      noRealEmail: needsPhone.filter(({ email }) => email === "missing").length,
+      linkedProfile: needsPhone.filter(({ userId }) => matchedUsers.has(userId)).length,
+    },
     brokenReferences,
     potentiallyObsoleteCollections: ["customers", "customerrefreshtokens"].filter((name) =>
       present.has(name)
@@ -119,6 +164,11 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
       missingAuthenticationReferences: missingAuthRefs.slice(0, 10).map(redact),
       orphanProfiles: orphanProfiles.slice(0, 10).map(redact),
       ambiguousAuthAliases: [...ambiguousAuthIds].slice(0, 10).map(redact),
+      needsPhoneEnrollment: needsPhone.slice(0, 10).map(({ userId, phone, email }) => ({
+        reference: redact(userId),
+        phone,
+        email,
+      })),
     },
   };
 }
