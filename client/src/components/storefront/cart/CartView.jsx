@@ -35,6 +35,8 @@ export function CartView() {
     status,
     error,
     refresh,
+    mergeBlocked,
+    retryGuestMerge,
     updateItem,
     removeItem,
     clear,
@@ -74,6 +76,14 @@ export function CartView() {
         )}
       </div>
 
+      {isAuthenticated && mergeBlocked && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border p-3 text-sm">
+          <span>Make room in your saved cart, then retry adding your guest items.</span>
+          <Button variant="outline" onClick={retryGuestMerge}>
+            Retry guest cart merge
+          </Button>
+        </div>
+      )}
       {error && (
         <div role="alert" className="mb-4 flex items-center gap-3 text-sm">
           <span>{error}</span>

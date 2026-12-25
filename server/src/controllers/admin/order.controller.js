@@ -62,6 +62,8 @@ const customerDetails = async (orders) => {
 };
 
 const baseQuery = () => ({ "payment.status": "paid" });
+const confirmedCodQuery = { codConfirmedAt: { $type: "date" } };
+const placedOrderQuery = { $or: [baseQuery(), confirmedCodQuery] };
 
 export const getAdminOrders = async (req, res, next) => {
   try {
@@ -70,12 +72,7 @@ export const getAdminOrders = async (req, res, next) => {
       ? { "payment.status": paymentStatus }
       : {
           $and: [
-            {
-              $or: [
-                { "payment.status": { $in: ["paid", "refund_pending"] } },
-                { codConfirmedAt: { $type: "date" } },
-              ],
-            },
+            { $or: [{ "payment.status": { $in: ["paid", "refund_pending"] } }, confirmedCodQuery] },
           ],
         };
     if (status) filter.orderStatus = status;
@@ -125,7 +122,7 @@ export const getAdminOrderStats = async (req, res, next) => {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     const [newCount, today] = await Promise.all([
-      Order.countDocuments({ ...baseQuery(), orderStatus: "placed", adminSeen: false }),
+      Order.countDocuments({ ...placedOrderQuery, orderStatus: "placed", adminSeen: false }),
       Order.find({
         ...baseQuery(),
         $or: [
@@ -135,7 +132,7 @@ export const getAdminOrderStats = async (req, res, next) => {
       }).select("total"),
     ]);
     const pendingCount = await Order.countDocuments({
-      ...baseQuery(),
+      ...placedOrderQuery,
       orderStatus: { $in: ["placed", "packed", "shipped"] },
     });
     res.json({
@@ -386,7 +383,7 @@ export const updateAdminOrderStatus = async (req, res, next) => {
     const order = await Order.findOneAndUpdate(
       {
         _id: req.params.id,
-        $or: [baseQuery(), { codConfirmedAt: { $type: "date" } }],
+        ...placedOrderQuery,
         orderStatus: { $ne: "cancelled", $nin: [targetStatus] },
         "payment.refundStatus": { $nin: ["pending", "processing", "processed"] },
       },

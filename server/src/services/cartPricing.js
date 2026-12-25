@@ -73,12 +73,14 @@ export async function priceCart(requestedItems, delivery) {
   const shippingPaise =
     deliveryQuote?.options[0].chargePaise ?? (items.length ? config.shippingFeePaise : 0);
   const totalPaise = subtotalPaise + shippingPaise;
+  const hasSafeTotal = Number.isSafeInteger(totalPaise) && totalPaise >= 0;
   // The quote ID identifies the priced items for stale checkout detection.
   const quoteId = crypto
     .createHash("sha256")
     .update(
       JSON.stringify([
         shippingPaise,
+        ...(delivery ? [delivery.address, delivery.method] : []),
         items
           .map(({ variantId, quantity, unitPrice, availability }) => [
             variantId,
@@ -98,9 +100,9 @@ export async function priceCart(requestedItems, delivery) {
       currency: "INR",
       subtotal: subtotalPaise / 100,
       shipping: shippingPaise / 100,
-      total: totalPaise / 100,
-      totalPaise,
-      canCheckout: items.length > 0 && !hasUnavailableItems,
+      total: hasSafeTotal ? totalPaise / 100 : null,
+      totalPaise: hasSafeTotal ? totalPaise : null,
+      canCheckout: items.length > 0 && !hasUnavailableItems && hasSafeTotal,
     },
   };
 }

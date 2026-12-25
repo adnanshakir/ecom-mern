@@ -151,7 +151,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
     const quote = await request(app)
       .post("/api/customers/payments/quote")
       .set("Cookie", customerCookies)
-      .send({});
+      .send({ addressId });
     expect(quote.status).toBe(200);
     await ProductVariant.findByIdAndUpdate(variantA._id, { salePrice: 900 });
     global.fetch = jest.fn();
@@ -159,6 +159,33 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
       .post("/api/customers/payments/orders")
       .set("Cookie", customerCookies)
       .send({ addressId, quoteId: quote.body.data.pricing.quoteId, total: 1 });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("QUOTE_CHANGED");
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
+  it("rejects a quoted address after an edit with the same pincode and shipping charge", async () => {
+    const getQuote = () =>
+      request(app)
+        .post("/api/customers/payments/quote")
+        .set("Cookie", customerCookies)
+        .send({ addressId });
+    const first = await getQuote();
+    expect(first.status).toBe(200);
+    expect(first.body.data.shippingAddress.line1).toBe("42 Market Road");
+
+    customerProfile.addresses[0].line1 = "17 Market Road";
+    await customerProfile.save();
+    const current = await getQuote();
+    expect(current.body.data.shippingAddress.line1).toBe("17 Market Road");
+    expect(current.body.data.pricing.totalPaise).toBe(first.body.data.pricing.totalPaise);
+
+    global.fetch = jest.fn();
+    const response = await request(app)
+      .post("/api/customers/payments/orders")
+      .set("Cookie", customerCookies)
+      .send({ addressId, quoteId: first.body.data.pricing.quoteId });
     expect(response.status).toBe(409);
     expect(response.body.code).toBe("QUOTE_CHANGED");
     expect(global.fetch).not.toHaveBeenCalled();

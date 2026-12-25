@@ -174,7 +174,7 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
     const result = await addItem(selectedVariant._id, quantity);
     if (result?.payload?.message) {
       toast.warning(result.payload.message);
-    } else if (!result?.error) {
+    } else if (!result?.error && !result.payload?.cancelled) {
       toast.success("Added to cart!");
     }
   };

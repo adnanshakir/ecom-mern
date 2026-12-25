@@ -195,6 +195,8 @@ export async function cancelShipment(id) {
   )
     throw conflict("Shipment cannot be cancelled in its current state");
   s.cancellationPending = true;
+  s.cancellationRequestedAt = new Date();
+  s.cancellationAcceptedAt = undefined;
   await s.save();
   let confirmation;
   try {
@@ -206,7 +208,13 @@ export async function cancelShipment(id) {
     }
     throw e;
   }
-  if (!confirmation.confirmed) return trackShipment(id);
+  if (!confirmation.confirmed) {
+    await Shipment.updateOne(
+      { _id: id, cancellationPending: true, cancellationRequestedAt: s.cancellationRequestedAt },
+      { $set: { cancellationAcceptedAt: new Date() }, $inc: { __v: 1 } }
+    );
+    return trackShipment(id);
+  }
   // Tracking can run concurrently with the remote request. Confirm against the durable claim.
   const now = new Date();
   const cancelled = await mongoose.connection.transaction(async (session) => {

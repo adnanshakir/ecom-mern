@@ -19,7 +19,12 @@ const formatDate = (value) =>
     timeStyle: "short",
   }).format(new Date(value));
 
-const paymentLabels = { paid: "Paid", refund_pending: "Refund pending", refunded: "Refunded" };
+const paymentLabels = {
+  pending: "Pending",
+  paid: "Paid",
+  refund_pending: "Refund pending",
+  refunded: "Refunded",
+};
 
 export function OrdersView() {
   const router = useRouter();
@@ -138,7 +143,11 @@ export function OrdersView() {
                 </div>
                 <div className="mt-4 flex items-center gap-3 rounded-xl bg-[#eef8f5] px-4 py-3 text-sm text-[#033936]">
                   <Package className="size-5 shrink-0" />
-                  <span>{paymentLabels[order.payment?.status]}</span>
+                  <span>
+                    {order.payment?.method === "cod" && order.payment.status === "pending"
+                      ? "Cash on delivery"
+                      : paymentLabels[order.payment?.status]}
+                  </span>
                 </div>
                 <div className="mt-4 grid gap-2 border-t pt-4 text-sm">
                   {order.items.map((item, index) => (

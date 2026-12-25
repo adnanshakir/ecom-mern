@@ -654,7 +654,7 @@ describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-A
   });
 
   it("issues a test OTP without logging it", async () => {
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(console, "info").mockImplementation(() => {});
     try {
       const res = await request(testApp)
         .post("/api/v1/customers/auth/phone-number/send-otp")

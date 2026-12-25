@@ -210,6 +210,7 @@ export const updateCustomerProfile = async (req, res, next) => {
         } else {
           // Replace primary address or set first element
           profileDoc.addresses[0] = { ...formattedAddress, _id: profileDoc.addresses[0]._id };
+          for (const otherAddress of profileDoc.addresses.slice(1)) otherAddress.isDefault = false;
         }
       }
 

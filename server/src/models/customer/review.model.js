@@ -62,7 +62,7 @@ const reviewSchema = new mongoose.Schema(
       default: false,
     },
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 
 // Paginated listing: latest reviews first per product

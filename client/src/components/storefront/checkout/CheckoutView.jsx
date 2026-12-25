@@ -365,6 +365,7 @@ export function CheckoutView() {
       const saved = data.data.addresses || nextAddresses;
       setAddresses(saved);
       setSelectedAddressId(nextAddress._id || saved[saved.length - 1]?._id || "");
+      setQuoteAttempt((attempt) => attempt + 1);
       setAddressForm(null);
       toast.success("Address saved");
     } catch (error) {
@@ -423,7 +424,7 @@ export function CheckoutView() {
         quote.pricing.quoteId
       );
       const order = orderResponse.data;
-      const selectedAddress = addresses.find((address) => address._id === selectedAddressId);
+      const selectedAddress = quote.shippingAddress;
       const razorpay = new Razorpay({
         key: order.keyId,
         amount: order.amount,
@@ -576,6 +577,12 @@ export function CheckoutView() {
     );
   }
 
+  const deliveryAddresses = addresses.map((address) =>
+    address._id === selectedAddressId && quote?.shippingAddress
+      ? { ...address, ...quote.shippingAddress }
+      : address
+  );
+
   const openNewAddressForm = () => {
     setAddressForm({ ...EMPTY_ADDRESS, fullName: getDefaultFullName(user) });
   };
@@ -622,7 +629,7 @@ export function CheckoutView() {
             </button>
           ) : (
             <div className="mt-5 grid gap-3">
-              {addresses.map((address) => (
+              {deliveryAddresses.map((address) => (
                 <div
                   key={address._id}
                   className={`rounded-lg border p-4 ${selectedAddressId === address._id ? "border-[#033936] ring-1 ring-[#033936]" : ""}`}
