@@ -2,8 +2,36 @@ import jwt from "jsonwebtoken";
 import { config } from "../config/config.js";
 import ApiError from "../utils/apiError.js";
 import User from "../models/admin/user.model.js";
+import RefreshToken, { REFRESH_GRACE_MS } from "../models/admin/refreshToken.model.js";
+import mongoose from "mongoose";
+
+async function hasActiveSession(user, sessionId) {
+  const now = new Date();
+  const liveToken = { user, expiresAt: { $gt: now } };
+  const newest = await RefreshToken.findOne({
+    ...liveToken,
+    $or: [
+      { revoked: false },
+      { revokedReason: { $in: ["logout", "replaced"] } },
+      {
+        sessionId,
+        revokedReason: "rotated",
+        rotationPending: true,
+        revokedAt: { $gt: new Date(now.getTime() - REFRESH_GRACE_MS) },
+      },
+    ],
+  })
+    .sort({ createdAt: -1, _id: -1 })
+    .select("sessionId revoked revokedReason")
+    .lean();
+  return (
+    String(newest?.sessionId) === sessionId &&
+    (!newest.revoked || newest.revokedReason === "rotated")
+  );
+}
 
 export const authenticate = async (req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const authHeader = req.headers.authorization;
 
@@ -12,11 +40,11 @@ export const authenticate = async (req, res, next) => {
     }
 
     const token = authHeader.split(" ")[1];
-    const decoded = jwt.verify(token, config.jwtSecret.secret);
+    const decoded = jwt.verify(token, config.jwtSecret.secret, { algorithms: ["HS256"] });
 
     // Reject customer tokens — they carry type:"customer" and must only be
     // accepted by authenticateCustomer, not this seller/admin middleware.
-    if (decoded.type === "customer") {
+    if (decoded.type === "customer" || !mongoose.isObjectIdOrHexString(decoded.id)) {
       throw new ApiError(401, "Invalid token");
     }
 
@@ -27,6 +55,13 @@ export const authenticate = async (req, res, next) => {
     if (!user) throw new ApiError(401, "User not found");
     if (!user.isActive) throw new ApiError(403, "Account has been deactivated");
 
+    if (decoded.sid || !config.isTest) {
+      const active =
+        mongoose.isObjectIdOrHexString(decoded.sid) &&
+        (await hasActiveSession(user._id, decoded.sid));
+      if (!active) throw new ApiError(401, "Session ended", "SESSION_INVALID");
+    }
+
     req.user = { id: user._id.toString(), role: user.role };
     next();
   } catch (err) {
@@ -34,7 +69,8 @@ export const authenticate = async (req, res, next) => {
       return next(new ApiError(401, "Access token expired"));
     }
     if (err.name === "JsonWebTokenError") {
-      const message = config.nodeEnv === "development" ? `Invalid token: ${err.message}` : "Invalid token";
+      const message =
+        config.nodeEnv === "development" ? `Invalid token: ${err.message}` : "Invalid token";
       return next(new ApiError(401, message));
     }
     next(err);

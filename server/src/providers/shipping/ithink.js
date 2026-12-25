@@ -1,0 +1,233 @@
+import ApiError from "../../utils/apiError.js";
+import { normalizeShippingAddress } from "../../utils/shippingAddress.js";
+
+function addressFields(address) {
+  const { fullName, line1, line2, postalCode, city, state, country, phone } =
+    normalizeShippingAddress(address);
+  const localPhone = phone.slice(3);
+  return {
+    name: fullName,
+    add: line1,
+    add2: line2,
+    pin: postalCode,
+    city,
+    state,
+    country,
+    phone: localPhone,
+    is_billing_same_as_shipping: "yes",
+    billing_name: fullName,
+    billing_add: line1,
+    billing_add2: line2,
+    billing_pin: postalCode,
+    billing_city: city,
+    billing_state: state,
+    billing_country: country,
+    billing_phone: localPhone,
+  };
+}
+
+const invalid = () =>
+  new ApiError(502, "Unexpected shipping provider response", "SHIPPING_RESPONSE");
+const rows = (data) => {
+  if (!data || typeof data !== "object") throw invalid();
+  return Object.values(data);
+};
+const statusMap = new Map(
+  Object.entries({
+    manifested: "created",
+    "picked up": "picked_up",
+    "in transit": "in_transit",
+    "reached at destination": "in_transit",
+    "out for delivery": "out_for_delivery",
+    delivered: "delivered",
+    cancelled: "cancelled",
+    "rto pending": "rto_initiated",
+    "rto processing": "rto_initiated",
+    "rto in transit": "rto_initiated",
+    "rto delivered": "rto_delivered",
+  })
+);
+const normalize = (value) => statusMap.get(String(value).toLowerCase()) ?? "unknown";
+
+export function ithinkProvider(settings) {
+  async function post(path, fields) {
+    const base =
+      path === "order/track" && settings.mode === "production"
+        ? "https://api.ithinklogistics.com/api_v3"
+        : settings.base;
+    const signal = AbortSignal.timeout(settings.timeoutMs);
+    try {
+      const response = await fetch(base + "/" + path + ".json", {
+        method: "POST",
+        redirect: "error",
+        signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          data: { ...fields, access_token: settings.accessToken, secret_key: settings.secretKey },
+        }),
+      });
+      if (!response.ok) throw invalid();
+      const body = await response.json();
+      if (
+        Number(body?.status_code) !== 200 ||
+        ((body.status || path !== "order/track") && String(body.status).toLowerCase() !== "success")
+      )
+        throw invalid();
+      return body;
+    } catch (error) {
+      if (signal.aborted)
+        throw new ApiError(504, "Shipping provider timed out", "SHIPPING_TIMEOUT");
+      if (error instanceof ApiError) throw error;
+      throw invalid();
+    }
+  }
+  return {
+    async checkServiceability(pincode) {
+      const { data } = await post("pincode/check", { pincode });
+      rows(data);
+      const services = rows(data[pincode] ?? {});
+      const prepaid = services.some((s) => s?.prepaid === "Y"),
+        cod = services.some((s) => s?.cod === "Y");
+      return { pincode, serviceable: prepaid || cod, prepaid, cod, estimatedDelivery: null };
+    },
+    async getWarehouses() {
+      const { data } = await post("warehouse/get", {});
+      return rows(data).map((w) => ({
+        id: String(w.id),
+        name: w.company_name,
+        pincode: String(w.pincode),
+        status: w.status,
+      }));
+    },
+    async getShippingRates({ parcel, pincode, method, mrp }) {
+      const warehouse = (await this.getWarehouses()).find(
+        (w) => w.id === settings.pickupId && w.status === "approved"
+      );
+      if (!/^[1-9]\d{5}$/.test(warehouse?.pincode))
+        throw new ApiError(503, "Configured pickup warehouse is unavailable");
+      const body = await post("rate/check", {
+        from_pincode: warehouse.pincode,
+        to_pincode: pincode,
+        shipping_length_cms: parcel.lengthCm,
+        shipping_width_cms: parcel.widthCm,
+        shipping_height_cms: parcel.heightCm,
+        shipping_weight_kg: parcel.weightKg,
+        order_type: "forward",
+        payment_method: method === "cod" ? "COD" : "Prepaid",
+        product_mrp: mrp,
+      });
+      return rows(body.data)
+        .filter((r) => r[method] === "Y" && r.pickup === "Y")
+        .map((r) => {
+          const chargePaise = Math.round(Number(r.rate) * 100);
+          if (
+            !r.logistic_name ||
+            !/^\d+(\.\d+)?$/.test(String(r.rate)) ||
+            !Number.isSafeInteger(chargePaise)
+          )
+            throw invalid();
+          return {
+            courier: r.logistic_name,
+            service: r.logistic_service_type || "",
+            chargePaise,
+            estimatedDelivery: r.delivery_tat || body.expected_delivery_date || null,
+          };
+        });
+    },
+    async createShipment({ order, parcel, option }) {
+      const cod = order.payment.method === "cod";
+      const shipment = {
+        order: order.orderNumber,
+        order_date: order.createdAt.toISOString().slice(0, 10).split("-").reverse().join("-"),
+        total_amount: order.total,
+        ...addressFields(order.shippingAddress),
+        products: order.items.map((i) => ({
+          product_name: i.name,
+          product_quantity: i.quantity,
+          product_price: i.unitPrice,
+          product_sku: i.sku,
+          product_hsn_code: i.hsnCode,
+        })),
+        shipment_length: parcel.lengthCm,
+        shipment_width: parcel.widthCm,
+        shipment_height: parcel.heightCm,
+        weight: parcel.weightKg,
+        shipping_charges: order.shipping,
+        total_discount: order.discount,
+        payment_mode: cod ? "COD" : "Prepaid",
+        cod_amount: cod ? order.total : 0,
+        return_address_id: settings.returnId,
+      };
+      const { data } = await post("order/add", {
+        shipments: [shipment],
+        pickup_address_id: settings.pickupId,
+        order_type: "forward",
+        logistics: option.courier,
+        s_type: option.service,
+      });
+      const result = data?.["1"];
+      if (result?.refnum && result.refnum !== order.orderNumber) throw invalid();
+      if (
+        String(result?.status).toLowerCase() !== "success" ||
+        !/^[a-z\d-]{1,80}$/i.test(String(result?.waybill ?? ""))
+      )
+        throw invalid();
+      return {
+        awb: String(result.waybill),
+        courier: result.logistic_name || option.courier,
+        providerReference: result.refnum,
+      };
+    },
+    async trackShipment({ awb }) {
+      const { data } = await post("order/track", { awb_number_list: awb });
+      const row = data?.[awb];
+      if (row?.message !== "success" || !row.current_status || String(row.awb_no) !== awb)
+        throw invalid();
+      return {
+        orderReference: row.order_details?.order_number,
+        courier: row.logistic,
+        cancellationRejected: row.cancel_status === "Request Rejected",
+        providerStatus: row.current_status,
+        status: normalize(row.current_status),
+        estimatedDelivery: row.expected_delivery_date,
+        history: (row.scan_details ?? []).map((s) => ({
+          status: normalize(s.status),
+          providerStatus: s.status,
+          at: s.scan_date_time,
+          location: s.scan_location || "",
+        })),
+      };
+    },
+    async cancelShipment({ awb, providerReference }) {
+      const { data } = await post("order/cancel", { awb_numbers: awb });
+      const row = data?.["1"];
+      if (
+        String(row?.status).toLowerCase() !== "success" ||
+        (providerReference && row.refnum !== providerReference)
+      )
+        throw invalid();
+      return { confirmed: false }; // Tracking distinguishes a cancellation request from final carrier cancellation.
+    },
+    async getShippingLabel({ awb }) {
+      const { file_name: file } = await post("shipping/label", {
+        awb_numbers: awb,
+        page_size: "A4",
+      });
+      if (typeof file !== "string" || !URL.canParse(file))
+        throw new ApiError(409, "Shipping label unavailable");
+      const url = new URL(file);
+      if (
+        !["https:", "http:"].includes(url.protocol) ||
+        url.host !== new URL(settings.base).host ||
+        url.username ||
+        url.password ||
+        url.search ||
+        url.hash ||
+        !/^\/uploads\/shipping\/[\w-]+\.pdf$/.test(url.pathname)
+      )
+        throw invalid();
+      url.protocol = "https:";
+      return { contentType: "application/pdf", url: url.href };
+    },
+  };
+}

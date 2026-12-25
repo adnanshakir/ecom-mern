@@ -87,6 +87,42 @@ describe("GET /api/customers/cart", () => {
   });
 });
 
+describe("Cart quotes", () => {
+  it("prices guest and saved cart lines using the same current catalog data", async () => {
+    await ProductVariant.findByIdAndUpdate(variantId, {
+      salePrice: 127.35,
+      costPrice: 25,
+      images: [{ url: "https://example.com/shirt.jpg", fileId: "internal-file" }],
+    });
+    const guest = await request(app)
+      .post("/api/customers/cart/quote")
+      .send({
+        items: [{ variantId, quantity: 3, price: 1 }],
+      });
+    expect(guest.status).toBe(200);
+    expect(guest.body.data.pricing).toMatchObject({
+      subtotal: 382.05,
+      shipping: 100,
+      total: 482.05,
+    });
+    expect(guest.body.data.items[0]).toMatchObject({ unitPrice: 127.35, lineTotal: 382.05 });
+    expect(guest.body.data.items[0].variant).not.toHaveProperty("costPrice");
+    expect(guest.body.data.items[0].variant.images[0]).not.toHaveProperty("fileId");
+
+    const saved = await request(app)
+      .post("/api/customers/cart/items")
+      .set("Cookie", customerCookies)
+      .send({ variantId, quantity: 3 });
+    expect(saved.body.data.pricing).toEqual(guest.body.data.pricing);
+
+    await ProductVariant.findByIdAndUpdate(variantId, { isActive: false });
+    const updated = await request(app).get("/api/customers/cart").set("Cookie", customerCookies);
+    expect(updated.body.data.pricing.canCheckout).toBe(false);
+    expect(updated.body.data.items[0]).toMatchObject({ variantId, availability: "unavailable" });
+    expect(updated.body.data.items[0]).not.toHaveProperty("variant");
+  });
+});
+
 // ─── POST /api/customers/cart/items ──────────────────────────────────────────
 
 describe("POST /api/customers/cart/items", () => {

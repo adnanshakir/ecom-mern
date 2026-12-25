@@ -15,41 +15,20 @@ function isValidObjectId(value) {
   return typeof value === "string" && OBJECT_ID_REGEX.test(value.trim());
 }
 
-function isValidGuestCartEntry(entry) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
-  if (!Number.isInteger(entry.quantity) || entry.quantity <= 0) return false;
-
-  const variant = entry.variant;
-  if (!variant || typeof variant !== "object" || Array.isArray(variant)) return false;
-  if (!isValidObjectId(variant._id)) return false;
-  if (entry.variantId !== undefined && !isValidObjectId(entry.variantId)) return false;
-
-  if (typeof variant.price !== "number" || !Number.isFinite(variant.price) || variant.price < 0) {
-    return false;
+function normalizeGuestCart(items) {
+  const uniqueItems = new Map();
+  for (const item of Array.isArray(items) ? items : []) {
+    const rawId = item?.variantId ?? item?.variant?._id;
+    if (!isValidObjectId(rawId) || !Number.isSafeInteger(item.quantity) || item.quantity < 1)
+      continue;
+    const variantId = rawId.trim().toLowerCase();
+    const quantity = Math.min(
+      1_000_000,
+      (uniqueItems.get(variantId)?.quantity || 0) + item.quantity
+    );
+    uniqueItems.set(variantId, { variantId, quantity });
   }
-  if (
-    variant.salePrice !== undefined &&
-    variant.salePrice !== null &&
-    (typeof variant.salePrice !== "number" || !Number.isFinite(variant.salePrice) || variant.salePrice < 0)
-  ) {
-    return false;
-  }
-  if (
-    variant.stock !== undefined &&
-    variant.stock !== null &&
-    (typeof variant.stock !== "number" || !Number.isFinite(variant.stock) || variant.stock < 0)
-  ) {
-    return false;
-  }
-  if (variant.sku !== undefined && typeof variant.sku !== "string") return false;
-
-  const product = variant.product;
-  if (!product || typeof product !== "object" || Array.isArray(product)) return false;
-  if (typeof product.name !== "string" || !product.name.trim()) return false;
-  if (product.slug !== undefined && typeof product.slug !== "string") return false;
-  if (!Array.isArray(product.images)) return false;
-
-  return true;
+  return [...uniqueItems.values()];
 }
 
 function isValidGuestWishlistEntry(entry) {
@@ -103,7 +82,10 @@ export function readGuestCart() {
     const raw = localStorage.getItem(GUEST_CART_STORAGE_KEY);
     if (!raw) return { ok: true, items: [] };
     const parsed = JSON.parse(raw);
-    return { ok: true, items: Array.isArray(parsed) ? parsed.filter(isValidGuestCartEntry) : [] };
+    const items = normalizeGuestCart(parsed);
+    const normalized = JSON.stringify(items);
+    if (normalized !== raw) localStorage.setItem(GUEST_CART_STORAGE_KEY, normalized);
+    return { ok: true, items };
   } catch (err) {
     console.error("Failed to read guest cart from localStorage:", err);
     return { ok: false, items: [] };
@@ -118,73 +100,60 @@ export function getGuestCartRevision() {
   return buildRevisionToken(GUEST_CART_STORAGE_KEY, GUEST_CART_REVISION_KEY);
 }
 
-export function saveGuestCart(items) {
-  if (typeof window === "undefined") return;
+function writeGuestCart(write, notify) {
+  if (typeof window === "undefined") return false;
   try {
-    localStorage.setItem(GUEST_CART_STORAGE_KEY, JSON.stringify(items));
-    bumpRevision(GUEST_CART_REVISION_KEY);
-    emitGuestStorageEvent("guestCartChanged");
+    write();
   } catch (err) {
-    console.error("Failed to save guest cart to localStorage:", err);
+    console.error("Failed to write guest cart to localStorage:", err);
+    return false;
   }
+  try {
+    bumpRevision(GUEST_CART_REVISION_KEY);
+  } catch {
+    // The cart itself was saved. The revision token also includes the saved cart.
+  }
+  if (notify) emitGuestStorageEvent("guestCartChanged");
+  return true;
 }
 
-export function clearGuestCart() {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.removeItem(GUEST_CART_STORAGE_KEY);
-    bumpRevision(GUEST_CART_REVISION_KEY);
-    emitGuestStorageEvent("guestCartChanged");
-  } catch (err) {
-    console.error("Failed to clear guest cart in localStorage:", err);
-  }
+export function saveGuestCart(items, { notify = true } = {}) {
+  return writeGuestCart(
+    () => localStorage.setItem(GUEST_CART_STORAGE_KEY, JSON.stringify(normalizeGuestCart(items))),
+    notify
+  );
 }
 
-export function getPendingCartMergeBatch() {
-  if (typeof window === "undefined") return null;
+export function clearGuestCart({ notify = true } = {}) {
+  return writeGuestCart(() => localStorage.removeItem(GUEST_CART_STORAGE_KEY), notify);
+}
+
+function getPendingCartMergeBatches() {
+  if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(GUEST_CART_PENDING_BATCH_KEY);
-    if (!raw) return null;
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (
-      !parsed ||
-      typeof parsed !== "object" ||
-      typeof parsed.batchId !== "string" ||
-      !parsed.batchId.trim() ||
-      !Array.isArray(parsed.items)
-    ) {
-      return null;
-    }
-    const validItems = parsed.items.filter(
-      (i) => i && isValidObjectId(i.variantId) && Number.isInteger(i.quantity) && i.quantity > 0
-    );
-    if (validItems.length === 0) return null;
-    return {
-      batchId: parsed.batchId,
-      items: validItems,
-      revision: typeof parsed.revision === "string" ? parsed.revision : "",
-    };
+    return (Array.isArray(parsed) ? parsed : [parsed]).flatMap((entry) => {
+      const items = normalizeGuestCart(entry?.items);
+      if (typeof entry?.batchId !== "string" || !entry.batchId.trim() || !items.length) return [];
+      return [
+        {
+          batchId: entry.batchId,
+          customerId: entry.customerId,
+          items,
+          revision: typeof entry.revision === "string" ? entry.revision : "",
+        },
+      ];
+    });
   } catch {
-    return null;
+    return [];
   }
 }
 
-export function savePendingCartMergeBatch(batch) {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.setItem(GUEST_CART_PENDING_BATCH_KEY, JSON.stringify(batch));
-  } catch (err) {
-    console.error("Failed to persist pending cart merge batch:", err);
-  }
-}
-
-export function clearPendingCartMergeBatch() {
-  if (typeof window === "undefined") return;
-  try {
-    localStorage.removeItem(GUEST_CART_PENDING_BATCH_KEY);
-  } catch (err) {
-    console.error("Failed to clear pending cart merge batch:", err);
-  }
+function savePendingCartMergeBatches(batches) {
+  if (batches.length) localStorage.setItem(GUEST_CART_PENDING_BATCH_KEY, JSON.stringify(batches));
+  else localStorage.removeItem(GUEST_CART_PENDING_BATCH_KEY);
 }
 
 /**
@@ -273,7 +242,7 @@ export function reconcileGuestCartAfterMerge(submittedItems) {
   if (typeof window === "undefined") return [];
 
   const readResult = readGuestCart();
-  if (!readResult.ok) return [];
+  if (!readResult.ok) throw new Error("Unable to read the guest cart.");
 
   const submittedQtyMap = new Map();
   for (const item of submittedItems || []) {
@@ -299,49 +268,50 @@ export function reconcileGuestCartAfterMerge(submittedItems) {
     }
   }
 
-  if (remaining.length === 0) {
-    clearGuestCart();
-  } else {
-    saveGuestCart(remaining);
+  if (!(remaining.length ? saveGuestCart(remaining) : clearGuestCart())) {
+    throw new Error("Unable to save the guest cart.");
   }
   return remaining;
 }
 
-export async function getOrCreatePendingCartMergeBatch(maxBatchItems = 100) {
+export async function getOrCreatePendingCartMergeBatch(maxBatchItems, customerId) {
   return withGuestCartLock(() => {
     const revisionAtStart = getGuestCartRevision();
     const readResult = readGuestCart();
-    const totalGuestCount = readResult.ok ? readResult.items.length : 0;
+    if (!readResult.ok || !customerId) return { batch: null };
 
-    let batch = getPendingCartMergeBatch();
-    if (batch) {
-      return { batch, revisionAtStart, totalGuestCount };
+    const batches = getPendingCartMergeBatches();
+    const current = batches.find((batch) => batch.customerId === customerId);
+    if (current) return { batch: current };
+
+    // Older unowned batches cannot be retried for another account. Keep their quantities reserved.
+    const reserved = new Map();
+    for (const batch of batches) {
+      for (const { variantId, quantity } of batch.items) {
+        reserved.set(variantId, (reserved.get(variantId) || 0) + quantity);
+      }
     }
+    const items = readResult.items
+      .map(({ variantId, quantity }) => ({
+        variantId,
+        quantity: quantity - (reserved.get(variantId) || 0),
+      }))
+      .filter(({ quantity }) => quantity > 0)
+      .slice(0, maxBatchItems);
+    if (!items.length) return { batch: null };
 
-    if (!readResult.ok || readResult.items.length === 0) {
-      return { batch: null, revisionAtStart, totalGuestCount };
-    }
+    const batch = { batchId: createMergeBatchId(), customerId, items, revision: revisionAtStart };
+    savePendingCartMergeBatches([...batches, batch]);
 
-    const itemsPayload = readResult.items.slice(0, maxBatchItems).map((i) => ({
-      variantId: (i.variant?._id || i.variantId).toString(),
-      quantity: i.quantity,
-    }));
-
-    batch = {
-      batchId: createMergeBatchId(),
-      items: itemsPayload,
-      revision: revisionAtStart,
-    };
-    savePendingCartMergeBatch(batch);
-
-    return { batch, revisionAtStart, totalGuestCount };
+    return { batch };
   });
 }
 
 export async function claimAndReconcilePendingCartBatch(expectedBatchId, onBeforeClear) {
   return withGuestCartLock(() => {
-    const currentPending = getPendingCartMergeBatch();
-    if (!currentPending || currentPending.batchId !== expectedBatchId) {
+    const batches = getPendingCartMergeBatches();
+    const currentPending = batches.find((batch) => batch.batchId === expectedBatchId);
+    if (!currentPending) {
       return { claimed: false, remaining: getGuestCart() };
     }
 
@@ -350,7 +320,7 @@ export async function claimAndReconcilePendingCartBatch(expectedBatchId, onBefor
     }
 
     const remaining = reconcileGuestCartAfterMerge(currentPending.items);
-    clearPendingCartMergeBatch();
+    savePendingCartMergeBatches(batches.filter((batch) => batch.batchId !== expectedBatchId));
     return { claimed: true, remaining };
   });
 }
@@ -424,4 +394,3 @@ export function reconcileGuestWishlistAfterMerge(submittedProductIds) {
   }
   return remaining;
 }
-

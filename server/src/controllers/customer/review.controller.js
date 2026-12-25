@@ -2,7 +2,29 @@ import mongoose from "mongoose";
 import Review from "../../models/customer/review.model.js";
 import Product from "../../models/admin/product.model.js";
 import ApiError from "../../utils/apiError.js";
-import imagekit from "../../utils/imagekit.js";
+import { config } from "../../config/config.js";
+import { scheduleReviewImageCleanup, withReviewImages } from "../../services/reviewImages.js";
+
+const publicName = (name) => (!name || /^[+\d\s().-]{10,}$/.test(name) ? "Customer" : name);
+const publicImages = (images = []) => images.map(({ url }) => ({ url }));
+
+function validateReviewImages(images) {
+  const endpoint = new URL(config.imagekit.urlEndpoint);
+  const uploadPath = `${endpoint.pathname.replace(/\/$/, "")}/ecommerce/reviews/`;
+  if (
+    images.some(({ url }) => {
+      const imageUrl = new URL(url);
+      return (
+        imageUrl.origin !== endpoint.origin ||
+        imageUrl.username ||
+        imageUrl.password ||
+        !imageUrl.pathname.startsWith(uploadPath)
+      );
+    })
+  )
+    throw new ApiError(400, "Review images must be uploaded to this store");
+  return [...new Set(images.map(({ url }) => url))].map((url) => ({ url }));
+}
 
 // ─────────────────────── PUBLIC ───────────────────────
 
@@ -18,6 +40,8 @@ export const getProductReviews = async (req, res, next) => {
     if (!mongoose.Types.ObjectId.isValid(productId)) {
       throw new ApiError(400, "Invalid product ID");
     }
+    if (!(await Product.exists({ _id: productId, status: "active" })))
+      throw new ApiError(404, "Product not found");
 
     const { page = 1, limit = 10, sort = "most_recent" } = req.query;
 
@@ -44,7 +68,11 @@ export const getProductReviews = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      data: reviews,
+      data: reviews.map((review) => ({
+        ...review,
+        customerName: publicName(review.customerName),
+        images: publicImages(review.images),
+      })),
       pagination: {
         total,
         page: safePage,
@@ -69,6 +97,8 @@ export const getReviewSummary = async (req, res, next) => {
     }
 
     const objectProductId = new mongoose.Types.ObjectId(productId);
+    if (!(await Product.exists({ _id: objectProductId, status: "active" })))
+      throw new ApiError(404, "Product not found");
 
     const [aggResult] = await Review.aggregate([
       { $match: { product: objectProductId } },
@@ -132,7 +162,10 @@ export const getMyReview = async (req, res, next) => {
       .select("rating title body images isEdited createdAt")
       .lean();
 
-    res.status(200).json({ success: true, data: review });
+    res.status(200).json({
+      success: true,
+      data: review ? { ...review, images: publicImages(review.images) } : null,
+    });
   } catch (err) {
     next(err);
   }
@@ -172,15 +205,18 @@ export const createReview = async (req, res, next) => {
 
     const { rating, title, body, images } = req.body;
 
-    const review = await Review.create({
+    const review = new Review({
       product: productId,
       customer: req.customerProfile._id,
       customerAuthUserId: req.customer.id,
-      customerName: req.customer.name || "Customer",
+      customerName: publicName(req.customer.name),
       rating,
       title,
       body,
-      images,
+    });
+    await withReviewImages(review, validateReviewImages(images), (approvedImages) => {
+      review.images = approvedImages;
+      return review.save();
     });
 
     res.status(201).json({
@@ -190,8 +226,8 @@ export const createReview = async (req, res, next) => {
         rating: review.rating,
         title: review.title,
         body: review.body,
-        images: review.images,
-        customerName: review.customerName,
+        images: publicImages(review.images),
+        customerName: publicName(review.customerName),
         isEdited: review.isEdited,
         createdAt: review.createdAt,
       },
@@ -257,56 +293,31 @@ export const updateReview = async (req, res, next) => {
       hasChanges = true;
     }
 
-    // Handle image updates + cleanup orphaned files from ImageKit
+    let replacementImages;
+    let removedUrls = [];
     if (images !== undefined) {
-      const oldFileIds = new Set((review.images || []).map((img) => img.fileId).filter(Boolean));
-      const newFileIds = new Set(images.map((img) => img.fileId).filter(Boolean));
-
-      // Find fileIds that were removed
-      const orphanedFileIds = [...oldFileIds].filter((id) => !newFileIds.has(id));
-
-      // Check if images actually changed (compare URLs)
-      const oldUrls = (review.images || [])
-        .map((img) => img.url)
-        .sort()
-        .join(",");
-      const newUrls = images
-        .map((img) => img.url)
-        .sort()
-        .join(",");
-
-      if (oldUrls !== newUrls) {
-        review.images = images;
+      const approvedImages = validateReviewImages(images);
+      const oldUrls = review.images.map(({ url }) => url);
+      const newUrls = new Set(approvedImages.map(({ url }) => url));
+      removedUrls = oldUrls.filter((url) => !newUrls.has(url));
+      if (removedUrls.length || oldUrls.length !== newUrls.size) {
+        replacementImages = approvedImages;
         hasChanges = true;
-
-        // Best-effort cleanup of orphaned ImageKit files
-        if (orphanedFileIds.length > 0) {
-          Promise.allSettled(orphanedFileIds.map((fileId) => imagekit.deleteFile(fileId))).catch(
-            () => {}
-          );
-        }
       }
     }
 
-    if (!hasChanges) {
-      // Nothing actually changed — return current state without saving
-      return res.status(200).json({
-        success: true,
-        data: {
-          _id: review._id,
-          rating: review.rating,
-          title: review.title,
-          body: review.body,
-          images: review.images,
-          customerName: review.customerName,
-          isEdited: review.isEdited,
-          createdAt: review.createdAt,
-        },
-      });
+    if (hasChanges) {
+      review.isEdited = true;
+      if (replacementImages) {
+        await withReviewImages(review, replacementImages, (approvedImages) => {
+          review.images = approvedImages;
+          return review.save();
+        });
+        await scheduleReviewImageCleanup(review, removedUrls);
+      } else {
+        await review.save();
+      }
     }
-
-    review.isEdited = true;
-    await review.save();
 
     res.status(200).json({
       success: true,
@@ -315,8 +326,8 @@ export const updateReview = async (req, res, next) => {
         rating: review.rating,
         title: review.title,
         body: review.body,
-        images: review.images,
-        customerName: review.customerName,
+        images: publicImages(review.images),
+        customerName: publicName(review.customerName),
         isEdited: review.isEdited,
         createdAt: review.createdAt,
       },
@@ -349,17 +360,12 @@ export const deleteReview = async (req, res, next) => {
       throw new ApiError(403, "You can only delete your own reviews");
     }
 
-    // Best-effort cleanup of image files from ImageKit
-    const fileIdsToDelete = (review.images || []).map((img) => img.fileId).filter(Boolean);
-
-    await review.deleteOne();
-
-    // Fire-and-forget — don't block the response for ImageKit cleanup
-    if (fileIdsToDelete.length > 0) {
-      Promise.allSettled(fileIdsToDelete.map((fileId) => imagekit.deleteFile(fileId))).catch(
-        () => {}
-      );
-    }
+    const deleted = await Review.deleteOne({ _id: review._id, __v: review.__v });
+    if (!deleted.deletedCount) throw new ApiError(409, "The review changed. Please try again.");
+    await scheduleReviewImageCleanup(
+      review,
+      review.images.map(({ url }) => url)
+    );
 
     res.status(200).json({ success: true, message: "Review deleted successfully" });
   } catch (err) {

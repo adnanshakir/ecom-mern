@@ -91,6 +91,7 @@ beforeEach(async () => {
     addresses: [
       {
         label: "Warehouse",
+        fullName: "Test Recipient",
         line1: "42 Market Road",
         city: "Mumbai",
         state: "MH",
@@ -146,6 +147,110 @@ afterEach(async () => {
 });
 
 describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => {
+  it("requires the customer to review a changed price before opening Razorpay", async () => {
+    const quote = await request(app)
+      .post("/api/customers/payments/quote")
+      .set("Cookie", customerCookies)
+      .send({ addressId });
+    expect(quote.status).toBe(200);
+    await ProductVariant.findByIdAndUpdate(variantA._id, { salePrice: 900 });
+    global.fetch = jest.fn();
+    const response = await request(app)
+      .post("/api/customers/payments/orders")
+      .set("Cookie", customerCookies)
+      .send({ addressId, quoteId: quote.body.data.pricing.quoteId, total: 1 });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("QUOTE_CHANGED");
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
+  it("rejects a quoted address after an edit with the same pincode and shipping charge", async () => {
+    const getQuote = () =>
+      request(app)
+        .post("/api/customers/payments/quote")
+        .set("Cookie", customerCookies)
+        .send({ addressId });
+    const first = await getQuote();
+    expect(first.status).toBe(200);
+    expect(first.body.data.shippingAddress.line1).toBe("42 Market Road");
+
+    customerProfile.addresses[0].line1 = "17 Market Road";
+    await customerProfile.save();
+    const current = await getQuote();
+    expect(current.body.data.shippingAddress.line1).toBe("17 Market Road");
+    expect(current.body.data.pricing.totalPaise).toBe(first.body.data.pricing.totalPaise);
+
+    global.fetch = jest.fn();
+    const response = await request(app)
+      .post("/api/customers/payments/orders")
+      .set("Cookie", customerCookies)
+      .send({ addressId, quoteId: first.body.data.pricing.quoteId });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe("QUOTE_CHANGED");
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
+  it("finalizes a captured webhook once and preserves cart items added while paying", async () => {
+    const razorpayOrderId = "order_webhook_test";
+    const paymentId = "pay_webhook_test";
+    const previousSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    process.env.RAZORPAY_WEBHOOK_SECRET = "test-webhook-signing-secret";
+    try {
+      global.fetch = jest.fn(async (url, options) => ({
+        ok: true,
+        json: async () =>
+          url.endsWith("/orders")
+            ? { id: razorpayOrderId, amount: JSON.parse(options.body).amount, currency: "INR" }
+            : {
+                id: paymentId,
+                order_id: razorpayOrderId,
+                amount: 370000,
+                currency: "INR",
+                status: "captured",
+              },
+      }));
+
+      const order = await request(app)
+        .post("/api/customers/payments/orders")
+        .set("Cookie", customerCookies)
+        .send({ addressId });
+      expect(order.status).toBe(201);
+      const add = await request(app)
+        .post("/api/customers/cart/items")
+        .set("Cookie", customerCookies)
+        .send({ variantId: String(variantA._id), quantity: 1 });
+      expect(add.status).toBe(200);
+
+      const event = JSON.stringify({
+        event: "payment.captured",
+        payload: { payment: { entity: { id: paymentId, order_id: razorpayOrderId } } },
+      });
+      const signature = crypto
+        .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET)
+        .update(event)
+        .digest("hex");
+      for (const expectedStatus of [400, 204, 204]) {
+        const webhook = await request(app)
+          .post("/api/webhooks/razorpay")
+          .set("Content-Type", "application/json")
+          .set("X-Razorpay-Signature", expectedStatus === 400 ? "invalid" : signature)
+          .send(event);
+        expect(webhook.status).toBe(expectedStatus);
+      }
+      const completed = await Order.findById(order.body.data.orderId);
+      expect(completed.payment.status).toBe("paid");
+      expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
+      const cart = await Cart.findOne({ customer: customerProfile._id });
+      expect(cart.items).toHaveLength(1);
+      expect(cart.items[0].variant.equals(variantA._id)).toBe(true);
+      expect(cart.items[0].quantity).toBe(1);
+    } finally {
+      if (previousSecret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
+      else process.env.RAZORPAY_WEBHOOK_SECRET = previousSecret;
+    }
+  });
   it("creates only one Order and one Razorpay gateway order on repeated or concurrent idempotency key calls", async () => {
     let razorpayCalls = 0;
     const seenReceipts = [];
@@ -1055,5 +1160,180 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
       .set("Authorization", `Bearer ${adminToken}`)
       .send({ orderStatus: "packed" });
     expect(fulfillment.status).toBe(409);
+  });
+});
+
+describe("Shipping and COD checkout", () => {
+  const publicCall = (pincode) =>
+    request(app).post("/api/shipping/serviceability").send({ pincode });
+  const rates = (paymentMethod) =>
+    request(app)
+      .post("/api/shipping/rates")
+      .set("Cookie", customerCookies)
+      .send({ addressId, paymentMethod });
+  const admin = (method, path) => {
+    const endpoint = request(app)[method]("/api/shipping/" + path);
+    return endpoint.set("Authorization", "Bearer " + adminToken);
+  };
+  async function checkout() {
+    await CustomerProfile.updateOne(
+      { "addresses._id": addressId },
+      { $set: { "addresses.$.fullName": "Test Recipient" } }
+    );
+    const r = await request(app)
+      .post("/api/customers/payments/orders")
+      .set("Cookie", customerCookies)
+      .send({ addressId, paymentMethod: "cod" });
+    expect(r.status).toBe(201);
+    return r.body.data.orderId;
+  }
+  it("validates the saved recipient before calculating a checkout quote or creating a payment", async () => {
+    await CustomerProfile.updateOne(
+      { "addresses._id": addressId },
+      { $set: { "addresses.$.phone": "02012345678" } }
+    );
+    global.fetch = jest.fn();
+    for (const [path, body] of [
+      ["quote", { addressId }],
+      ["orders", { addressId }],
+      ["orders", { addressId, paymentMethod: "cod" }],
+    ]) {
+      const response = await request(app)
+        .post("/api/customers/payments/" + path)
+        .set("Cookie", customerCookies)
+        .send(body);
+      expect(response.status).toBe(422);
+      expect(response.body.code).toBe("INCOMPLETE_DELIVERY_ADDRESS");
+    }
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(await Order.countDocuments()).toBe(0);
+    expect((await ProductVariant.findById(variantA._id)).stock).toBe(10);
+  });
+  it("normalizes and snapshots the selected address at checkout", async () => {
+    await CustomerProfile.updateOne(
+      { "addresses._id": addressId },
+      {
+        $set: {
+          "addresses.$.phone": "98765-00111",
+          "addresses.$.country": "IN",
+          "addresses.$.line2": "Flat 8",
+        },
+      }
+    );
+    const orderId = await checkout();
+    await CustomerProfile.updateOne(
+      { "addresses._id": addressId },
+      { $set: { "addresses.$.line2": "Flat 10" } }
+    );
+    const order = await Order.findById(orderId).lean();
+    expect(order.shippingAddress).toMatchObject({
+      fullName: "Test Recipient",
+      line2: "Flat 8",
+      phone: "+919876500111",
+      country: "India",
+    });
+    expect((await admin("post", "create").send({ orderId })).status).toBe(201);
+  });
+  it("checks pincodes and quotes prepaid and COD from stored cart data", async () => {
+    expect((await publicCall("01234")).status).toBe(400);
+    expect((await publicCall("999999")).body.data.serviceable).toBe(false);
+    expect((await publicCall("888888")).body.data.cod).toBe(false);
+    expect((await publicCall("400001")).body.data.prepaid).toBe(true);
+    const prepaid = (await rates("prepaid")).body.data;
+    expect(prepaid.options).toHaveLength(2);
+    expect(prepaid.parcel).toMatchObject({ sample: true, weightKg: 0.8, heightCm: 8 });
+    expect((await rates("cod")).body.data.options[0].chargePaise).toBeGreaterThan(
+      prepaid.options[0].chargePaise
+    );
+  });
+  it("books exactly once, restricts access, and delivers through the mock lifecycle", async () => {
+    const orderId = await checkout();
+    const create = () => admin("post", "create").send({ orderId });
+    expect((await request(app).post("/api/shipping/create").send({ orderId })).status).toBe(401);
+    expect(
+      (
+        await request(app)
+          .post("/api/shipping/create")
+          .set("Authorization", "Bearer " + staffToken)
+          .send({ orderId })
+      ).status
+    ).toBe(403);
+    const booked = await Promise.all([create(), create()]);
+    expect(booked.map((r) => r.status).sort()).toEqual([201, 409]);
+    expect((await create()).status).toBe(409);
+    expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
+    const label = await admin("get", orderId + "/label");
+    expect(label.body.data.content).toContain("MOCK SHIPPING LABEL");
+    const track = () =>
+      request(app)
+        .get("/api/shipping/" + orderId + "/track")
+        .set("Cookie", customerCookies);
+    expect((await track()).body.data.status).toBe("created");
+    const patch = (body) => admin("patch", "mock/" + orderId + "/status").send(body);
+    expect((await patch({ status: "delivered" })).status).toBe(409);
+    await patch({ fault: "timeout" });
+    expect((await track()).body.data.stale).toBe(true);
+    for (const status of [
+      "pickup_scheduled",
+      "picked_up",
+      "in_transit",
+      "out_for_delivery",
+      "delivered",
+    ])
+      expect((await patch({ status, fault: null })).body.data.status).toBe(status);
+    expect((await track()).body.data.history).toHaveLength(6);
+    expect((await track()).body.data.history).toHaveLength(6);
+    expect((await admin("post", orderId + "/cancel")).status).toBe(409);
+    await Order.updateOne({ _id: orderId }, { $set: { customer: new mongoose.Types.ObjectId() } });
+    expect((await track()).status).toBe(404);
+    expect(
+      (
+        await request(app)
+          .post("/api/shipping/rates")
+          .set("Cookie", customerCookies)
+          .send({ orderId })
+      ).status
+    ).toBe(404);
+  });
+  it("retries confirmed mock rejection and cancels without refunding or restocking", async () => {
+    const orderId = await checkout();
+    expect((await admin("post", "create").send({ orderId, fault: "failure" })).status).toBe(502);
+    expect((await admin("post", "create").send({ orderId })).status).toBe(201);
+    for (let i = 0; i < 2; i++)
+      expect((await admin("post", orderId + "/cancel")).body.data.status).toBe("cancelled");
+    const order = await Order.findById(orderId);
+    expect(order.payment.status).toBe("pending");
+    expect(order.orderStatus).toBe("placed");
+    expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
+  });
+  it("consumes a COD cart once when two checkouts arrive together", async () => {
+    await ProductVariant.updateMany({}, { $set: { stock: 10 } });
+    const place = () =>
+      request(app)
+        .post("/api/customers/payments/orders")
+        .set("Cookie", customerCookies)
+        .send({ addressId, paymentMethod: "cod" });
+    const responses = await Promise.all([place(), place()]);
+    expect(responses.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(await Order.countDocuments()).toBe(1);
+    expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
+  });
+  it("holds ambiguous bookings and rejects cancelled and unpaid orders", async () => {
+    const orderId = await checkout();
+    await Order.updateOne({ _id: orderId }, { $set: { orderStatus: "cancelled" } });
+    const create = (extra = {}) => admin("post", "create").send({ orderId, ...extra });
+    expect((await create()).status).toBe(409);
+    await Order.updateOne(
+      { _id: orderId },
+      { $set: { orderStatus: "placed", "payment.method": "razorpay" } }
+    );
+    expect((await create()).status).toBe(409);
+    await Order.updateOne({ _id: orderId }, { $set: { "payment.method": "cod" } });
+    expect((await create({ fault: "timeout" })).status).toBe(504);
+    expect((await create()).status).toBe(409);
+    expect((await admin("get", orderId + "/track")).body.data).toMatchObject({
+      status: "processing",
+      stale: true,
+    });
   });
 });

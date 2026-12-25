@@ -1,3 +1,4 @@
+import shippingRoutes from "./routes/shipping.routes.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -29,6 +30,9 @@ import reviewRoutes from "./routes/customer/review.routes.js";
 import customerImageRoutes from "./routes/customer/customerImage.routes.js";
 import profileRoutes from "./routes/customer/profile.routes.js";
 import paymentRoutes from "./routes/customer/payment.routes.js";
+import accountRoutes from "./routes/customer/account.routes.js";
+import { handleRazorpayWebhook } from "./controllers/customer/payment.controller.js";
+import ApiError from "./utils/apiError.js";
 import deviceRoutes from "./routes/customer/device.routes.js";
 import { activeTicker } from "./controllers/customer/publicTicker.controller.js";
 
@@ -36,9 +40,15 @@ import { errorHandler, notFound } from "./middleware/error.middleware.js";
 
 const app = express();
 
-// The API is deployed behind a single trusted reverse proxy (Vercel).
-// Use the original client address for rate-limit buckets instead of the proxy IP.
-app.set("trust proxy", 1);
+app.set("trust proxy", config.trustedProxyHops || false);
+app.disable("x-powered-by");
+
+// Razorpay signs the original JSON bytes. Register this before the body parser.
+app.post(
+  "/api/webhooks/razorpay",
+  express.raw({ type: "application/json", limit: "256kb" }),
+  handleRazorpayWebhook
+);
 
 app.use(
   cors({
@@ -54,8 +64,7 @@ app.use(
         return callback(null, true);
       }
 
-      console.error(`[CORS Error] Blocked origin: "${origin}". Allowed origins:`, allowedOrigins);
-      return callback(new Error("Not allowed by CORS"), false);
+      return callback(new ApiError(403, "Origin is not allowed"));
     },
     credentials: true,
   })
@@ -66,7 +75,26 @@ app.use(
   })
 );
 
-app.use(morgan(config.isProduction ? "combined" : "dev", { skip: () => config.isTest }));
+// Keep query strings, referrers and cookies out of access logs.
+morgan.token("request-path", (req) => req.path);
+app.use(morgan(":method :request-path :status :response-time ms", { skip: () => config.isTest }));
+
+// Browser requests using cookies must pass an origin check before any state change.
+app.use("/api", (req, res, next) => {
+  const safeMethod = ["GET", "HEAD", "OPTIONS"].includes(req.method);
+  if (!safeMethod && req.get("Sec-Fetch-Site") === "cross-site" && !req.get("Origin")) {
+    return next(new ApiError(403, "Request origin is required"));
+  }
+  next();
+});
+
+app.use(
+  ["/api/auth", "/api/v1/customers/auth", "/api/customers", "/api/customer"],
+  (req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    next();
+  }
+);
 
 // Rate limiter for customer auth endpoints — 10 attempts per 15-minute window
 const customerAuthLimiter = rateLimit({
@@ -88,11 +116,13 @@ app.use("/api/v1/customers/auth/email-otp/change-email", customerAuthLimiter);
 
 // Mount Better Auth customer auth handler lazily per-request (BEFORE express.json for raw request stream processing)
 app.all("/api/v1/customers/auth/*splat", (req, res, next) => {
+  // Overwrite any incoming value with the IP resolved by Express's proxy policy.
+  req.headers["x-storefront-client-ip"] = req.ip;
   return getCustomerAuthHandler()(req, res, next);
 });
 
 app.use(express.json({ limit: "10mb" }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 app.use(cookieParser());
 
 app.get("/health", (req, res) => {
@@ -102,11 +132,6 @@ app.get("/health", (req, res) => {
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
   });
-});
-
-// TEMP-REMOVE: inspect req.ip / proxy forwarding headers in deployed environment
-app.get("/api/debug-ip", (req, res) => {
-  res.json({ ip: req.ip, ips: req.ips, xff: req.headers["x-forwarded-for"] });
 });
 
 // ---- Admin routes ----
@@ -119,6 +144,7 @@ app.use("/api/images", imageRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/banners", bannerRoutes);
+app.use("/api/shipping", shippingRoutes);
 app.use("/api/orders", orderRoutes);
 app.use("/api/admin/notifications", notificationRoutes);
 app.use("/admin/notifications", notificationRoutes);
@@ -129,6 +155,7 @@ app.use("/api/notification-templates", notificationTemplateRoutes);
 
 // ---- Customer routes ----
 app.use("/api/customers/profile", profileRoutes);
+app.use("/api/customers", accountRoutes);
 app.use("/api/customers/cart", cartRoutes);
 app.use("/api/customers/wishlist", wishlistRoutes);
 app.use("/api/customers/reviews", reviewRoutes);

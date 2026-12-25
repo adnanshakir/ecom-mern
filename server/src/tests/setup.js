@@ -4,6 +4,7 @@ import { normalizePhoneNumber } from "../utils/phoneUtils.js";
 
 Object.assign(process.env, {
   NODE_ENV: "test",
+  SHIPPING_MODE: "mock",
   BETTER_AUTH_SECRET: "test-secret-key-min-32-chars-long!",
   BETTER_AUTH_URL: "http://localhost:5000",
   JWT_SECRET: "test-jwt-secret-min-32-chars-long!",
@@ -12,6 +13,7 @@ Object.assign(process.env, {
   IMAGEKIT_PUBLIC_KEY: "test_pub_key",
   IMAGEKIT_PRIVATE_KEY: "test_priv_key",
   IMAGEKIT_URL_ENDPOINT: "https://ik.imagekit.io/test",
+  CSV_IMAGE_IMPORT_ORIGINS: "https://cdn.example.com",
   PORT: "5000",
   MONGO_URI: "mongodb://localhost:27017/test",
   FIREBASE_SERVICE_ACCOUNT_B64: "",

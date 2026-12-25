@@ -8,7 +8,7 @@ async function attachVariants(products) {
   if (!products.length) return products;
   const productIds = products.map((p) => p._id);
   const variants = await ProductVariant.find(
-    { product: { $in: productIds } },
+    { product: { $in: productIds }, isActive: true },
     "_id product price salePrice stock"
   );
   const variantMap = {};
@@ -19,16 +19,18 @@ async function attachVariants(products) {
   }
   return products.map((p) => ({
     ...p,
+    images: p.images?.map(({ url }) => ({ url })),
     variants: variantMap[p._id.toString()] || [],
   }));
 }
 
 // ── Shared helper: populate + attach variants, return plain object ─────────────
 async function populatedWishlist(wishlistId) {
-  const doc = await Wishlist.findById(wishlistId).populate(
-    "products",
-    "name slug images brand category status"
-  );
+  const doc = await Wishlist.findById(wishlistId).populate({
+    path: "products",
+    match: { status: "active" },
+    select: "name slug images brand category status",
+  });
   const obj = doc.toObject();
   obj.products = await attachVariants(obj.products);
   return obj;

@@ -214,6 +214,39 @@ describe("POST /api/auth/refresh, /api/auth/logout, and protected admin routes",
     }
   );
 
+  it("keeps an access token valid during standalone rotation and rejects it after logout", async () => {
+    const { accessToken, cookies, rawToken } = await createAndLoginUser("admin", "rotating-access");
+    const products = () =>
+      request(app).get("/api/products").set("Authorization", `Bearer ${accessToken}`);
+    await RefreshToken.updateOne(
+      { token: hashToken(rawToken) },
+      {
+        $set: {
+          revoked: true,
+          revokedReason: "rotated",
+          revokedAt: new Date(),
+          replacedBy: new mongoose.Types.ObjectId(),
+          rotationPending: true,
+        },
+      }
+    );
+
+    expect((await products()).status).toBe(200);
+    expect((await request(app).post("/api/auth/logout").set("Cookie", cookies)).status).toBe(200);
+    expect((await products()).body.code).toBe("SESSION_INVALID");
+  });
+
+  it("rejects an access token after its admin session logs out", async () => {
+    const { accessToken, cookies } = await createAndLoginUser("admin", "revoked-access");
+    const products = () =>
+      request(app).get("/api/products").set("Authorization", `Bearer ${accessToken}`);
+    expect((await products()).status).toBe(200);
+    expect((await request(app).post("/api/auth/logout").set("Cookie", cookies)).status).toBe(200);
+    const revoked = await products();
+    expect(revoked.status).toBe(401);
+    expect(revoked.body.code).toBe("SESSION_INVALID");
+  });
+
   test.each(ROLES)(
     "refresh rotates token, revokes old with reason 'rotated', and returns accessToken with name, id, role (%s)",
     async (role) => {

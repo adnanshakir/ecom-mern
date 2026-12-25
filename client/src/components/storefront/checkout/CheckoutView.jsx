@@ -6,21 +6,23 @@ import { useDispatch, useSelector } from "react-redux";
 import { ArrowLeft, Loader2, MapPin, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { useCart } from "@/hooks/storefront/useCart";
-import { clearCartState } from "@/redux/slices/cartSlice";
+import { refreshCustomerCart } from "@/redux/slices/cartSlice";
 import {
   createPaymentOrderRequest,
+  quoteCheckoutRequest,
   reconcilePaymentRequest,
   verifyPaymentRequest,
 } from "@/services/storefront/payments";
-import { getCustomerProfileRequest, updateCustomerProfileRequest } from "@/services/storefront/customerAuth";
+import {
+  getCustomerProfileRequest,
+  updateCustomerProfileRequest,
+} from "@/services/storefront/customerAuth";
 import { formatPrice } from "@/lib/formatCurrency";
 import { Button } from "@/components/ui/button";
 
 const RAZORPAY_SCRIPT = "https://checkout.razorpay.com/v1/checkout.js";
 const RECONCILIATION_STORAGE_KEY = "fibio:pending-reconciliation";
 const RECONCILIATION_POLL_MS = 4000;
-const DELIVERY_CHARGE = 100;
 const EMPTY_ADDRESS = {
   label: "Home",
   fullName: "",
@@ -41,7 +43,7 @@ const ADDRESS_FIELD_CONFIG = [
   { key: "city", placeholder: "City *" },
   { key: "state", placeholder: "State" },
   { key: "postalCode", placeholder: "Postal code *" },
-  { key: "phone", placeholder: "Phone" },
+  { key: "phone", placeholder: "Recipient mobile number *" },
 ];
 
 const getDefaultFullName = (currentUser) => {
@@ -70,36 +72,46 @@ export function CheckoutView() {
   const authStatus = useSelector((state) => state.customerAuth.status);
   const authReady = useSelector((state) => state.customerAuth.authReady);
   const user = useSelector((state) => state.customerAuth.user);
-  const { items, status } = useCart();
-  const [directCheckoutItem, setDirectCheckoutItem] = useState(null);
+  const customerId = user?.id;
+  const reconciliationKey = `${RECONCILIATION_STORAGE_KEY}:${customerId}`;
+  const cartQuoteId = useSelector((state) => state.cart.pricing?.quoteId);
+  const [directCheckoutItem, setDirectCheckoutItem] = useState(undefined);
+  const [quoteResult, setQuoteResult] = useState(null);
+  const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [isPaying, setIsPaying] = useState(false);
   const [addresses, setAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState("");
   const [addressForm, setAddressForm] = useState(null);
-  const [addressLoading, setAddressLoading] = useState(true);
-  const [paymentReconciliation, setPaymentReconciliation] = useState(null);
+  const [addressOwner, setAddressOwner] = useState(null);
+  const addressLoading = addressOwner !== customerId;
+  const [recovery, setPaymentReconciliation] = useState(null);
+  const paymentReconciliation = recovery?.customerId === customerId ? recovery : null;
   const [isReconciling, setIsReconciling] = useState(false);
   const idempotencyKeyRef = useRef("");
   const reconcilingRef = useRef(false);
+  const paymentInProgress = useRef(false);
 
   const persistPendingReconciliation = (recoveryState) => {
     if (!recoveryState) {
-      sessionStorage.removeItem(RECONCILIATION_STORAGE_KEY);
+      sessionStorage.removeItem(reconciliationKey);
       setPaymentReconciliation(null);
       return;
     }
     const payload = {
+      customerId,
       razorpayOrderId: recoveryState.razorpayOrderId,
       razorpayPaymentId: recoveryState.razorpayPaymentId,
       status: recoveryState.status || "pending",
       idempotencyKey: recoveryState.idempotencyKey || idempotencyKeyRef.current || "",
     };
-    sessionStorage.setItem(RECONCILIATION_STORAGE_KEY, JSON.stringify(payload));
+    sessionStorage.setItem(reconciliationKey, JSON.stringify(payload));
     setPaymentReconciliation(payload);
   };
 
   useEffect(() => {
-    const storedReconciliation = sessionStorage.getItem(RECONCILIATION_STORAGE_KEY);
+    if (!customerId) return;
+    idempotencyKeyRef.current = "";
+    const storedReconciliation = sessionStorage.getItem(reconciliationKey);
     if (storedReconciliation) {
       try {
         const parsed = JSON.parse(storedReconciliation);
@@ -107,63 +119,109 @@ export function CheckoutView() {
           if (parsed.idempotencyKey) {
             idempotencyKeyRef.current = parsed.idempotencyKey;
           }
-          queueMicrotask(() => setPaymentReconciliation(parsed));
+          queueMicrotask(() => setPaymentReconciliation({ ...parsed, customerId }));
         } else {
-          sessionStorage.removeItem(RECONCILIATION_STORAGE_KEY);
+          sessionStorage.removeItem(reconciliationKey);
         }
       } catch {
-        sessionStorage.removeItem(RECONCILIATION_STORAGE_KEY);
+        sessionStorage.removeItem(reconciliationKey);
       }
     }
+  }, [customerId, reconciliationKey]);
 
-    if (new URLSearchParams(window.location.search).get("buyNow") !== "1") return;
-    const storedItem = sessionStorage.getItem("fibio:buy-now");
-    if (!storedItem) return;
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("buyNow") !== "1") {
+      queueMicrotask(() => setDirectCheckoutItem(null));
+      return;
+    }
     try {
-      const parsedItem = JSON.parse(storedItem);
-      if (parsedItem?.variant?._id && Number.isInteger(parsedItem.quantity) && parsedItem.quantity > 0) {
-        queueMicrotask(() => setDirectCheckoutItem(parsedItem));
+      const parsedItem = JSON.parse(sessionStorage.getItem("fibio:buy-now"));
+      const variantId = parsedItem?.variantId ?? parsedItem?.variant?._id;
+      if (
+        /^[a-f\d]{24}$/i.test(variantId ?? "") &&
+        Number.isSafeInteger(parsedItem.quantity) &&
+        parsedItem.quantity > 0
+      ) {
+        queueMicrotask(() => setDirectCheckoutItem({ variantId, quantity: parsedItem.quantity }));
+        return;
       }
     } catch {
       sessionStorage.removeItem("fibio:buy-now");
     }
+    queueMicrotask(() => setDirectCheckoutItem(false));
   }, []);
 
   useEffect(() => {
     if (authReady && authStatus !== "authenticated") {
       const params = new URLSearchParams(window.location.search);
-      const returnPath =
-        params.get("buyNow") === "1" ? "/checkout?buyNow=1" : "/checkout";
+      const returnPath = params.get("buyNow") === "1" ? "/checkout?buyNow=1" : "/checkout";
       router.replace(`/sign-in?from=${encodeURIComponent(returnPath)}`);
     }
   }, [authReady, authStatus, router]);
 
   useEffect(() => {
     if (!authReady || authStatus !== "authenticated") return;
-    getCustomerProfileRequest()
+    const controller = new AbortController();
+    getCustomerProfileRequest(controller.signal)
       .then(({ data }) => {
+        if (controller.signal.aborted) return;
         const savedAddresses = data.data?.addresses || [];
         setAddresses(savedAddresses);
-        setSelectedAddressId(savedAddresses.find((address) => address.isDefault)?._id || savedAddresses[0]?._id || "");
+        setSelectedAddressId(
+          savedAddresses.find((address) => address.isDefault)?._id || savedAddresses[0]?._id || ""
+        );
       })
-      .catch(() => toast.error("Unable to load saved addresses"))
-      .finally(() => setAddressLoading(false));
-  }, [authReady, authStatus]);
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setAddresses([]);
+        setSelectedAddressId("");
+        toast.error("Unable to load saved addresses");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setAddressOwner(customerId);
+      });
+    return () => controller.abort();
+  }, [authReady, authStatus, customerId]);
 
-  const checkoutItems = directCheckoutItem ? [directCheckoutItem] : items;
+  const selectionKey = directCheckoutItem
+    ? `${directCheckoutItem.variantId}:${directCheckoutItem.quantity}`
+    : cartQuoteId || "cart";
+  const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${quoteAttempt}`;
+  const quote = quoteResult?.key === quoteKey ? quoteResult.data : null;
+  const quoteError = quoteResult?.key === quoteKey ? quoteResult.error : null;
+  useEffect(() => {
+    if (
+      authStatus !== "authenticated" ||
+      directCheckoutItem === undefined ||
+      directCheckoutItem === false
+    )
+      return;
+    const controller = new AbortController();
+    quoteCheckoutRequest(
+      { ...directCheckoutItem, addressId: selectedAddressId || undefined },
+      controller.signal
+    )
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setQuoteResult({ key: quoteKey, data: data.data });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted)
+          setQuoteResult({
+            key: quoteKey,
+            error: error.response?.data?.message || "Unable to load current checkout prices.",
+          });
+      });
+    return () => controller.abort();
+  }, [authStatus, directCheckoutItem, quoteKey, selectedAddressId]);
+
+  const checkoutItems = quote?.items ?? [];
   const checkoutCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
-  const subtotal = checkoutItems.reduce((sum, item) => {
-    const price = item.variant?.salePrice ?? item.variant?.price ?? 0;
-    return sum + price * item.quantity;
-  }, 0);
-  const total = subtotal + DELIVERY_CHARGE;
-  const cartSignature = checkoutItems.map((item) => `${item.variant?._id || ""}:${item.quantity}`).join("|");
 
   useEffect(() => {
-    if (!paymentReconciliation && !sessionStorage.getItem(RECONCILIATION_STORAGE_KEY)) {
+    if (!paymentReconciliation && !sessionStorage.getItem(reconciliationKey)) {
       idempotencyKeyRef.current = "";
     }
-  }, [selectedAddressId, cartSignature, paymentReconciliation]);
+  }, [selectedAddressId, quote?.pricing.quoteId, paymentReconciliation, reconciliationKey]);
 
   const applyPaymentOutcome = ({
     outcomeStatus,
@@ -177,7 +235,7 @@ export function CheckoutView() {
     if (outcomeStatus === "paid") {
       idempotencyKeyRef.current = "";
       persistPendingReconciliation(null);
-      if (!directCheckoutItem) dispatch(clearCartState());
+      if (!directCheckoutItem) dispatch(refreshCustomerCart());
       sessionStorage.removeItem("fibio:buy-now");
       toast.success("Payment successful");
       router.replace(`/order?orderId=${orderId}`);
@@ -206,7 +264,8 @@ export function CheckoutView() {
       });
       if (notifyPending) {
         toast.error(
-          message || "Item went out of stock after checkout; confirming your refund before allowing a new order."
+          message ||
+            "Item went out of stock after checkout; confirming your refund before allowing a new order."
         );
       }
       return false;
@@ -272,19 +331,28 @@ export function CheckoutView() {
       clearInterval(interval);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, authStatus, paymentReconciliation?.razorpayOrderId, paymentReconciliation?.razorpayPaymentId, paymentReconciliation?.status]);
+  }, [
+    authReady,
+    authStatus,
+    paymentReconciliation?.razorpayOrderId,
+    paymentReconciliation?.razorpayPaymentId,
+    paymentReconciliation?.status,
+  ]);
 
   /** Replace the saved addresses with the current list from this tab. */
   const saveAddress = async (event) => {
     event.preventDefault();
     const nextAddress = { ...addressForm };
-    if (
-      !nextAddress.fullName?.trim() ||
-      !nextAddress.line1.trim() ||
-      !nextAddress.city.trim() ||
-      !nextAddress.postalCode.trim()
-    ) {
-      toast.error("Full name, house/street, city, and postal code are required");
+    if (!nextAddress.fullName?.trim() || !nextAddress.line1.trim() || !nextAddress.city.trim()) {
+      toast.error("Full name, house/street, and city are required");
+      return;
+    }
+    if (!/^[1-9]\d{5}$/.test(nextAddress.postalCode.trim())) {
+      toast.error("Enter a six-digit Indian pincode");
+      return;
+    }
+    if (!/^(?:\+?91)?[6-9]\d{9}$/.test(nextAddress.phone.replace(/[\s()-]/g, ""))) {
+      toast.error("Enter a valid Indian recipient mobile number");
       return;
     }
 
@@ -297,6 +365,7 @@ export function CheckoutView() {
       const saved = data.data.addresses || nextAddresses;
       setAddresses(saved);
       setSelectedAddressId(nextAddress._id || saved[saved.length - 1]?._id || "");
+      setQuoteAttempt((attempt) => attempt + 1);
       setAddressForm(null);
       toast.success("Address saved");
     } catch (error) {
@@ -320,6 +389,7 @@ export function CheckoutView() {
 
   /** Load and validate the gateway before creating an order or opening checkout. */
   const pay = async () => {
+    if (paymentInProgress.current || !quote?.pricing.canCheckout) return;
     if (!selectedAddressId || paymentReconciliation) {
       if (paymentReconciliation) {
         toast.error(
@@ -332,13 +402,15 @@ export function CheckoutView() {
       return;
     }
 
+    const finishPayment = () => {
+      paymentInProgress.current = false;
+      setIsPaying(false);
+    };
+    paymentInProgress.current = true;
     setIsPaying(true);
     try {
       const Razorpay = await loadRazorpay();
       if (typeof Razorpay !== "function") throw new Error("Payment gateway is unavailable");
-      const checkoutItem = directCheckoutItem
-        ? { variantId: directCheckoutItem.variant._id, quantity: directCheckoutItem.quantity }
-        : undefined;
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current =
           typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -347,11 +419,12 @@ export function CheckoutView() {
       }
       const { data: orderResponse } = await createPaymentOrderRequest(
         selectedAddressId,
-        checkoutItem,
-        idempotencyKeyRef.current
+        directCheckoutItem,
+        idempotencyKeyRef.current,
+        quote.pricing.quoteId
       );
       const order = orderResponse.data;
-      const selectedAddress = addresses.find((address) => address._id === selectedAddressId);
+      const selectedAddress = quote.shippingAddress;
       const razorpay = new Razorpay({
         key: order.keyId,
         amount: order.amount,
@@ -359,10 +432,15 @@ export function CheckoutView() {
         name: "Fibio Wholesale",
         description: `${checkoutCount} item${checkoutCount === 1 ? "" : "s"}`,
         order_id: order.razorpayOrderId,
-        prefill: { name: selectedAddress?.fullName || user?.name || "", email: user?.email || "" },
+        prefill: { name: selectedAddress?.fullName || user?.name || "" },
         theme: { color: "#033936" },
         handler: async (payment) => {
+          reconcilingRef.current = true;
           try {
+            persistPendingReconciliation({
+              razorpayOrderId: payment.razorpay_order_id,
+              razorpayPaymentId: payment.razorpay_payment_id,
+            });
             const { data: verifyResponse } = await verifyPaymentRequest(payment);
             const verifiedStatus = verifyResponse.data?.status;
             applyPaymentOutcome({
@@ -379,7 +457,6 @@ export function CheckoutView() {
               status: "pending",
               idempotencyKey: idempotencyKeyRef.current,
             });
-            reconcilingRef.current = true;
             try {
               const { data: reconciliation } = await reconcilePaymentRequest({
                 razorpayOrderId: payment.razorpay_order_id,
@@ -398,17 +475,16 @@ export function CheckoutView() {
                   error.response?.data?.message ||
                   "Payment outcome is still being confirmed"
               );
-            } finally {
-              reconcilingRef.current = false;
             }
           } finally {
-            setIsPaying(false);
+            reconcilingRef.current = false;
+            finishPayment();
           }
         },
-        modal: { ondismiss: () => setIsPaying(false) },
+        modal: { ondismiss: finishPayment },
       });
       razorpay.on("payment.failed", (response) => {
-        setIsPaying(false);
+        finishPayment();
         const paymentId = response.error?.metadata?.payment_id;
         const paymentOrderId = response.error?.metadata?.order_id || order.razorpayOrderId;
         if (!paymentId) {
@@ -448,12 +524,21 @@ export function CheckoutView() {
       });
       razorpay.open();
     } catch (error) {
+      if (error.response?.data?.code === "QUOTE_CHANGED") {
+        idempotencyKeyRef.current = "";
+        setQuoteAttempt((attempt) => attempt + 1);
+        dispatch(refreshCustomerCart());
+      }
       toast.error(error.response?.data?.message || error.message || "Unable to start payment");
-      setIsPaying(false);
+      finishPayment();
     }
   };
 
-  if (!authReady || authStatus === "loading" || status === "loading") {
+  if (
+    !authReady ||
+    authStatus === "loading" ||
+    (authStatus === "authenticated" && !quote && !quoteError && directCheckoutItem !== false)
+  ) {
     return (
       <div className="flex justify-center py-32">
         <Loader2 className="size-5 animate-spin text-[#033936]" />
@@ -461,7 +546,27 @@ export function CheckoutView() {
     );
   }
   if (authStatus !== "authenticated") return null;
-  if (!checkoutItems.length) {
+  if (quoteError || directCheckoutItem === false) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-24 text-center">
+        <p role="alert">{quoteError || "Select a product to use Buy now."}</p>
+        <Button
+          className="mt-4"
+          onClick={() =>
+            quoteError ? setQuoteAttempt((attempt) => attempt + 1) : router.push("/cart")
+          }
+        >
+          {quoteError ? "Refresh checkout" : "Back to cart"}
+        </Button>
+        {quoteError && selectedAddressId && (
+          <Button className="mt-4" onClick={() => setSelectedAddressId("")}>
+            Choose another address
+          </Button>
+        )}
+      </div>
+    );
+  }
+  if (!checkoutItems.length && !paymentReconciliation) {
     return (
       <div className="mx-auto max-w-xl px-4 py-24 text-center">
         <p className="font-medium">Your cart is empty.</p>
@@ -471,6 +576,12 @@ export function CheckoutView() {
       </div>
     );
   }
+
+  const deliveryAddresses = addresses.map((address) =>
+    address._id === selectedAddressId && quote?.shippingAddress
+      ? { ...address, ...quote.shippingAddress }
+      : address
+  );
 
   const openNewAddressForm = () => {
     setAddressForm({ ...EMPTY_ADDRESS, fullName: getDefaultFullName(user) });
@@ -518,7 +629,7 @@ export function CheckoutView() {
             </button>
           ) : (
             <div className="mt-5 grid gap-3">
-              {addresses.map((address) => (
+              {deliveryAddresses.map((address) => (
                 <div
                   key={address._id}
                   className={`rounded-lg border p-4 ${selectedAddressId === address._id ? "border-[#033936] ring-1 ring-[#033936]" : ""}`}
@@ -538,8 +649,8 @@ export function CheckoutView() {
                       )}
                       <span className="mt-1 block text-muted-foreground">
                         {address.line1}
-                        {address.line2 ? `, ${address.line2}` : ""}, {address.city}, {address.state} -{" "}
-                        {address.postalCode}
+                        {address.line2 ? `, ${address.line2}` : ""}, {address.city}, {address.state}{" "}
+                        - {address.postalCode}
                       </span>
                       <span className="block text-muted-foreground">
                         {address.country} · {address.phone}
@@ -571,14 +682,19 @@ export function CheckoutView() {
             </div>
           )}
           {addressForm && (
-            <form onSubmit={saveAddress} className="mt-5 grid gap-3 rounded-lg border bg-muted/20 p-4">
+            <form
+              onSubmit={saveAddress}
+              className="mt-5 grid gap-3 rounded-lg border bg-muted/20 p-4"
+            >
               {ADDRESS_FIELD_CONFIG.map(({ key, placeholder }) => (
                 <input
                   key={key}
                   className="h-10 rounded-md border bg-background px-3 text-sm"
                   placeholder={placeholder}
                   value={addressForm[key] || ""}
-                  onChange={(event) => setAddressForm({ ...addressForm, [key]: event.target.value })}
+                  onChange={(event) =>
+                    setAddressForm({ ...addressForm, [key]: event.target.value })
+                  }
                 />
               ))}
               <div className="flex gap-2">
@@ -597,15 +713,18 @@ export function CheckoutView() {
             {checkoutItems.map((item) => {
               const product = item.product || item.variant?.product;
               const variant = item.variant;
-              const unitPrice = variant?.salePrice ?? variant?.price ?? 0;
-              const thumbnail = product?.images?.[0]?.url;
+              const thumbnail = variant?.images?.[0]?.url || product?.images?.[0]?.url;
 
               return (
-                <div key={variant?._id} className="flex gap-3">
+                <div key={item._id || item.variantId} className="flex gap-3">
                   <div className="size-16 shrink-0 overflow-hidden rounded-md border bg-muted">
                     {thumbnail ? (
                       // eslint-disable-next-line @next/next/no-img-element
-                      <img src={thumbnail} alt={product?.name || "Product"} className="size-full object-cover" />
+                      <img
+                        src={thumbnail}
+                        alt={product?.name || "Product"}
+                        className="size-full object-cover"
+                      />
                     ) : (
                       <div className="flex size-full items-center justify-center text-xs text-muted-foreground">
                         No image
@@ -613,11 +732,18 @@ export function CheckoutView() {
                     )}
                   </div>
                   <div className="min-w-0 flex-1 text-sm">
-                    <p className="line-clamp-2 font-medium">{product?.name || "Product"}</p>
+                    <p className="line-clamp-2 font-medium">
+                      {product?.name || "Unavailable item"}
+                    </p>
                     <p className="text-xs text-muted-foreground">
                       SKU: {variant?.sku || "—"} · Qty: {item.quantity}
                     </p>
-                    <p className="mt-1 font-semibold">{formatPrice(unitPrice * item.quantity)}</p>
+                    {item.lineTotal !== undefined && (
+                      <p className="mt-1 font-semibold">{formatPrice(item.lineTotal)}</p>
+                    )}
+                    {item.availability !== "available" && (
+                      <p className="text-xs text-destructive">Requested quantity is unavailable.</p>
+                    )}
                   </div>
                 </div>
               );
@@ -628,16 +754,16 @@ export function CheckoutView() {
               <span className="text-muted-foreground">
                 {checkoutCount} item{checkoutCount === 1 ? "" : "s"}
               </span>
-              <span>{formatPrice(subtotal)}</span>
+              <span>{formatPrice(quote.pricing.subtotal)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">Delivery</span>
-              <span>{formatPrice(DELIVERY_CHARGE)}</span>
+              <span>{formatPrice(quote.pricing.shipping)}</span>
             </div>
           </div>
           <div className="mt-4 flex justify-between text-lg font-semibold">
             <span>Total</span>
-            <span>{formatPrice(total)}</span>
+            <span>{formatPrice(quote.pricing.total)}</span>
           </div>
           {paymentReconciliation && (
             <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
@@ -657,7 +783,9 @@ export function CheckoutView() {
                 size="sm"
                 className="mt-2 w-full"
                 disabled={isReconciling}
-                onClick={() => runSingleReconciliation(paymentReconciliation, { notifyPending: true })}
+                onClick={() =>
+                  runSingleReconciliation(paymentReconciliation, { notifyPending: true })
+                }
               >
                 {isReconciling ? (
                   <>
@@ -674,7 +802,13 @@ export function CheckoutView() {
             className="mt-6 w-full bg-[#033936] text-white hover:bg-[#022826]"
             size="lg"
             onClick={pay}
-            disabled={isPaying || addressLoading || Boolean(paymentReconciliation)}
+            disabled={
+              isPaying ||
+              addressLoading ||
+              !selectedAddressId ||
+              !quote.pricing.canCheckout ||
+              Boolean(paymentReconciliation)
+            }
           >
             {isPaying ? (
               <>

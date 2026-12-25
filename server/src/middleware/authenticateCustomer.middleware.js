@@ -4,6 +4,7 @@ import CustomerProfile from "../models/customer/customer.model.js";
 import ApiError from "../utils/apiError.js";
 
 export const authenticateCustomerSession = async (req, res, next) => {
+  res.set("Cache-Control", "private, no-store");
   try {
     const customerAuth = getCustomerAuth();
     const session = await customerAuth.api.getSession({

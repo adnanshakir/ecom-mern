@@ -42,6 +42,8 @@ const productVariantSchema = new mongoose.Schema(
       default: 0,
       min: 0,
     },
+    dimensionsCm: { length: Number, width: Number, height: Number },
+    hsnCode: String,
     weight: {
       value: { type: Number },
       unit: { type: String, enum: ["g", "kg", "lb", "oz"], default: "g" },

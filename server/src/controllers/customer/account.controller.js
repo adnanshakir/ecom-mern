@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import CustomerProfile from "../../models/customer/customer.model.js";
 import Cart from "../../models/customer/cart.model.js";
 import Wishlist from "../../models/customer/wishlist.model.js";
+import DeviceToken from "../../models/customer/deviceToken.model.js";
+import Review from "../../models/customer/review.model.js";
 import ApiError from "../../utils/apiError.js";
 import { getCustomerAuth } from "../../config/customerAuth.js";
 import { config } from "../../config/config.js";
@@ -43,7 +45,7 @@ export const deleteMyAccount = async (req, res, next) => {
       });
     } catch (error) {
       if ([400, 403].includes(error.statusCode))
-        throw new ApiError(401, "Incorrect or expired verification code");
+        throw new ApiError(401, "Incorrect or expired verification code", "OTP_INVALID");
       throw error;
     }
 
@@ -63,13 +65,15 @@ export const deleteMyAccount = async (req, res, next) => {
       const authReference = { userId: { $in: sessionUserIds } };
 
       const profile = await CustomerProfile.findOne({ authUserId }).session(session);
-      await Cart.deleteMany(profile ? { customer: profile._id } : { customer: null }, { session });
-      await Wishlist.deleteMany(profile ? { customer: profile._id } : { customer: null }, {
-        session,
-      });
+      if (profile) {
+        await Cart.deleteMany({ customer: profile._id }, { session });
+        await Wishlist.deleteMany({ customer: profile._id }, { session });
+        await DeviceToken.deleteMany({ customer: profile._id }, { session });
+      }
+      await Review.deleteMany({ customerAuthUserId: authUserId }, { session });
       await CustomerProfile.deleteOne({ authUserId }, { session });
 
-      // Order retention and anonymization must be addressed before the route is mounted.
+      // Order snapshots are retained for fulfillment, refunds and financial records.
       await db.collection("customerSession").deleteMany(authReference, { session });
       await db.collection("customerAccount").deleteMany(authReference, { session });
       await db.collection("customerVerification").deleteMany(
@@ -97,7 +101,7 @@ export const deleteMyAccount = async (req, res, next) => {
       await session.endSession();
     }
 
-    const cookieOptions = config.cookieOptions;
+    const { maxAge: _maxAge, ...cookieOptions } = config.cookieOptions;
     res.clearCookie("better-auth.session_token", cookieOptions);
     res.clearCookie("__Secure-better-auth.session_token", cookieOptions);
     res.clearCookie("better-auth.session_data", cookieOptions);

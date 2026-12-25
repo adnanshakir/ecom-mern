@@ -62,13 +62,20 @@ const customerDetails = async (orders) => {
 };
 
 const baseQuery = () => ({ "payment.status": "paid" });
+const confirmedCodQuery = { codConfirmedAt: { $type: "date" } };
+const placedOrderQuery = { $or: [baseQuery(), confirmedCodQuery] };
 
 export const getAdminOrders = async (req, res, next) => {
   try {
     const { page = 1, limit = 10, status, paymentStatus, search } = req.query;
-    const filter = { "payment.status": { $in: ["paid", "refund_pending"] } };
+    const filter = paymentStatus
+      ? { "payment.status": paymentStatus }
+      : {
+          $and: [
+            { $or: [{ "payment.status": { $in: ["paid", "refund_pending"] } }, confirmedCodQuery] },
+          ],
+        };
     if (status) filter.orderStatus = status;
-    if (paymentStatus) filter["payment.status"] = paymentStatus;
     const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100);
     if (search) {
       const regex = new RegExp(String(search).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
@@ -115,7 +122,7 @@ export const getAdminOrderStats = async (req, res, next) => {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
     const [newCount, today] = await Promise.all([
-      Order.countDocuments({ ...baseQuery(), orderStatus: "placed", adminSeen: false }),
+      Order.countDocuments({ ...placedOrderQuery, orderStatus: "placed", adminSeen: false }),
       Order.find({
         ...baseQuery(),
         $or: [
@@ -125,7 +132,7 @@ export const getAdminOrderStats = async (req, res, next) => {
       }).select("total"),
     ]);
     const pendingCount = await Order.countDocuments({
-      ...baseQuery(),
+      ...placedOrderQuery,
       orderStatus: { $in: ["placed", "packed", "shipped"] },
     });
     res.json({
@@ -196,6 +203,7 @@ const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
       _id: orderId,
       "payment.status": { $in: ["paid", "refund_pending"] },
       orderStatus: { $ne: "cancelled" },
+      shippingBookingActive: { $ne: true },
       "payment.refundStatus": { $in: ["none", "failed", null] },
     },
     claimUpdate,
@@ -237,6 +245,8 @@ const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
     if (!existing || !["paid", "refunded", "refund_pending"].includes(existing.payment?.status)) {
       throw new ApiError(404, "Order not found");
     }
+    if (existing.shippingBookingActive)
+      throw new ApiError(409, "Cancel or reconcile the shipment before cancelling the order");
     if (existing.orderStatus === "cancelled") {
       if (existing.payment.status === "refund_pending") {
         const recovered = await recoverRefundForOrder(existing);
@@ -338,6 +348,33 @@ export const updateAdminOrderStatus = async (req, res, next) => {
     if (!STATUSES.includes(req.body.orderStatus)) throw new ApiError(400, "Invalid order status");
 
     if (req.body.orderStatus === "cancelled") {
+      const codOrder = await Order.exists({
+        _id: req.params.id,
+        codConfirmedAt: { $type: "date" },
+      });
+      if (codOrder) {
+        const cancelled = await mongoose.connection.transaction(async (session) => {
+          const order = await Order.findById(req.params.id).session(session);
+          if (order.orderStatus === "cancelled") return order;
+          if (order.shippingBookingActive || !["placed", "packed"].includes(order.orderStatus))
+            throw new ApiError(409, "Reconcile fulfillment before cancelling this order");
+          if (order.stockDeducted && !order.stockRestored) {
+            for (const item of order.items)
+              await adjustStock({
+                variantId: item.variantId,
+                type: "return",
+                quantity: item.quantity,
+                reason: "COD order cancelled",
+                userId: req.user.id,
+                session,
+              });
+            order.stockRestored = true;
+          }
+          order.orderStatus = "cancelled";
+          return order.save({ session });
+        });
+        return res.json({ success: true, data: cancelled });
+      }
       const cancelledOrder = await cancelPaidOrderWithRefundAndRestock(req.params.id, req.user.id);
       return res.json({ success: true, data: cancelledOrder });
     }
@@ -346,7 +383,7 @@ export const updateAdminOrderStatus = async (req, res, next) => {
     const order = await Order.findOneAndUpdate(
       {
         _id: req.params.id,
-        ...baseQuery(),
+        ...placedOrderQuery,
         orderStatus: { $ne: "cancelled", $nin: [targetStatus] },
         "payment.refundStatus": { $nin: ["pending", "processing", "processed"] },
       },

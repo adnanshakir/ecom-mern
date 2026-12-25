@@ -307,9 +307,13 @@ describe("Customer Auth - password-based endpoints are disabled", () => {
 describe("Customer Auth - baseURL validation in production", () => {
   const originalEnv = process.env.NODE_ENV;
   const originalBetterAuthUrl = process.env.BETTER_AUTH_URL;
+  const originalFrontendUrl = process.env.FRONTEND_URL;
+  const originalTrustedOrigins = process.env.TRUSTED_ORIGINS;
 
   afterEach(() => {
     process.env.NODE_ENV = originalEnv;
+    process.env.FRONTEND_URL = originalFrontendUrl;
+    process.env.TRUSTED_ORIGINS = originalTrustedOrigins;
     if (originalBetterAuthUrl !== undefined) {
       process.env.BETTER_AUTH_URL = originalBetterAuthUrl;
     } else {
@@ -323,7 +327,7 @@ describe("Customer Auth - baseURL validation in production", () => {
     delete process.env.BETTER_AUTH_URL;
 
     await expect(createCustomerAuth()).rejects.toThrow(
-      "BETTER_AUTH_URL environment variable is required in production"
+      "Missing required environment variable: BETTER_AUTH_URL"
     );
   });
 
@@ -333,7 +337,7 @@ describe("Customer Auth - baseURL validation in production", () => {
     process.env.BETTER_AUTH_URL = "http://auth.example.com";
 
     await expect(createCustomerAuth()).rejects.toThrow(
-      "BETTER_AUTH_URL must be a valid public HTTPS origin in production"
+      "BETTER_AUTH_URL must be a valid public HTTPS origin"
     );
   });
 
@@ -343,7 +347,7 @@ describe("Customer Auth - baseURL validation in production", () => {
     process.env.BETTER_AUTH_URL = "https://localhost:5000";
 
     await expect(createCustomerAuth()).rejects.toThrow(
-      "BETTER_AUTH_URL must be a valid public HTTPS origin in production"
+      "BETTER_AUTH_URL must be a valid public HTTPS origin"
     );
   });
 
@@ -351,6 +355,8 @@ describe("Customer Auth - baseURL validation in production", () => {
     const { createCustomerAuth } = await import("../config/customerAuth.js");
     process.env.NODE_ENV = "production";
     process.env.BETTER_AUTH_URL = "https://auth.example.com";
+    process.env.FRONTEND_URL = "https://shop.example.com";
+    process.env.TRUSTED_ORIGINS = "https://shop.example.com";
 
     const instance = await createCustomerAuth();
     expect(instance).toBeDefined();
@@ -647,8 +653,8 @@ describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-A
     else delete process.env.MASTER_OTP_CODE;
   });
 
-  it("send OTP succeeds and logs OTP to console", async () => {
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+  it("issues a test OTP without logging it", async () => {
+    const logSpy = jest.spyOn(console, "info").mockImplementation(() => {});
     try {
       const res = await request(testApp)
         .post("/api/v1/customers/auth/phone-number/send-otp")
@@ -656,7 +662,7 @@ describe("Customer Auth - Send OTP logging, Wrong OTP, Session/Sign-out, Cross-A
         .send({ phoneNumber: "+919876500001" });
 
       expect(res.status).toBe(200);
-      expect(logSpy).toHaveBeenCalledWith("[DEV OTP LOG - PHONE SMS]");
+      expect(logSpy).not.toHaveBeenCalled();
     } finally {
       logSpy.mockRestore();
     }
