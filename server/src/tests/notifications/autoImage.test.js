@@ -20,6 +20,7 @@ const { default: ProductVariant } = await import("../../models/admin/productVari
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
 const { default: Cart } = await import("../../models/customer/cart.model.js");
 const { default: Wishlist } = await import("../../models/customer/wishlist.model.js");
+const { default: Shipment } = await import("../../models/shipment.model.js");
 const { default: Order } = await import("../../models/customer/order.model.js");
 const { default: DeviceToken } = await import("../../models/customer/deviceToken.model.js");
 const { default: Notification } = await import("../../models/admin/notification.model.js");
@@ -301,11 +302,18 @@ describe("Part B: Automatic notification images end-to-end", () => {
       payment: { status: "paid" },
     });
 
-    const shipRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "shipped" });
-    expect(shipRes.status).toBe(200);
+    await Shipment.create({
+      _id: order.id,
+      mode: "mock",
+      provider: "mock",
+      status: "pickup_scheduled",
+    });
+    const advance = (status) =>
+      request(app)
+        .patch(`/api/shipping/mock/${order.id}/status`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ status });
+    expect((await advance("picked_up")).status).toBe(200);
     await waitFor(() => {
       expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(3);
     });
@@ -313,11 +321,9 @@ describe("Part B: Automatic notification images end-to-end", () => {
       "https://ik.imagekit.io/test/cap.jpg?tr=w-800,h-400,fo-auto,q-70"
     );
 
-    const delivRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "delivered" });
-    expect(delivRes.status).toBe(200);
+    expect((await advance("in_transit")).status).toBe(200);
+    expect((await advance("out_for_delivery")).status).toBe(200);
+    expect((await advance("delivered")).status).toBe(200);
     await waitFor(() => {
       expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(4);
     });

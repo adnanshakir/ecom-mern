@@ -154,6 +154,7 @@ export const nestedCreateVariantSchema = baseVariantSchema
 export const updateVariantSchema = baseVariantSchema
   .omit({ product: true, stock: true })
   .partial()
+  .extend({ dimensionsCm: baseVariantSchema.shape.dimensionsCm.nullable() })
   .refine(salePriceCheck, salePriceCheckOptions);
 
 // ------- Product --------

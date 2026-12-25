@@ -65,6 +65,7 @@ export function useProductVariants(productId) {
       salePrice: variant.salePrice || "",
       costPrice: variant.costPrice || "",
       barcode: variant.barcode || "",
+      dimensionsCm: variant.dimensionsCm,
       weight: variant.weight || undefined,
       images: variant.images || [],
       options: variant.options || [],
@@ -84,7 +85,11 @@ export function useProductVariants(productId) {
   };
 
   const update = async (values) => {
-    await updateVariant(productId, editingVariant._id, cleanVariantPayload(values));
+    await updateVariant(
+      productId,
+      editingVariant._id,
+      cleanVariantPayload(values, { preserveClears: true })
+    );
   };
 
   const submit = async (values) => {

@@ -1,0 +1,80 @@
+"use client";
+import { useState, useEffect, useRef } from "react";
+import { useSelector } from "react-redux";
+import api from "@/services/storefront/customerAxios";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+const cache = new Map();
+export function DeliveryOptions() {
+  const saved = useSelector((s) => s.customerAuth.user?.addresses);
+  const [manual, setManual] = useState(null),
+    [result, setResult] = useState(null);
+  const pin = manual ?? (saved?.find((a) => a.isDefault) || saved?.[0])?.postalCode ?? "";
+  const active = useRef();
+  useEffect(() => () => active.current?.abort(), []);
+  async function check(e) {
+    e.preventDefault();
+    active.current?.abort();
+    const cached = cache.get(pin);
+    if (cached?.until > Date.now()) {
+      setResult({ pin, data: cached.data });
+      return;
+    }
+    const controller = new AbortController();
+    active.current = controller;
+    setResult({ pin, loading: true });
+    try {
+      const response = await api.post(
+        "/shipping/serviceability",
+        { pincode: pin },
+        { signal: controller.signal }
+      );
+      const data = response.data.data;
+      if (!controller.signal.aborted) {
+        if (cache.size >= 100) cache.delete(cache.keys().next().value);
+        cache.set(pin, { data, until: Date.now() + 300000 });
+        setResult({ pin, data });
+      }
+    } catch {
+      if (!controller.signal.aborted)
+        setResult({ pin, error: "Unable to check delivery. Try again." });
+    }
+  }
+  const shown = result?.pin === pin ? result : null;
+  return (
+    <form onSubmit={check} className="grid gap-2 py-3">
+      <label htmlFor="delivery-pin" className="text-sm font-medium">
+        Delivery options
+      </label>
+      <div className="flex gap-2">
+        <Input
+          id="delivery-pin"
+          inputMode="numeric"
+          pattern="[1-9][0-9]{5}"
+          required
+          maxLength={6}
+          placeholder="Six-digit pincode"
+          value={pin}
+          onChange={(e) => setManual(e.target.value)}
+        />
+        <Button type="submit" variant="outline" disabled={shown?.loading}>
+          {shown?.loading ? "Checking…" : "Check"}
+        </Button>
+      </div>
+      <p aria-live="polite" className="min-h-5 text-sm">
+        {shown?.error ||
+          (shown?.data &&
+            (shown.data.serviceable
+              ? [
+                  "Delivery available",
+                  shown.data.cod ? "COD available" : "COD unavailable",
+                  shown.data.prepaid ? "Prepaid available" : "Prepaid unavailable",
+                  shown.data.estimatedDelivery,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : "Delivery unavailable"))}
+      </p>
+    </form>
+  );
+}

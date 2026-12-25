@@ -1,179 +1,102 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { useSelector } from "react-redux";
-import { useRouter } from "next/navigation";
-import { ArrowRight, Loader2, Package, ShoppingBag } from "lucide-react";
-import { toast } from "sonner";
-
+import { ArrowRight, Package } from "lucide-react";
+import { useOrderResource } from "@/hooks/shared/useOrderResource";
 import { getCustomerOrdersRequest } from "@/services/storefront/payments";
 import { formatPrice } from "@/lib/formatCurrency";
-import { parseApiErrorMessage } from "@/lib/parseApiError";
-import { buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  OrderStatus,
+  PurchasedItem,
+  orderDate,
+  orderPaymentMethod,
+  statusLabel,
+} from "@/components/orders/OrderSections";
 
-const formatDate = (value) =>
-  new Intl.DateTimeFormat("en-IN", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-
-const paymentLabels = {
-  pending: "Pending",
-  paid: "Paid",
-  refund_pending: "Refund pending",
-  refunded: "Refunded",
-};
+const loadOrders = () => getCustomerOrdersRequest().then(({ data }) => data.data);
 
 export function OrdersView() {
-  const router = useRouter();
-  const authStatus = useSelector((state) => state.customerAuth.status);
-  const authReady = useSelector((state) => state.customerAuth.authReady);
+  const ready = useSelector((state) => state.customerAuth.authReady);
   const customerId = useSelector((state) => state.customerAuth.user?.id);
-  const [result, setResult] = useState(null);
-  const orders = result?.customerId === customerId ? (result?.orders ?? []) : [];
-  const status = result?.customerId === customerId && result ? result.status : "loading";
-
-  useEffect(() => {
-    if (authReady && authStatus !== "authenticated") {
-      router.replace("/sign-in");
-    }
-  }, [authReady, authStatus, router]);
-
-  useEffect(() => {
-    if (!authReady || authStatus !== "authenticated") return;
-
-    const controller = new AbortController();
-    getCustomerOrdersRequest(controller.signal)
-      .then(({ data }) => {
-        if (!controller.signal.aborted) {
-          setResult({ orders: data.data || [], status: "ready", customerId });
-        }
-      })
-      .catch((error) => {
-        if (!controller.signal.aborted) {
-          setResult({ status: "error", customerId });
-          toast.error(
-            parseApiErrorMessage(error.response?.data?.message || error.message)[0] ||
-              "Unable to load orders"
-          );
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [authReady, authStatus, customerId]);
-
-  if (!authReady || authStatus === "loading") {
-    return (
-      <div className="flex min-h-[50vh] items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-[#033936]" />
-      </div>
-    );
-  }
-
-  if (authStatus !== "authenticated") return null;
-  if (status === "loading") {
-    return (
-      <div className="flex min-h-[50vh] items-center justify-center">
-        <Loader2 className="size-5 animate-spin text-[#033936]" />
-      </div>
-    );
-  }
-
+  const {
+    data: orders,
+    error,
+    reload,
+  } = useOrderResource(customerId && "customer-orders:" + customerId, loadOrders);
   return (
-    <div className="min-h-[85vh] bg-muted/20 py-8 sm:py-12">
-      <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8">
-        <div className="overflow-hidden rounded-3xl border bg-card shadow-sm">
-          <div className="grid items-center gap-6 bg-[#eef8f5] px-6 py-6 sm:grid-cols-[1fr_180px] sm:px-8">
-            <div>
-              <p className="text-sm font-medium text-[#033936]">Wholesale delivery, on its way</p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">Your Orders</h1>
-              <p className="mt-2 max-w-xl text-sm text-muted-foreground">
-                Check fulfillment and payment status for your purchases.
-              </p>
-            </div>
-            <Image
-              src="/delivery-illustration.svg"
-              alt="Delivery van carrying your order"
-              width={180}
-              height={130}
-              className="mx-auto w-full max-w-[180px]"
-              priority
-            />
-          </div>
+    <section className="mx-auto grid w-full max-w-5xl gap-5 px-4 py-8 sm:px-6">
+      <h1 className="text-xl font-semibold">Your orders</h1>
+      {ready && !customerId ? (
+        <Button asChild className="justify-self-start">
+          <Link href="/sign-in?from=/account/orders">Sign in to view orders</Link>
+        </Button>
+      ) : error ? (
+        <div className="flex flex-wrap items-center gap-3" role="alert">
+          <p>Orders are unavailable.</p>
+          <Button onClick={reload} variant="outline">
+            Try again
+          </Button>
         </div>
-
-        {status === "error" ? (
-          <div className="mt-8 rounded-2xl border bg-card p-10 text-center">
-            <p className="font-medium">We could not load your orders.</p>
-            <p className="mt-2 text-sm text-muted-foreground">Please refresh and try again.</p>
-          </div>
-        ) : !orders.length ? (
-          <div className="mt-8 rounded-2xl border bg-card p-10 text-center">
-            <Package className="mx-auto size-10 text-muted-foreground/50" />
-            <h2 className="mt-4 text-xl font-bold">No orders placed yet</h2>
-            <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-              Explore the catalog and place your first wholesale order.
-            </p>
-            <Link
-              href="/"
-              className={buttonVariants({ variant: "default", size: "lg", className: "mt-6" })}
-            >
-              <ShoppingBag className="mr-2 size-4" />
-              Start shopping
-            </Link>
-          </div>
-        ) : (
-          <div className="mt-8 grid gap-4">
-            {orders.map((order) => (
-              <article key={order._id} className="rounded-2xl border bg-card p-5 shadow-sm">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div>
-                    <p className="font-semibold">{order.orderNumber}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {formatDate(order.createdAt)}
-                    </p>
-                  </div>
-                  <span className="w-fit rounded-full bg-primary/10 px-3 py-1 text-xs font-medium capitalize text-primary">
-                    {order.orderStatus}
-                  </span>
-                </div>
-                <div className="mt-4 flex items-center gap-3 rounded-xl bg-[#eef8f5] px-4 py-3 text-sm text-[#033936]">
-                  <Package className="size-5 shrink-0" />
-                  <span>
-                    {order.payment?.method === "cod" && order.payment.status === "pending"
-                      ? "Cash on delivery"
-                      : paymentLabels[order.payment?.status]}
-                  </span>
-                </div>
-                <div className="mt-4 grid gap-2 border-t pt-4 text-sm">
-                  {order.items.map((item, index) => (
-                    <div key={`${order._id}-${index}`} className="flex justify-between gap-4">
-                      <span className="text-muted-foreground">
-                        {item.name} × {item.quantity}
-                      </span>
-                      <span>{formatPrice(item.lineTotal)}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-4 flex justify-between border-t pt-4 font-semibold">
-                  <span>Total</span>
-                  <span>{formatPrice(order.total)}</span>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-
-        {orders.some((order) => order.payment?.status === "paid") && (
-          <p className="mt-6 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-            Payment confirmations are secured by Razorpay <ArrowRight className="size-3" />
-          </p>
-        )}
-      </div>
-    </div>
+      ) : !orders ? (
+        <>
+          <Skeleton className="h-40 w-full rounded-xl" />
+          <Skeleton className="h-40 w-full rounded-xl" />
+        </>
+      ) : orders.length === 0 ? (
+        <div className="grid justify-items-center gap-3 py-12 text-center">
+          <Package aria-hidden="true" className="size-7 text-muted-foreground" />
+          <p className="text-muted-foreground">No orders yet.</p>
+          <Button variant="outline" asChild>
+            <Link href="/">Continue shopping</Link>
+          </Button>
+        </div>
+      ) : (
+        orders.map((order) => (
+          <Card key={order._id} className="gap-3 border-0 py-4 shadow-sm ring-1 ring-border/60">
+            <CardHeader className="flex flex-wrap items-start justify-between gap-2 px-4 sm:px-6">
+              <div>
+                <h2 className="break-all text-sm font-semibold">{order.orderNumber}</h2>
+                <p className="mt-1 text-xs text-muted-foreground">{orderDate(order.createdAt)}</p>
+              </div>
+              <OrderStatus order={order} />
+            </CardHeader>
+            <CardContent className="px-4 sm:px-6">
+              <ul className="divide-y">
+                {order.items.slice(0, 2).map((item, index) => (
+                  <PurchasedItem key={index} item={item} preview />
+                ))}
+              </ul>
+              {order.items.length > 2 && (
+                <p className="mt-2 text-xs text-muted-foreground">
+                  +{order.items.length - 2} more items
+                </p>
+              )}
+            </CardContent>
+            <Separator />
+            <CardFooter className="flex flex-wrap justify-between gap-3 px-4 text-sm sm:px-6">
+              <p className="text-muted-foreground">
+                {orderPaymentMethod(order)} {"\u00b7"} {statusLabel(order.payment?.status)}
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="font-semibold tabular-nums">{formatPrice(order.total)}</span>
+                <Button variant="outline" asChild>
+                  <Link href={"/account/orders/" + order._id}>
+                    {order.shipmentStatus && order.shipmentStatus !== "cancelled"
+                      ? "Track order"
+                      : "View details"}
+                    <ArrowRight aria-hidden="true" />
+                  </Link>
+                </Button>
+              </div>
+            </CardFooter>
+          </Card>
+        ))
+      )}
+    </section>
   );
 }

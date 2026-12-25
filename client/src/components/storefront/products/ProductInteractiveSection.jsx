@@ -1,5 +1,6 @@
 "use client";
 
+import { DeliveryOptions } from "./DeliveryOptions";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -315,6 +316,7 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
         onSelect={setOption}
       />
 
+      <DeliveryOptions />
       {/* Action Controls (Quantity + Add to Cart + Wishlist in Row 1, Buy Now in Row 2) */}
       <div className="space-y-2.5 pt-1">
         {/* Row 1: Quantity + Add To Cart + Wishlist */}

@@ -15,6 +15,19 @@ export const variantSchema = z
     salePrice: z.coerce.number().positive().optional().or(z.literal("")),
     costPrice: z.coerce.number().min(0).optional().or(z.literal("")),
     barcode: z.string().optional(),
+    dimensionsCm: z.preprocess(
+      (value) => {
+        if (!value || typeof value !== "object") return value;
+        return Object.values(value).every((field) => field == null || field === "") ? null : value;
+      },
+      z
+        .object({
+          length: z.coerce.number().positive(),
+          width: z.coerce.number().positive(),
+          height: z.coerce.number().positive(),
+        })
+        .nullish()
+    ),
     weight: z
       .object({
         value: z.coerce.number().optional(),
@@ -52,10 +65,9 @@ export const productSchema = z.object({
   description: z
     .string()
     .min(1, "Description is required")
-    .refine(
-      (val) => val.trim().split(/\s+/).filter(Boolean).length <= 500,
-      { message: "Description cannot exceed 500 words" }
-    ),
+    .refine((val) => val.trim().split(/\s+/).filter(Boolean).length <= 500, {
+      message: "Description cannot exceed 500 words",
+    }),
   keyFeatures: z.string().optional().default(""),
   productDimensions: z.string().optional().default(""),
   optionTypes: z.array(optionTypeSchema).optional().default([]),

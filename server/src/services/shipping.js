@@ -5,11 +5,17 @@ import ApiError from "../utils/apiError.js";
 import { config } from "../config/config.js";
 import { provider, shippingRates } from "./shippingQuotes.js";
 import { normalizeShippingAddress } from "../utils/shippingAddress.js";
-import { lifecycle } from "../providers/shipping/mock.js";
+import {
+  beforePickup,
+  shipmentEvent,
+  shipmentStages,
+  synchronizeShipment,
+} from "./shipmentLifecycle.js";
+import { mockControls } from "../validations/shipping.js";
 
 const settings = config.shipping;
 const conflict = (message) => new ApiError(409, message);
-export function shipmentView(s, stale = false) {
+export function shipmentView(s, stale = false, includeAdminFields = true) {
   return {
     orderId: s._id,
     shipmentId: s._id,
@@ -18,13 +24,27 @@ export function shipmentView(s, stale = false) {
     status: s.status,
     providerStatus: s.providerStatus,
     cancellationPending: Boolean(s.cancellationPending),
+    ...(includeAdminFields &&
+      s.cancellationPending && { cancellationRequestedAt: s.cancellationRequestedAt }),
     awb: s.awb,
     courier: s.courier,
     charges: s.charges,
     history: s.history,
     estimatedDelivery: s.estimatedDelivery,
     lastSyncAt: s.lastSyncAt,
+    bookedAt: s.bookedAt,
+    deliveredAt: s.deliveredAt,
     stale,
+    ...(includeAdminFields &&
+      mockControls &&
+      s.mode === "mock" && {
+        mockControls: true,
+        nextMockStatus: s.cancellationPending
+          ? null
+          : shipmentStages.includes(s.status)
+            ? shipmentStages[shipmentStages.indexOf(s.status) + 1]
+            : null,
+      }),
   };
 }
 export async function findShipment(orderId) {
@@ -61,12 +81,10 @@ export function assertShippable(order, mode = settings.mode) {
     throw conflict("Order shipping environment mismatch");
   normalizeShippingAddress(order.shippingAddress);
 }
-function event(status, providerStatus = status) {
-  return { status, providerStatus, at: new Date().toISOString(), location: "" };
-}
-
 export async function createShipment(orderId, fault) {
   const order = await Order.findById(orderId);
+  if (order?.shippingBookingActive)
+    throw conflict("Shipment already booked or awaiting reconciliation");
   assertShippable(order);
   let parcel = order.shippingPackage,
     option = order.shippingOption;
@@ -100,6 +118,8 @@ export async function createShipment(orderId, fault) {
         failureReason: null,
         package: parcel,
         charges: order.shipping,
+        customerChargePaise: Math.round(order.shipping * 100),
+        quotedCarrierCostPaise: option.chargePaise,
         shippingAddress: order.shippingAddress.toObject(),
         pickupId: settings.pickupId || "mock-pickup",
         returnId: settings.returnId || "mock-pickup",
@@ -112,15 +132,19 @@ export async function createShipment(orderId, fault) {
   }
   try {
     const result = await provider.createShipment({ order, parcel, option, fault });
-    Object.assign(shipment, result, {
-      status: "created",
-      providerStatus: "created",
-      bookedAt: new Date(),
-      lastSyncAt: new Date(),
-      estimatedDelivery: option.estimatedDelivery,
-    });
-    shipment.history.push(event("created"));
-    await shipment.save();
+    shipment = await synchronizeShipment(orderId, (current) =>
+      current.status === "processing"
+        ? {
+            ...result,
+            status: "created",
+            providerStatus: "created",
+            bookedAt: new Date(),
+            lastSyncAt: new Date(),
+            estimatedDelivery: option.estimatedDelivery,
+            history: [shipmentEvent("created")],
+          }
+        : null
+    );
   } catch (e) {
     // A missing response or local write failure can follow a successful remote booking.
     if (e.code === "MOCK_REJECTED") {
@@ -145,40 +169,53 @@ export async function createShipment(orderId, fault) {
   }
   return shipmentView(shipment);
 }
-export async function trackShipment(id) {
+export async function trackShipment(id, { customer = false } = {}) {
   const s = await findShipment(id);
-  if (!s.awb || s.status === "cancelled") return shipmentView(s, !s.awb);
+  if (!s.awb || s.status === "cancelled") return shipmentView(s, !s.awb, !customer);
+  if (customer && settings.mode !== "mock") {
+    if (["delivered", "rto_delivered"].includes(s.status)) return shipmentView(s, false, !customer);
+    const claimed = await Shipment.updateOne(
+      {
+        _id: id,
+        $or: [{ customerRefreshAfter: null }, { customerRefreshAfter: { $lte: new Date() } }],
+      },
+      { $set: { customerRefreshAfter: new Date(Date.now() + 60000) } }
+    );
+    if (!claimed.modifiedCount)
+      return shipmentView(
+        s,
+        !s.lastSyncAt || Date.now() - s.lastSyncAt.getTime() > 60000,
+        !customer
+      );
+  }
   let update;
   try {
     update = await provider.trackShipment(s);
   } catch {
-    return shipmentView(s, true);
+    return shipmentView(s, true, !customer);
   }
-  const key = (e) => JSON.stringify([e.at, e.providerStatus, e.location || ""]);
-  const known = new Set(s.history.map(key));
-  for (const e of update.history)
-    if (!known.has(key(e))) {
-      s.history.push(e);
-      known.add(key(e));
-    }
-  s.status = update.status;
-  s.providerStatus = update.providerStatus;
-  s.estimatedDelivery = update.estimatedDelivery;
-  if (update.cancellationRejected) s.cancellationPending = false;
-  s.lastSyncAt = new Date();
-  if (s.status === "delivered") s.deliveredAt ??= new Date();
-  if (s.status === "cancelled") {
-    s.cancelledAt ??= new Date();
-    s.cancellationPending = false;
-  }
-  if (s.status === "cancelled") {
-    await mongoose.connection.transaction(async (session) => {
-      await s.save({ session });
-      await Order.updateOne({ _id: id }, { $unset: { shippingBookingActive: 1 } }, { session });
-    });
-  } else await s.save();
-  return shipmentView(s);
+  const synced = await synchronizeShipment(id, (current) => {
+    if (current.awb !== s.awb) return null;
+    return {
+      status: update.status,
+      providerStatus: update.providerStatus,
+      history: update.history,
+      ...(update.estimatedDelivery && { estimatedDelivery: update.estimatedDelivery }),
+      ...(update.cancellationRejected &&
+        s.cancellationPending &&
+        current.cancellationPending &&
+        // iThink reports an order-level rejection without identifying the cancellation request.
+        // A timestamped claim can only be cleared after an operator verifies that specific attempt.
+        !s.cancellationRequestedAt &&
+        !current.cancellationRequestedAt && {
+          cancellationPending: false,
+        }),
+      lastSyncAt: new Date(),
+    };
+  });
+  return shipmentView(synced, false, !customer);
 }
+
 export async function cancelShipment(id) {
   if (settings.mode !== "mock") {
     const latest = await trackShipment(id);
@@ -186,72 +223,219 @@ export async function cancelShipment(id) {
     if (latest.stale) throw conflict("Refresh carrier tracking before requesting cancellation");
   }
   const s = await findShipment(id);
-  if (s.status === "cancelled") return shipmentView(s);
-  if (
-    !s.awb ||
-    s.deliveredAt ||
-    !["created", "pickup_scheduled"].includes(s.status) ||
-    s.cancellationPending
-  )
+  if (s.status === "cancelled" || s.cancellationPending) return shipmentView(s);
+  if (!s.awb || s.deliveredAt || !beforePickup(s.status))
     throw conflict("Shipment cannot be cancelled in its current state");
-  s.cancellationPending = true;
-  s.cancellationRequestedAt = new Date();
-  s.cancellationAcceptedAt = undefined;
-  await s.save();
+
+  const requestedAt = new Date();
+  const claimed = await Shipment.findOneAndUpdate(
+    {
+      _id: id,
+      awb: s.awb,
+      status: { $in: ["created", "pickup_scheduled"] },
+      cancellationPending: { $ne: true },
+    },
+    {
+      $set: { cancellationPending: true, cancellationRequestedAt: requestedAt },
+      $unset: { cancellationAcceptedAt: 1 },
+      $inc: { __v: 1 },
+    },
+    { returnDocument: "after" }
+  );
+  if (!claimed) {
+    const latest = await findShipment(id);
+    if (latest.cancellationPending || latest.status === "cancelled") return shipmentView(latest);
+    throw conflict("Shipment cannot be cancelled in its current state");
+  }
+
+  const cancellationClaim = {
+    _id: id,
+    awb: claimed.awb,
+    cancellationPending: true,
+    cancellationRequestedAt: requestedAt,
+  };
   let confirmation;
   try {
-    confirmation = await provider.cancelShipment(s);
-  } catch (e) {
-    if (settings.mode === "mock") {
-      s.cancellationPending = false;
-      await s.save();
-    }
-    throw e;
+    confirmation = await provider.cancelShipment(claimed);
+  } catch (error) {
+    if (settings.mode === "mock")
+      await Shipment.updateOne(
+        cancellationClaim,
+        { $set: { cancellationPending: false }, $inc: { __v: 1 } }
+      );
+    throw error;
   }
   if (!confirmation.confirmed) {
-    await Shipment.updateOne(
-      { _id: id, cancellationPending: true, cancellationRequestedAt: s.cancellationRequestedAt },
-      { $set: { cancellationAcceptedAt: new Date() }, $inc: { __v: 1 } }
-    );
+    await Shipment.updateOne(cancellationClaim, {
+      $set: { cancellationAcceptedAt: new Date() },
+      $inc: { __v: 1 },
+    });
     return trackShipment(id);
   }
-  // Tracking can run concurrently with the remote request. Confirm against the durable claim.
-  const now = new Date();
-  const cancelled = await mongoose.connection.transaction(async (session) => {
-    const result = await Shipment.findOneAndUpdate(
-      { _id: id, cancellationPending: true },
-      {
-        $set: {
+  const cancelled = await synchronizeShipment(id, (current) =>
+    current.awb === claimed.awb &&
+    current.cancellationPending &&
+    current.cancellationRequestedAt?.getTime() === requestedAt.getTime() &&
+    beforePickup(current.status)
+      ? {
           status: "cancelled",
           providerStatus: "cancelled",
-          cancelledAt: now,
-          lastSyncAt: now,
-          cancellationPending: false,
-        },
-        $inc: { __v: 1 },
-        $push: { history: event("cancelled") },
-      },
-      { returnDocument: "after", session }
-    );
-    if (result)
-      await Order.updateOne({ _id: id }, { $unset: { shippingBookingActive: 1 } }, { session });
-    return result;
-  });
-  return shipmentView(cancelled || (await findShipment(id)));
+          lastSyncAt: new Date(),
+          history: [shipmentEvent("cancelled")],
+        }
+      : null
+  );
+  return shipmentView(cancelled);
 }
-export async function mockControl(id, { status, fault }) {
-  const s = await findShipment(id);
-  if (fault !== undefined) s.mockFault = fault;
-  if (status) {
-    const index = lifecycle.indexOf(s.status);
-    if (s.cancellationPending || index < 0 || lifecycle[index + 1] !== status)
-      throw conflict("Invalid mock status transition");
-    s.status = status;
-    s.providerStatus = status;
-    s.history.push(event(status));
-    s.lastSyncAt = new Date();
-    if (status === "delivered") s.deliveredAt = new Date();
+
+export async function reconcileShipmentCancellation(id, awb, { rejectedAt = null } = {}) {
+  const shipment = await findShipment(id);
+  const order = await ownedOrder(id);
+  const requestedAt = shipment.cancellationRequestedAt;
+  const settlingTime = Math.max(settings.timeoutMs * 2, 60_000);
+  if (
+    shipment.awb !== awb ||
+    !shipment.cancellationPending ||
+    !order.shippingBookingActive ||
+    Date.now() - (requestedAt ?? shipment.updatedAt).getTime() < settlingTime ||
+    (rejectedAt
+      ? requestedAt?.toISOString() !== rejectedAt
+      : Boolean(shipment.cancellationAcceptedAt))
+  ) {
+    throw conflict("No settled cancellation matches the specified carrier request");
   }
-  await s.save();
-  return shipmentView(s);
+
+  const tracking = await provider.trackShipment(shipment);
+  if (
+    (settings.mode !== "mock" && String(tracking.orderReference) !== order.orderNumber) ||
+    !beforePickup(tracking.status) ||
+    (rejectedAt && !tracking.cancellationRejected)
+  ) {
+    throw conflict("Carrier tracking did not verify the cancellation outcome for this booking");
+  }
+
+  // A carrier rejection alone cannot identify the request. The operator verifies the exact
+  // requested-at timestamp with the carrier, while the query prevents resetting a newer claim.
+  const result = await Shipment.updateOne(
+    {
+      _id: id,
+      mode: settings.mode,
+      awb,
+      status: { $in: ["created", "pickup_scheduled"] },
+      cancellationPending: true,
+      cancellationRequestedAt: requestedAt ?? null,
+      ...(!rejectedAt && { cancellationAcceptedAt: null }),
+    },
+    { $set: { cancellationPending: false }, $inc: { __v: 1 } }
+  );
+  if (!result.modifiedCount) throw conflict("Cancellation changed during reconciliation");
+}
+
+export async function mockControl(id, { status, fault }) {
+  if (!mockControls) throw new ApiError(404, "Mock controls unavailable");
+  await findShipment(id);
+  const shipment = await synchronizeShipment(id, (current) => {
+    const fields = fault === undefined ? {} : { mockFault: fault };
+    if (!status) return fields;
+    const index = shipmentStages.indexOf(current.status);
+    if (current.cancellationPending || index < 0 || shipmentStages[index + 1] !== status)
+      throw conflict("Invalid mock status transition");
+    return {
+      ...fields,
+      status,
+      providerStatus: status,
+      history: [shipmentEvent(status)],
+      lastSyncAt: new Date(),
+    };
+  });
+  return shipmentView(shipment);
+}
+
+export async function ownedOrder(id, customer) {
+  const order = await Order.findOne({ _id: id, ...(customer && { customer }) });
+  if (!order) throw new ApiError(404, "Order not found");
+  return order;
+}
+
+export async function recoverShipmentTracking(shipment, order, { awb, courier }) {
+  const tracking = await provider.trackShipment({ awb });
+  if (
+    String(tracking.orderReference) !== order.orderNumber ||
+    ![...shipmentStages, "cancelled", "rto_initiated", "rto_delivered"].includes(tracking.status)
+  ) {
+    throw conflict("Carrier tracking did not verify the booking status. Retry before attaching the AWB.");
+  }
+
+  const observedAt = new Date();
+  return synchronizeShipment(shipment._id, (current) => {
+    if (current.awb || current.status !== "processing")
+      throw conflict("Booking has already been reconciled");
+    return {
+      awb,
+      providerReference: order.orderNumber,
+      courier: tracking.courier || courier || order.shippingOption?.courier,
+      status: tracking.status,
+      providerStatus: tracking.providerStatus,
+      history: tracking.history,
+      bookedAt: observedAt,
+      lastSyncAt: observedAt,
+      estimatedDelivery: tracking.estimatedDelivery || order.shippingOption?.estimatedDelivery,
+      failureReason: null,
+    };
+  });
+}
+
+export async function inspectBooking(id, recover = false) {
+  const shipment = await findShipment(id);
+  const order = await ownedOrder(id);
+  const details = await provider.getDetails(shipment, order);
+  const recovered =
+    recover && !shipment.awb && shipment.status === "processing"
+      ? await recoverShipmentTracking(shipment, order, details)
+      : null;
+  if (details.billedCarrierCostPaise !== undefined)
+    await Shipment.updateOne(
+      { _id: id, awb: details.awb },
+      { $set: { billedCarrierCostPaise: details.billedCarrierCostPaise } }
+    );
+  return recovered
+    ? {
+        ...details,
+        courier: recovered.courier,
+        status: recovered.status,
+        providerStatus: recovered.providerStatus,
+        estimatedDelivery: recovered.estimatedDelivery,
+      }
+    : details;
+}
+
+export async function shipmentDocument(id, kind, customer) {
+  const order = await ownedOrder(id, customer);
+  const s = await findShipment(id);
+  if (!s.awb || s.status === "cancelled") throw conflict("Shipment document unavailable");
+  return kind === "label" ? provider.getShippingLabel(s) : provider.getDocument(kind, s, order);
+}
+
+// The provider adapter has already validated the origin, path and file extension.
+export async function downloadDocument(doc) {
+  if (!doc.url) return Buffer.from(doc.content, "utf8");
+  try {
+    const response = await fetch(doc.url, {
+      redirect: "error",
+      signal: AbortSignal.timeout(settings.timeoutMs),
+    });
+    if (!response.ok || !response.body) throw conflict("Document unavailable");
+    const chunks = [];
+    let bytes = 0;
+    for await (const chunk of response.body) {
+      bytes += chunk.length;
+      if (bytes > 10 * 1024 * 1024) throw conflict("Document exceeds download limit");
+      chunks.push(chunk);
+    }
+    const pdf = Buffer.concat(chunks);
+    if (pdf.subarray(0, 5).toString() !== "%PDF-") throw conflict("Document unavailable");
+    return pdf;
+  } catch {
+    throw new ApiError(502, "Carrier document download unavailable");
+  }
 }

@@ -27,6 +27,7 @@ const { default: ProductVariant } = await import("../../models/admin/productVari
 const { default: CustomerProfile } = await import("../../models/customer/customer.model.js");
 const { default: Cart } = await import("../../models/customer/cart.model.js");
 const { default: Wishlist } = await import("../../models/customer/wishlist.model.js");
+const { default: Shipment } = await import("../../models/shipment.model.js");
 const { default: Order } = await import("../../models/customer/order.model.js");
 const { default: DeviceToken } = await import("../../models/customer/deviceToken.model.js");
 const { default: NotificationLog } = await import("../../models/admin/notificationLog.model.js");
@@ -233,69 +234,57 @@ describe("Automatic Notification Triggers", () => {
           payment: { status: "paid" },
         });
 
+      const prepareShipment = async (order) => {
+        await Shipment.create({
+          _id: order.id,
+          mode: "mock",
+          provider: "mock",
+          status: "pickup_scheduled",
+        });
+      };
+      const advance = (order, status) =>
+        request(app)
+          .patch(`/api/shipping/mock/${order.id}/status`)
+          .set("Authorization", `Bearer ${adminToken}`)
+          .send({ status });
+
       const ord1 = await mkOrder("ORD-101", cWithTok._id);
-      const rShip1 = await request(app)
-        .patch(`/api/orders/${ord1._id}/status`)
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({ orderStatus: "shipped" });
-      expect(rShip1.status).toBe(200);
+      await prepareShipment(ord1);
+      const concurrent = await Promise.all([
+        advance(ord1, "picked_up"),
+        advance(ord1, "picked_up"),
+      ]);
+      expect(concurrent.map((res) => res.status).sort()).toEqual([200, 409]);
       await waitFor(() => {
         expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(1);
       });
-
-      // Shipped again -> atomic no-op, sends none
-      const rShip2 = await request(app)
-        .patch(`/api/orders/${ord1._id}/status`)
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({ orderStatus: "shipped" });
-      expect(rShip2.status).toBe(200);
-      expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(1);
-
-      // Delivered -> sends once
-      const rDeliv = await request(app)
-        .patch(`/api/orders/${ord1._id}/status`)
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({ orderStatus: "delivered" });
-      expect(rDeliv.status).toBe(200);
+      expect((await advance(ord1, "in_transit")).status).toBe(200);
+      expect((await advance(ord1, "out_for_delivery")).status).toBe(200);
+      expect((await advance(ord1, "delivered")).status).toBe(200);
       await waitFor(() => {
         expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(2);
       });
 
-      // Cancelled order cannot change status and sends nothing
       const ordCancelled = await mkOrder("ORD-102", cWithTok._id, "cancelled");
-      const rCan = await request(app)
-        .patch(`/api/orders/${ordCancelled._id}/status`)
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({ orderStatus: "shipped" });
-      expect(rCan.status).toBe(409);
+      const manualStatus = (order, orderStatus) =>
+        request(app)
+          .patch(`/api/orders/${order.id}/status`)
+          .set("Authorization", `Bearer ${adminToken}`)
+          .send({ orderStatus });
+      expect((await manualStatus(ordCancelled, "shipped")).status).toBe(409);
+      expect((await manualStatus(ord1, "lost_in_space")).status).toBe(400);
+
+      const ordNoTok = await mkOrder("ORD-103", cNoTok._id);
+      await prepareShipment(ordNoTok);
+      expect((await advance(ordNoTok, "picked_up")).status).toBe(200);
       expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(2);
 
-      // Invalid status -> 400
-      const rInv = await request(app)
-        .patch(`/api/orders/${ord1._id}/status`)
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({ orderStatus: "lost_in_space" });
-      expect(rInv.status).toBe(400);
-
-      // Customer with no token -> 200, no Firebase call
-      const ordNoTok = await mkOrder("ORD-103", cNoTok._id, "packed");
-      const rNoTok = await request(app)
-        .patch(`/api/orders/${ordNoTok._id}/status`)
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({ orderStatus: "shipped" });
-      expect(rNoTok.status).toBe(200);
-      expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(2);
-
-      // Firebase error path still leaves HTTP status update 200
       mockCtrl.setMulticastHandler(async () => {
         throw new Error("FCM failed");
       });
-      const ordErr = await mkOrder("ORD-104", cWithTok._id, "packed");
-      const rErr = await request(app)
-        .patch(`/api/orders/${ordErr._id}/status`)
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({ orderStatus: "shipped" });
-      expect(rErr.status).toBe(200);
+      const ordErr = await mkOrder("ORD-104", cWithTok._id);
+      await prepareShipment(ordErr);
+      expect((await advance(ordErr, "picked_up")).status).toBe(200);
       await waitFor(() => {
         expect(mockCtrl.mocks.sendEachForMulticastMock).toHaveBeenCalledTimes(3);
       });

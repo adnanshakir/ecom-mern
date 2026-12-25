@@ -19,6 +19,7 @@ export async function priceCart(requestedItems, delivery) {
     requestedQuantities.set(variantId, (requestedQuantities.get(variantId) ?? 0) + item.quantity);
   }
   let subtotalPaise = 0;
+  let discountPaise = 0;
   let hasUnavailableItems = false;
   const items = requestedItems.map((item) => {
     const variantId = String(item.variantId ?? item.variant).toLowerCase();
@@ -31,12 +32,13 @@ export async function priceCart(requestedItems, delivery) {
 
     const unitPaise = Math.round((variant.salePrice ?? variant.price) * 100);
     const linePaise = unitPaise * quantity;
+    const listLinePaise = Math.max(unitPaise, Math.round(variant.price * 100)) * quantity;
     if (
       !Number.isSafeInteger(quantity) ||
       quantity < 1 ||
       !Number.isSafeInteger(linePaise) ||
       linePaise < 0 ||
-      !Number.isSafeInteger(subtotalPaise + linePaise)
+      !Number.isSafeInteger(subtotalPaise + discountPaise + listLinePaise)
     ) {
       hasUnavailableItems = true;
       return { _id: item._id, variantId, quantity, availability: "unavailable" };
@@ -45,6 +47,7 @@ export async function priceCart(requestedItems, delivery) {
       requestedQuantities.get(variantId) > variant.stock ? "insufficient_stock" : "available";
     hasUnavailableItems ||= availability !== "available";
     subtotalPaise += linePaise;
+    discountPaise += listLinePaise - linePaise;
     return {
       _id: item._id,
       variantId,
@@ -52,7 +55,7 @@ export async function priceCart(requestedItems, delivery) {
       availability,
       unitPrice: unitPaise / 100,
       lineTotal: linePaise / 100,
-      listLineTotal: (Math.round(variant.price * 100) * quantity) / 100,
+      listLineTotal: listLinePaise / 100,
       variant: {
         _id: variant._id,
         sku: variant.sku,
@@ -72,15 +75,30 @@ export async function priceCart(requestedItems, delivery) {
       : null;
   const shippingPaise =
     deliveryQuote?.options[0].chargePaise ?? (items.length ? config.shippingFeePaise : 0);
+  const quotedCodFee = delivery?.method === "cod" ? deliveryQuote?.options[0].codFeePaise : 0;
+  const codFeePaise =
+    Number.isSafeInteger(quotedCodFee) && quotedCodFee >= 0 && quotedCodFee <= shippingPaise
+      ? quotedCodFee
+      : undefined;
   const totalPaise = subtotalPaise + shippingPaise;
   const hasSafeTotal = Number.isSafeInteger(totalPaise) && totalPaise >= 0;
-  // The quote ID identifies the priced items for stale checkout detection.
+  // Bind checkout to the priced items, normalized address, and selected carrier option.
   const quoteId = crypto
     .createHash("sha256")
     .update(
       JSON.stringify([
         shippingPaise,
+        codFeePaise,
+        discountPaise,
         ...(delivery ? [delivery.address, delivery.method] : []),
+        ...(deliveryQuote
+          ? [
+              deliveryQuote.mode,
+              deliveryQuote.options[0].courier,
+              deliveryQuote.options[0].service,
+              deliveryQuote.parcel,
+            ]
+          : []),
         items
           .map(({ variantId, quantity, unitPrice, availability }) => [
             variantId,
@@ -99,6 +117,10 @@ export async function priceCart(requestedItems, delivery) {
       quoteId,
       currency: "INR",
       subtotal: subtotalPaise / 100,
+      listSubtotalPaise: subtotalPaise + discountPaise,
+      discountPaise,
+      shippingPaise: shippingPaise - (codFeePaise ?? 0),
+      ...(codFeePaise !== undefined && { codFeePaise }),
       shipping: shippingPaise / 100,
       total: hasSafeTotal ? totalPaise / 100 : null,
       totalPaise: hasSafeTotal ? totalPaise : null,

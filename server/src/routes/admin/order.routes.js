@@ -1,5 +1,6 @@
 import express from "express";
 import {
+  cancelAdminOrder,
   getAdminOrder,
   getAdminOrderStats,
   getAdminOrders,
@@ -14,6 +15,7 @@ router.use(authenticate);
 router.get("/stats", getAdminOrderStats);
 router.get("/", getAdminOrders);
 router.get("/:id", getAdminOrder);
+router.post("/:id/cancel", authorize("super_admin", "admin"), cancelAdminOrder);
 router.patch("/:id/status", authorize("super_admin", "admin"), updateAdminOrderStatus);
 router.patch("/:id/seen", authorize("super_admin", "admin"), markAdminOrderSeen);
 

@@ -4,21 +4,21 @@ import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useDispatch, useSelector } from "react-redux";
 import Link from "next/link";
-import {
-  BadgeIndianRupee,
-  Clock3,
-  Loader2,
-  ShieldCheck,
-  Star,
-  Trash2,
-  ShoppingBag,
-  Plus,
-  Minus,
-} from "lucide-react";
+import { Loader2, Trash2, ShoppingBag, Plus, Minus } from "lucide-react";
 
+import { deliveryAddress, deliveryKey } from "@/lib/cartDelivery.mjs";
+import { selectDeliveryAddress, refreshDelivery } from "@/redux/slices/cartSlice";
 import { useCart } from "@/hooks/storefront/useCart";
 import { formatPrice } from "@/lib/formatCurrency";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { loadGuestCart, refreshCustomerCart } from "@/redux/slices/cartSlice";
 
@@ -43,6 +43,21 @@ export function CartView() {
     isPending,
   } = useCart();
 
+  const address = useSelector(deliveryAddress),
+    key = useSelector(deliveryKey);
+  const customerId = useSelector((s) => s.customerAuth.user?.id);
+  const saved = useSelector((s) => s.customerAuth.user?.addresses);
+  const result = useSelector((s) => s.cart.delivery);
+  const delivery = key && result?.key === key ? result : null;
+  const discount =
+    items.reduce(
+      (sum, i) => sum + Math.max(0, Math.round((i.listLineTotal - i.lineTotal) * 100) || 0),
+      0
+    ) / 100;
+  const method = useSelector((s) => s.cart.paymentMethod);
+  const eligibleAddresses = saved?.filter(
+    (a) => /^[1-9]\d{5}$/.test(a.postalCode) && ["india", "in"].includes(a.country?.toLowerCase())
+  );
   const isAuthenticated = authStatus === "authenticated";
 
   useEffect(() => {
@@ -63,7 +78,7 @@ export function CartView() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
       <div className="mb-6 flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Your Cart</h1>
         {count > 0 && (
@@ -111,8 +126,8 @@ export function CartView() {
           </Button>
         </div>
       ) : items.length > 0 ? (
-        <div className="grid gap-6 lg:grid-cols-[1fr_280px]">
-          <div className="grid gap-0 divide-y divide-border rounded-lg border">
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+          <div className="surface divide-y divide-border overflow-hidden rounded-xl">
             {items.map((item) => {
               const variant = item.variant;
               const product = variant?.product;
@@ -147,12 +162,17 @@ export function CartView() {
                     {product ? (
                       <Link
                         href={`/product/${product.slug}`}
-                        className="line-clamp-1 text-sm font-medium hover:underline"
+                        className="line-clamp-2 text-sm font-medium hover:underline"
                       >
                         {product.name}
                       </Link>
                     ) : (
                       <span className="text-sm font-medium">Unavailable item</span>
+                    )}
+                    {!!variant?.options?.length && (
+                      <p className="text-xs text-muted-foreground">
+                        {variant.options.map(({ name, value }) => `${name}: ${value}`).join(" ? ")}
+                      </p>
                     )}
                     {variant?.sku && (
                       <p className="text-xs text-muted-foreground">SKU: {variant.sku}</p>
@@ -161,10 +181,11 @@ export function CartView() {
                       <p className="text-xs text-destructive">Available stock: {variant.stock}</p>
                     )}
 
-                    <div className="mt-auto flex items-center justify-between gap-4 pt-2">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2">
                       <div className="flex items-center gap-1 rounded-md border">
                         <button
-                          className="flex size-7 items-center justify-center rounded-l-md hover:bg-muted disabled:opacity-40"
+                          className="flex size-9 items-center justify-center rounded-l-md hover:bg-muted disabled:opacity-40"
+                          aria-label="Decrease quantity"
                           disabled={pending || !variant || item.quantity <= 1}
                           onClick={() => updateItem(item.variantId, item.quantity - 1)}
                         >
@@ -174,7 +195,8 @@ export function CartView() {
                           {item.quantity}
                         </span>
                         <button
-                          className="flex size-7 items-center justify-center rounded-r-md hover:bg-muted disabled:opacity-40"
+                          className="flex size-9 items-center justify-center rounded-r-md hover:bg-muted disabled:opacity-40"
+                          aria-label="Increase quantity"
                           disabled={pending || !variant || item.quantity >= variant.stock}
                           onClick={() => updateItem(item.variantId, item.quantity + 1)}
                         >
@@ -196,10 +218,10 @@ export function CartView() {
                       </div>
 
                       <button
-                        className="text-muted-foreground hover:text-destructive transition-colors disabled:opacity-40"
+                        className="ml-auto flex size-9 items-center justify-center text-muted-foreground hover:text-destructive disabled:opacity-40"
                         disabled={pending}
                         onClick={() => removeItem(item.variantId)}
-                        title="Remove item"
+                        aria-label="Remove item"
                       >
                         <Trash2 className="size-4" />
                       </button>
@@ -210,7 +232,7 @@ export function CartView() {
             })}
           </div>
 
-          <div className="h-fit rounded-lg border bg-card p-5 grid gap-4">
+          <Card className="grid gap-4 p-5">
             <h2 className="font-semibold">Order summary</h2>
             <Separator />
 
@@ -219,23 +241,97 @@ export function CartView() {
                 <span className="text-muted-foreground">
                   Subtotal ({count} {count === 1 ? "item" : "items"})
                 </span>
-                <span className="font-medium">{pricing ? formatPrice(pricing.subtotal) : "—"}</span>
+                <span className="font-medium">
+                  {pricing ? formatPrice(pricing.subtotal + discount) : "—"}
+                </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">Shipping</span>
-                <span className="font-medium">{pricing ? formatPrice(pricing.shipping) : "—"}</span>
+              {discount > 0 && (
+                <div className="flex justify-between">
+                  <span>Discount</span>
+                  <span>−{formatPrice(discount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between gap-2">
+                <span className="text-muted-foreground">
+                  {method === "cod" && delivery?.chargePaise != null && delivery.codFeePaise == null
+                    ? "Shipping incl. COD"
+                    : "Shipping"}
+                </span>
+                <span className="font-medium">
+                  {delivery?.chargePaise === 0
+                    ? "Free shipping"
+                    : delivery?.chargePaise != null
+                      ? formatPrice((delivery.chargePaise - (delivery.codFeePaise ?? 0)) / 100)
+                      : !isAuthenticated
+                        ? "Sign in to calculate shipping"
+                        : !address
+                          ? "Add address to calculate shipping"
+                          : delivery?.error || "Calculating…"}
+                </span>
               </div>
             </div>
 
+            {delivery?.codFeePaise > 0 && (
+              <div className="flex justify-between gap-2 text-sm">
+                <span>Cash on Delivery fee</span>
+                <span>{formatPrice(delivery.codFeePaise / 100)}</span>
+              </div>
+            )}
+            {isAuthenticated && (
+              <div className="grid gap-2">
+                <div className="flex items-center justify-between gap-2 text-sm">
+                  <span>Delivery address</span>
+                  <Link href="/checkout" className="text-primary underline underline-offset-4">
+                    {address ? "Edit" : "Add address"}
+                  </Link>
+                </div>
+                {address && (
+                  <Select
+                    value={address._id}
+                    onValueChange={(value) => {
+                      if (!value) return;
+                      dispatch(selectDeliveryAddress(value));
+                      sessionStorage.setItem("delivery-address:" + customerId, value);
+                    }}
+                  >
+                    <SelectTrigger aria-label="Change delivery address" className="w-full">
+                      <SelectValue>
+                        {address.label || "Address"} ? {address.postalCode}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      {eligibleAddresses.map((a) => (
+                        <SelectItem key={a._id} value={a._id}>
+                          {a.label || "Address"} ? {a.postalCode}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+            )}
+            {delivery?.error && (
+              <Button variant="outline" onClick={() => dispatch(refreshDelivery())}>
+                Retry shipping
+              </Button>
+            )}
             <Separator />
 
             <div className="flex justify-between text-base font-semibold">
-              <span>Total</span>
-              <span>{pricing ? formatPrice(pricing.total) : "—"}</span>
+              <span>
+                {delivery?.chargePaise != null ? "Estimated total" : "Total before delivery"}
+              </span>
+              <span>
+                {pricing
+                  ? formatPrice(
+                      (Math.round(pricing.subtotal * 100) + (delivery?.chargePaise || 0)) / 100
+                    )
+                  : "—"}
+              </span>
             </div>
 
             <Button
-              className="w-full bg-[#033936] text-white hover:bg-[#022826]"
+              className="h-11 w-full"
               size="lg"
               disabled={!pricing?.canCheckout || status === "loading"}
               onClick={() => router.push(isAuthenticated ? "/checkout" : "/sign-in?from=/checkout")}
@@ -243,28 +339,13 @@ export function CartView() {
               Proceed to checkout
             </Button>
 
-            <Button variant="outline" className="w-full" asChild>
-              <Link href="/">Continue shopping</Link>
-            </Button>
-            <div className="grid gap-3 border-t pt-4 text-xs text-muted-foreground">
-              <p className="flex items-center gap-2">
-                <ShieldCheck className="size-4 text-[#033936]" />
-                Secure payments powered by Razorpay
-              </p>
-              <p className="flex items-center gap-2">
-                <Clock3 className="size-4 text-[#033936]" />
-                Fast wholesale order processing
-              </p>
-              <p className="flex items-center gap-2">
-                <BadgeIndianRupee className="size-4 text-[#033936]" />
-                Transparent pricing, no hidden fees
-              </p>
-              <p className="flex items-center gap-2">
-                <Star className="size-4 text-[#033936]" />
-                Trusted quality for every order
-              </p>
-            </div>
-          </div>
+            <Link
+              href="/"
+              className="text-center text-sm text-primary underline-offset-4 hover:underline"
+            >
+              Continue shopping
+            </Link>
+          </Card>
         </div>
       ) : null}
     </div>

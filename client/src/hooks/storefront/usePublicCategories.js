@@ -4,19 +4,28 @@ import { useState, useEffect } from "react";
 import { getPublicCategories } from "@/services/storefront/publicCatalog";
 
 export function usePublicCategories(params) {
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  const paramsKey = params ? JSON.stringify(params) : "";
+  const [result, setResult] = useState(null);
+  const key = params ? JSON.stringify(params) : "";
 
   useEffect(() => {
-    setLoading(true);
-    getPublicCategories(params)
-      .then(({ data }) => setCategories(data.data))
-      .catch((err) => setError(err.response?.data?.message || "Failed to load categories"))
-      .finally(() => setLoading(false));
-  }, [paramsKey]);
+    let active = true;
+    getPublicCategories(key ? JSON.parse(key) : undefined).then(
+      ({ data }) => {
+        if (active) setResult({ key, categories: data.data });
+      },
+      (error) => {
+        if (active)
+          setResult({ key, error: error.response?.data?.message || "Failed to load categories" });
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [key]);
 
-  return { categories, loading, error };
+  return {
+    categories: result?.categories || [],
+    loading: result?.key !== key,
+    error: result?.key === key ? (result.error ?? null) : null,
+  };
 }

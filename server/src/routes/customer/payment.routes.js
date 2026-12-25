@@ -1,3 +1,8 @@
+import { cancelOrder } from "../../services/orderCancellation.js";
+import {
+  customerOrderDetail,
+  retryPayment,
+} from "../../controllers/customer/payment.controller.js";
 import express from "express";
 import {
   createPaymentOrder,
@@ -18,6 +23,11 @@ import { objectId } from "../../validations/shared.js";
 import { cartLineSchema } from "../../validations/customer/cart.validation.js";
 
 const router = express.Router();
+router.param("id", (req, res, next, id) =>
+  objectId.safeParse(id).success
+    ? next()
+    : res.status(400).json({ success: false, message: "Invalid order ID" })
+);
 const checkoutSelection = cartLineSchema
   .partial()
   .extend({ addressId: objectId.optional(), paymentMethod: z.enum(["prepaid", "cod"]).optional() })
@@ -42,6 +52,12 @@ router.post(
   validate(paymentOrderSchema),
   createPaymentOrder
 );
+router.post("/orders/:id/retry", gatewayLimiter, authenticateCustomer, retryPayment);
+router.get("/orders/:id", authenticateCustomer, customerOrderDetail);
+router.post("/orders/:id/cancel", gatewayLimiter, authenticateCustomer, async (req, res) => {
+  const order = await cancelOrder(req.params.id, undefined, req.customerProfile._id);
+  res.json({ success: true, data: { orderStatus: order.orderStatus } });
+});
 router.get("/orders", authenticateCustomer, getCustomerOrders);
 router.post("/verify", gatewayLimiter, authenticateCustomerSession, verifyPayment);
 router.post("/reconcile", gatewayLimiter, authenticateCustomerSession, reconcilePayment);

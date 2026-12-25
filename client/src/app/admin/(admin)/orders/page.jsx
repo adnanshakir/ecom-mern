@@ -1,6 +1,9 @@
 "use client";
 
-import { Eye, Loader2, Printer } from "lucide-react";
+import Link from "next/link";
+import Image from "next/image";
+import { statusLabel } from "@/components/orders/OrderSections";
+import { Eye, Loader2 } from "lucide-react";
 import { useOrders } from "@/hooks/admin/useOrders";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -13,7 +16,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
   Table,
   TableBody,
@@ -25,34 +27,10 @@ import {
 import StatusBadge from "@/components/admin/orders/StatusBadge";
 
 const money = (value) => `₹${Number(value || 0).toLocaleString("en-IN")}`;
-const statuses = ["placed", "packed", "shipped", "delivered", "cancelled"];
+const statuses = ["placed", "packed", "shipped", "out_for_delivery", "delivered", "cancelled"];
 
 export default function OrdersPage() {
-  const {
-    orders,
-    stats,
-    pagination,
-    filters,
-    selectedOrder,
-    orderLoading,
-    statusUpdating,
-    sheetOpen,
-    loading,
-    error,
-    setSheetOpen,
-    setFilter,
-    openOrder,
-    changeStatus,
-  } = useOrders();
-  const handleStatusChange = (nextStatus) => {
-    if (nextStatus === "cancelled") {
-      const confirmed = window.confirm(
-        "Are you sure you want to cancel this order? The payment will be refunded to the customer and stock will be restored."
-      );
-      if (!confirmed) return;
-    }
-    changeStatus(nextStatus);
-  };
+  const { orders, stats, pagination, filters, loading, error, setFilter } = useOrders();
 
   return (
     <div className="grid gap-4">
@@ -120,7 +98,9 @@ export default function OrdersPage() {
                 return (
                   <TableRow key={order._id}>
                     <TableCell className="font-medium">
-                      {order.orderNumber}
+                      <Link className="hover:underline" href={"/admin/orders/" + order._id}>
+                        {order.orderNumber}
+                      </Link>
                       {!order.adminSeen && (
                         <Badge className="ml-2 bg-emerald-500 text-white">New</Badge>
                       )}
@@ -134,7 +114,13 @@ export default function OrdersPage() {
                     <TableCell>
                       <div className="flex items-center gap-2">
                         {first?.image && (
-                          <img src={first.image} alt="" className="size-8 rounded object-cover" />
+                          <Image
+                            src={first.image}
+                            alt=""
+                            width={32}
+                            height={32}
+                            className="size-8 rounded object-cover"
+                          />
                         )}
                         <span>
                           {first?.name || "-"}
@@ -154,27 +140,13 @@ export default function OrdersPage() {
                     <TableCell>{new Date(order.createdAt).toLocaleDateString("en-IN")}</TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          title="View"
-                          onClick={() => openOrder(order._id)}
-                        >
-                          <Eye className="size-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          title="Print invoice"
-                          onClick={() =>
-                            window.open(
-                              `/admin/orders/${order._id}/invoice`,
-                              "_blank",
-                              "noopener,noreferrer"
-                            )
-                          }
-                        >
-                          <Printer className="size-4" />
+                        <Button variant="ghost" size="icon" asChild>
+                          <Link
+                            aria-label={"View " + order.orderNumber}
+                            href={"/admin/orders/" + order._id}
+                          >
+                            <Eye className="size-4" />
+                          </Link>
                         </Button>
                       </div>
                     </TableCell>
@@ -208,30 +180,6 @@ export default function OrdersPage() {
           </Button>
         </div>
       </div>
-      <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
-        <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
-          <SheetHeader>
-            <SheetTitle>
-              {orderLoading ? "Loading order..." : selectedOrder?.orderNumber || "Order details"}
-            </SheetTitle>
-          </SheetHeader>
-          {orderLoading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="size-6 animate-spin text-muted-foreground" />
-            </div>
-          ) : (
-            selectedOrder && (
-              <OrderDetails
-                order={selectedOrder}
-                statusUpdating={statusUpdating}
-                error={error}
-                onStatusChange={handleStatusChange}
-                onRefundRetry={() => changeStatus("cancelled")}
-              />
-            )
-          )}
-        </SheetContent>
-      </Sheet>
     </div>
   );
 }
@@ -246,103 +194,10 @@ function OrderSelect({ value, placeholder, options, onChange }) {
         <SelectItem value="all">{placeholder}</SelectItem>
         {options.map((option) => (
           <SelectItem key={option} value={option} className="capitalize">
-            {option}
+            {statusLabel(option)}
           </SelectItem>
         ))}
       </SelectContent>
     </Select>
-  );
-}
-
-function OrderDetails({ order, statusUpdating, error, onStatusChange, onRefundRetry }) {
-  const address = order.shippingAddress || {};
-  const payment = order.payment;
-  const needsRefundRecovery =
-    payment?.status === "refund_pending" ||
-    (payment?.status === "paid" && payment.refundStatus === "pending" && payment.refundId);
-  return (
-    <div className="grid gap-5 px-4 pb-6">
-      <section>
-        <h3 className="font-semibold">Customer</h3>
-        <p>{order.customer?.name || address.fullName}</p>
-        <p className="text-sm text-muted-foreground">
-          {order.customer?.email} {order.customer?.phone && `· ${order.customer.phone}`}
-        </p>
-      </section>
-      <section>
-        <h3 className="font-semibold">Shipping address</h3>
-        <p>
-          {address.line1}
-          {address.line2 && `, ${address.line2}`}
-        </p>
-        <p>{[address.city, address.state, address.postalCode].filter(Boolean).join(", ")}</p>
-        <p>{address.phone}</p>
-      </section>
-      <section className="grid gap-3">
-        <h3 className="font-semibold">Items</h3>
-        {order.items?.map((item, index) => (
-          <div key={index} className="flex items-center gap-3 border-b pb-2">
-            <img
-              src={item.image || "/delivery-illustration.svg"}
-              alt=""
-              className="size-12 rounded object-cover"
-            />
-            <div className="flex-1">
-              <p>{item.name}</p>
-              <p className="text-xs text-muted-foreground">
-                Qty {item.quantity} · {money(item.unitPrice)}
-              </p>
-            </div>
-            <p>{money(item.unitPrice * item.quantity)}</p>
-          </div>
-        ))}
-      </section>
-      <section>
-        <h3 className="font-semibold">Payment</h3>
-        <p className="capitalize">
-          {order.payment?.method} · {order.payment?.status}
-        </p>
-        <p className="break-all text-xs text-muted-foreground">
-          Razorpay: {order.payment?.razorpayPaymentId || "-"}
-        </p>
-      </section>
-      <section className="grid gap-1 border-t pt-3">
-        <p className="flex justify-between">
-          Subtotal <span>{money(order.subtotal)}</span>
-        </p>
-        <p className="flex justify-between">
-          Shipping <span>{money(order.shipping)}</span>
-        </p>
-        <p className="flex justify-between font-semibold">
-          Total <span>{money(order.total)}</span>
-        </p>
-      </section>
-      {needsRefundRecovery ? (
-        <div className="space-y-2">
-          {payment.refundStatus === "failed" && payment.refundAttempt >= 1 && (
-            <p className="text-sm text-muted-foreground">
-              The replacement refund failed. Review it in Razorpay, then retry reconciliation.
-            </p>
-          )}
-          <Button variant="outline" disabled={statusUpdating} onClick={onRefundRetry}>
-            {statusUpdating ? "Checking refund…" : "Retry refund reconciliation"}
-          </Button>
-        </div>
-      ) : (
-        order.orderStatus !== "cancelled" && (
-          <OrderSelect
-            value={order.orderStatus}
-            placeholder="Update status"
-            options={statuses}
-            onChange={onStatusChange}
-          />
-        )
-      )}
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
   );
 }

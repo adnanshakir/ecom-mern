@@ -2,16 +2,14 @@ import mongoose from "mongoose";
 import Order from "../../models/customer/order.model.js";
 import CustomerProfile from "../../models/customer/customer.model.js";
 import ApiError from "../../utils/apiError.js";
-import { adjustStock } from "../../utils/inventory.js";
-import { REFUND_FAILED_MESSAGE, resolveOrderRefund } from "../../services/orderRefund.js";
-import { recoverRefundForOrder } from "../customer/payment.controller.js";
-import {
-  sendTemplateToCustomer,
-  resolveOrderItemImage,
-} from "../../services/notificationService.js";
+import Shipment from "../../models/shipment.model.js";
+import { config } from "../../config/config.js";
+import { shipmentView } from "../../services/shipping.js";
+import { withShipment } from "../../services/shipmentLifecycle.js";
+import { withOrderImages } from "../../services/orderImages.js";
+import { canRequestOrderCancellation, cancelOrder } from "../../services/orderCancellation.js";
 
-const STATUSES = ["placed", "packed", "shipped", "delivered", "cancelled"];
-const REFUND_CLAIM_LEASE_MS = Number(process.env.REFUND_CLAIM_LEASE_MS) || 2 * 60 * 1000;
+const STATUSES = ["placed", "packed", "shipped", "out_for_delivery", "delivered", "cancelled"];
 
 const findCustomerUsersByAuthIds = async (authIds) => {
   if (!authIds.length) return [];
@@ -64,6 +62,46 @@ const customerDetails = async (orders) => {
 const baseQuery = () => ({ "payment.status": "paid" });
 const confirmedCodQuery = { codConfirmedAt: { $type: "date" } };
 const placedOrderQuery = { $or: [baseQuery(), confirmedCodQuery] };
+const unbookedOrder = {
+  shippingBookingActive: { $ne: true },
+  stockRestored: { $ne: true },
+  fulfillmentRecoveryNeeded: { $ne: true },
+  "payment.refundStatus": { $in: ["none", null] },
+};
+
+function legacyFulfillmentTargets(order, shipment) {
+  if (
+    shipment ||
+    order.payment?.status !== "paid" ||
+    order.shippingBookingActive ||
+    order.stockRestored ||
+    order.fulfillmentRecoveryNeeded ||
+    !["none", null, undefined].includes(order.payment.refundStatus)
+  ) {
+    return [];
+  }
+  if (order.orderStatus === "shipped") return ["delivered"];
+  if (!order.shippingMode && ["placed", "packed"].includes(order.orderStatus))
+    return ["shipped", "delivered"];
+  return [];
+}
+
+async function updateLegacyFulfillment(id, targetStatus) {
+  return mongoose.connection.transaction(async (session) => {
+    const existing = await Order.findById(id).session(session);
+    const shipment = await Shipment.exists({ _id: id }).session(session);
+    if (!existing || !legacyFulfillmentTargets(existing, shipment).includes(targetStatus))
+      throw new ApiError(409, "Fulfilment status is managed by the shipment lifecycle");
+    // Booking also updates the order in a transaction, so it cannot race a legacy transition.
+    const order = await Order.findOneAndUpdate(
+      { _id: id, ...baseQuery(), ...unbookedOrder, orderStatus: existing.orderStatus },
+      { $set: { orderStatus: targetStatus } },
+      { session, returnDocument: "after", runValidators: true }
+    );
+    if (!order) throw new ApiError(409, "The order changed. Refresh and try again.");
+    return order;
+  });
+}
 
 export const getAdminOrders = async (req, res, next) => {
   try {
@@ -107,9 +145,16 @@ export const getAdminOrders = async (req, res, next) => {
         .limit(safeLimit),
       Order.countDocuments(filter),
     ]);
+    const [enriched, shipments] = await Promise.all([
+      customerDetails(orders),
+      Shipment.find({ _id: { $in: orders.map((order) => order._id) }, mode: config.shipping.mode })
+        .select("status")
+        .lean(),
+    ]);
+    const byId = new Map(shipments.map((shipment) => [String(shipment._id), shipment]));
     res.json({
       success: true,
-      data: await customerDetails(orders),
+      data: enriched.map((order) => withShipment(order, byId.get(String(order._id)))),
       pagination: { total, page: Number(page), pages: Math.ceil(total / safeLimit) },
     });
   } catch (error) {
@@ -133,7 +178,7 @@ export const getAdminOrderStats = async (req, res, next) => {
     ]);
     const pendingCount = await Order.countDocuments({
       ...placedOrderQuery,
-      orderStatus: { $in: ["placed", "packed", "shipped"] },
+      orderStatus: { $in: ["placed", "packed", "shipped", "out_for_delivery"] },
     });
     res.json({
       success: true,
@@ -155,189 +200,29 @@ export const getAdminOrder = async (req, res, next) => {
       throw new ApiError(400, "Invalid order id");
     const order = await Order.findOne({ _id: req.params.id }).populate("customer");
     if (!order) throw new ApiError(404, "Order not found");
-    res.json({ success: true, data: (await customerDetails([order]))[0] });
+    const [customers, existingShipment] = await Promise.all([
+      customerDetails([order]),
+      Shipment.findById(order._id).lean(),
+    ]);
+    const shipment = existingShipment?.mode === config.shipping.mode ? existingShipment : null;
+    const [enriched] = await withOrderImages(customers);
+    res.json({
+      success: true,
+      data: {
+        ...withShipment(enriched, shipment),
+        cancellationEligible: canRequestOrderCancellation(order, shipment),
+        legacyFulfillmentTargets: legacyFulfillmentTargets(order, existingShipment),
+        shipment: shipment
+          ? shipmentView(shipment, false, ["admin", "super_admin"].includes(req.user.role))
+          : null,
+        shipmentSetup: {
+          pickupId: config.shipping.pickupId || "mock-pickup",
+          mode: config.shipping.mode,
+        },
+      },
+    });
   } catch (error) {
     next(error);
-  }
-};
-
-const refundClaimFilter = (orderId, claimedAt) => ({
-  _id: orderId,
-  "payment.refundStatus": "pending",
-  "payment.refundClaimedAt": claimedAt,
-});
-
-const recordRefund = async (order, refund, claimedAt) => {
-  const processed = refund.status === "processed";
-  const refundedAt = processed ? new Date() : null;
-  const result = await Order.updateOne(refundClaimFilter(order._id, claimedAt), {
-    $set: {
-      "payment.status": processed ? "refunded" : "refund_pending",
-      "payment.refundId": refund.id,
-      "payment.refundStatus": refund.status,
-      "payment.refundedAt": refundedAt,
-      "payment.refundError": refund.status === "failed" ? REFUND_FAILED_MESSAGE : "",
-      "payment.refundClaimedAt": null,
-      fulfillmentRecoveryNeeded: true,
-    },
-  });
-  if (!result.matchedCount)
-    throw new ApiError(409, "Refund is being reconciled by another request");
-  if (refund.status === "failed") throw new ApiError(409, REFUND_FAILED_MESSAGE);
-  if (!processed) {
-    throw new ApiError(409, "Refund is pending at the payment gateway; retry once settled");
-  }
-  return refundedAt;
-};
-
-const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
-  const now = new Date();
-  const staleBefore = new Date(now.getTime() - REFUND_CLAIM_LEASE_MS);
-  const claimUpdate = {
-    $set: { "payment.refundStatus": "pending", "payment.refundClaimedAt": now },
-  };
-
-  // Atomically claim a fresh order or reclaim a stale pending refund claim after lease expiration
-  let order = await Order.findOneAndUpdate(
-    {
-      _id: orderId,
-      "payment.status": { $in: ["paid", "refund_pending"] },
-      orderStatus: { $ne: "cancelled" },
-      shippingBookingActive: { $ne: true },
-      "payment.refundStatus": { $in: ["none", "failed", null] },
-    },
-    claimUpdate,
-    { returnDocument: "after" }
-  );
-
-  let reclaimedStaleClaim = false;
-  if (!order) {
-    order = await Order.findOneAndUpdate(
-      {
-        _id: orderId,
-        "payment.status": { $in: ["paid", "refund_pending"] },
-        orderStatus: { $ne: "cancelled" },
-        "payment.refundStatus": "pending",
-        $or: [
-          { "payment.refundClaimedAt": { $lte: staleBefore } },
-          { "payment.refundClaimedAt": null },
-          { "payment.refundClaimedAt": { $exists: false } },
-        ],
-      },
-      claimUpdate,
-      { returnDocument: "after" }
-    );
-    reclaimedStaleClaim = Boolean(order);
-  }
-
-  // Also allow retrying stock restoration if a prior attempt already completed the refund
-  if (!order) {
-    order = await Order.findOne({
-      _id: orderId,
-      orderStatus: { $ne: "cancelled" },
-      "payment.status": { $in: ["paid", "refunded"] },
-      "payment.refundStatus": "processed",
-    });
-  }
-
-  if (!order) {
-    const existing = await Order.findById(orderId);
-    if (!existing || !["paid", "refunded", "refund_pending"].includes(existing.payment?.status)) {
-      throw new ApiError(404, "Order not found");
-    }
-    if (existing.shippingBookingActive)
-      throw new ApiError(409, "Cancel or reconcile the shipment before cancelling the order");
-    if (existing.orderStatus === "cancelled") {
-      if (existing.payment.status === "refund_pending") {
-        const recovered = await recoverRefundForOrder(existing);
-        if (recovered.payment.status === "refunded") return recovered;
-        throw new ApiError(409, recovered.payment.refundError || "Refund is still pending");
-      }
-      throw new ApiError(409, "Order is already cancelled");
-    }
-    throw new ApiError(409, "Order cancellation is already in progress");
-  }
-
-  let refundId = order.payment?.refundId;
-  let refundedAt = order.payment?.refundedAt;
-
-  // Step 1: Ensure payment refund completes before allowing cancellation
-  if (order.payment.refundStatus !== "processed") {
-    const paymentId = order.payment.razorpayPaymentId;
-    try {
-      if (!paymentId)
-        throw new ApiError(400, "Cannot cancel paid order without a payment reference for refund");
-      const refund = await resolveOrderRefund(
-        order,
-        refundClaimFilter(order._id, now),
-        "admin_order_cancelled",
-        reclaimedStaleClaim
-      );
-      refundId = refund.id;
-      refundedAt = await recordRefund(order, refund, now);
-    } catch (refundError) {
-      // A gateway request can succeed even if the response is lost. Hold fulfillment until reconciliation.
-      const pending = Boolean(paymentId || refundId) || order.payment.status === "refund_pending";
-      await Order.updateOne(refundClaimFilter(order._id, now), {
-        $set: {
-          ...(pending && { "payment.status": "refund_pending" }),
-          "payment.refundStatus": pending ? "pending" : "failed",
-          "payment.refundError": refundError.message || "Refund failed",
-          "payment.refundClaimedAt": null,
-        },
-      });
-      throw refundError;
-    }
-  }
-
-  // Step 2: Restore deducted stock and mark order cancelled atomically in a transaction
-  const session = await mongoose.startSession();
-  try {
-    session.startTransaction();
-    const locked = await Order.findOne({
-      _id: order._id,
-      orderStatus: { $ne: "cancelled" },
-    }).session(session);
-    if (!locked) {
-      throw new ApiError(409, "Order is already cancelled");
-    }
-
-    if (locked.stockDeducted !== false && !locked.stockRestored) {
-      for (const item of locked.items) {
-        if (!item.variantId) {
-          throw new ApiError(
-            400,
-            `Cannot restore stock for item ${item.name}: missing variant reference`
-          );
-        }
-        await adjustStock({
-          variantId: item.variantId,
-          type: "return",
-          quantity: item.quantity,
-          reason: `Order cancelled: ${locked.orderNumber}`,
-          userId,
-          session,
-        });
-      }
-    }
-
-    locked.orderStatus = "cancelled";
-    locked.stockRestored = true;
-    locked.fulfillmentRecoveryNeeded = false;
-    locked.payment.status = "refunded";
-    locked.payment.refundId = refundId;
-    locked.payment.refundStatus = "processed";
-    locked.payment.refundedAt = refundedAt || new Date();
-    locked.payment.refundError = "";
-    locked.payment.refundClaimedAt = null;
-    await locked.save({ session });
-    await session.commitTransaction();
-    return locked;
-  } catch (error) {
-    await session.abortTransaction();
-    throw error;
-  } finally {
-    session.endSession();
   }
 };
 
@@ -347,83 +232,37 @@ export const updateAdminOrderStatus = async (req, res, next) => {
       throw new ApiError(400, "Invalid order id");
     if (!STATUSES.includes(req.body.orderStatus)) throw new ApiError(400, "Invalid order status");
 
-    if (req.body.orderStatus === "cancelled") {
-      const codOrder = await Order.exists({
-        _id: req.params.id,
-        codConfirmedAt: { $type: "date" },
-      });
-      if (codOrder) {
-        const cancelled = await mongoose.connection.transaction(async (session) => {
-          const order = await Order.findById(req.params.id).session(session);
-          if (order.orderStatus === "cancelled") return order;
-          if (order.shippingBookingActive || !["placed", "packed"].includes(order.orderStatus))
-            throw new ApiError(409, "Reconcile fulfillment before cancelling this order");
-          if (order.stockDeducted && !order.stockRestored) {
-            for (const item of order.items)
-              await adjustStock({
-                variantId: item.variantId,
-                type: "return",
-                quantity: item.quantity,
-                reason: "COD order cancelled",
-                userId: req.user.id,
-                session,
-              });
-            order.stockRestored = true;
-          }
-          order.orderStatus = "cancelled";
-          return order.save({ session });
-        });
-        return res.json({ success: true, data: cancelled });
-      }
-      const cancelledOrder = await cancelPaidOrderWithRefundAndRestock(req.params.id, req.user.id);
-      return res.json({ success: true, data: cancelledOrder });
-    }
-
+    if (req.body.orderStatus === "cancelled")
+      return res.json({ success: true, data: await cancelOrder(req.params.id, req.user.id) });
     const targetStatus = req.body.orderStatus;
+    if (["shipped", "delivered"].includes(targetStatus)) {
+      const order = await updateLegacyFulfillment(req.params.id, targetStatus);
+      return res.json({ success: true, data: order });
+    }
+    if (targetStatus !== "packed")
+      throw new ApiError(409, "Fulfilment status is managed by the shipment lifecycle");
     const order = await Order.findOneAndUpdate(
       {
         _id: req.params.id,
         ...placedOrderQuery,
-        orderStatus: { $ne: "cancelled", $nin: [targetStatus] },
-        "payment.refundStatus": { $nin: ["pending", "processing", "processed"] },
+        orderStatus: { $in: ["placed", "packed"] },
+        shippingBookingActive: { $ne: true },
+        "payment.refundStatus": { $in: ["none", null] },
       },
       { $set: { orderStatus: targetStatus } },
       { returnDocument: "after", runValidators: true }
     );
-    if (!order) {
-      const existing = await Order.findById(req.params.id);
-      if (existing && existing.orderStatus === targetStatus) {
-        return res.json({ success: true, data: existing });
-      }
-      if (
-        existing &&
-        (existing.orderStatus === "cancelled" ||
-          existing.payment?.status === "refunded" ||
-          existing.payment?.status === "refund_pending" ||
-          ["pending", "processing", "processed"].includes(existing.payment?.refundStatus))
-      ) {
-        throw new ApiError(
-          409,
-          "Order cannot proceed to fulfillment because it is cancelled or has a refund in progress or completed"
-        );
-      }
-      throw new ApiError(404, "Order not found");
-    }
-
-    if (targetStatus === "shipped" || targetStatus === "delivered") {
-      const tplKey = targetStatus === "shipped" ? "order_shipped" : "order_delivered";
-      resolveOrderItemImage(order)
-        .then((imageUrl) =>
-          sendTemplateToCustomer(tplKey, order.customer, {
-            orderNumber: order.orderNumber,
-            link: "/orders/" + order._id,
-            imageUrl,
-          })
-        )
-        .catch(console.error);
-    }
+    if (!order) throw new ApiError(409, "Only eligible unbooked orders can be marked packed");
 
     res.json({ success: true, data: order });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const cancelAdminOrder = async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await cancelOrder(req.params.id, req.user.id) });
   } catch (error) {
     next(error);
   }
