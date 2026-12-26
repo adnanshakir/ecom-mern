@@ -593,6 +593,8 @@ pnpm test
 
 ## Shipping and checkout deployment
 
+Before enabling return refunds, deploy the return-aware Razorpay webhook handler to every instance receiving refund events. During a rollback, keep this handler serving refund events until outstanding return refunds settle. If an older handler records a return refund and leaves fulfillment recovery pending, replay the signed processed event against the updated handler.
+
 Deploy the checkout API to every instance serving storefront checkout before deploying the storefront. Verify that `POST /api/customers/payments/quote` returns a delivery quote with an authenticated test shopper. During a rollback, roll the storefront back first so it can reach a compatible API.
 
 Route all order-admin traffic to shipping-aware servers before accepting carrier bookings or COD orders. An older order-admin server can refund and restock a booked order while the carrier can still deliver it. Older servers also cannot manage confirmed COD orders. During rollback, keep the shipping-aware order-admin and shipping routes serving those orders until all affected bookings and COD orders are resolved.

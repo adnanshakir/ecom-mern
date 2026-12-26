@@ -1,15 +1,19 @@
 import Shipment from "../models/shipment.model.js";
+import Order from "../models/customer/order.model.js";
 import { config } from "../config/config.js";
 import { trackShipment } from "./shipping.js";
+import { resumeOrderCancellation } from "./orderCancellation.js";
+import { syncDueRemittances } from "./remittance.js";
 
-export async function syncDueShipments() {
+export async function syncDueShipments({ cancellationOnly = false } = {}) {
   const interval = config.shipping.syncMinutes * 60000;
   for (let count = 0; count < 10; count++) {
     const shipment = await Shipment.findOneAndUpdate(
       {
         mode: config.shipping.mode,
         awb: { $type: "string" },
-        status: { $nin: ["cancelled", "delivered", "rto_delivered"] },
+        status: { $nin: ["cancelled", "delivered", "rto_delivered", "return_received"] },
+        ...(cancellationOnly && { cancellationPending: true }),
         $or: [{ nextPollAt: null }, { nextPollAt: { $lte: new Date() } }],
       },
       {
@@ -20,18 +24,55 @@ export async function syncDueShipments() {
       { sort: { nextPollAt: 1, _id: 1 } }
     );
     if (!shipment) break;
-    await trackShipment(shipment._id);
+    await trackShipment(shipment._id).catch(() => console.warn("Shipment tracking unavailable"));
+  }
+}
+
+export async function syncDueCancellations() {
+  for (let count = 0; count < 10; count++) {
+    const now = new Date();
+    const order = await Order.findOneAndUpdate(
+      {
+        shippingCancellationRequested: true,
+        shippingBookingActive: { $ne: true },
+        orderStatus: { $in: ["placed", "packed"] },
+        $and: [
+          {
+            $or: [
+              { shippingCancellationMode: config.shipping.mode },
+              { shippingCancellationMode: null, shippingMode: config.shipping.mode },
+            ],
+          },
+          {
+            $or: [
+              { shippingCancellationNextAt: null },
+              { shippingCancellationNextAt: { $lte: now } },
+            ],
+          },
+        ],
+      },
+      { $set: { shippingCancellationNextAt: new Date(now.getTime() + 5 * 60_000) } },
+      { sort: { shippingCancellationNextAt: 1, _id: 1 } }
+    );
+    if (!order) break;
+    await resumeOrderCancellation(order._id).catch(() =>
+      console.warn("Order cancellation requires reconciliation")
+    );
   }
 }
 
 export function startShippingScheduler() {
-  if (!config.shipping.syncEnabled) return;
+  const { syncEnabled, cancellationReconciliationEnabled, remittanceSyncEnabled } = config.shipping;
+  if (!syncEnabled && !cancellationReconciliationEnabled && !remittanceSyncEnabled) return;
   let running = false;
   async function poll() {
     if (running) return;
     running = true;
     try {
-      await syncDueShipments();
+      if (syncEnabled || cancellationReconciliationEnabled)
+        await syncDueShipments({ cancellationOnly: !syncEnabled });
+      if (cancellationReconciliationEnabled) await syncDueCancellations();
+      if (remittanceSyncEnabled) await syncDueRemittances();
     } catch {
       console.warn("Shipment polling interrupted");
     } finally {
