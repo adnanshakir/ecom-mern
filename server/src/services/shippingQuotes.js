@@ -58,18 +58,29 @@ export async function packageItems(items) {
   return { parcel, mrp: mrp / 100 };
 }
 
-export async function shippingRates(items, address, method) {
+export async function checkoutEligibility(address) {
+  assertDomesticAddress(address);
+  const { prepaid, cod } = await provider.checkServiceability(address.postalCode.trim());
+  return { prepaid: Boolean(prepaid), cod: Boolean(cod) };
+}
+
+export async function shippingRates(items, address, method, eligibility) {
   assertDomesticAddress(address);
   const pincode = address.postalCode.trim();
-  const availability = await provider.checkServiceability(pincode);
+  const availability = eligibility ?? (await provider.checkServiceability(pincode));
   if (!availability[method])
-    throw new ApiError(422, "Delivery is unavailable for the selected payment method");
+    throw new ApiError(
+      422,
+      "Delivery is unavailable for the selected payment method",
+      "DELIVERY_UNAVAILABLE"
+    );
   const { parcel, mrp } = await packageItems(items);
   const options = await provider.getShippingRates({ parcel, pincode, method, mrp });
   if (options.some(({ chargePaise }) => !Number.isSafeInteger(chargePaise) || chargePaise < 0))
     throw new ApiError(502, "Invalid shipping rate");
   options.sort((a, b) => a.chargePaise - b.chargePaise || a.courier.localeCompare(b.courier));
-  if (!options.length) throw new ApiError(422, "No eligible courier for this parcel");
+  if (!options.length)
+    throw new ApiError(422, "No eligible courier for this parcel", "NO_ELIGIBLE_COURIER");
   return { mode: config.shipping.mode, parcel, options };
 }
 

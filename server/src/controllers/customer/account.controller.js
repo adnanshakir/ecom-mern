@@ -5,16 +5,13 @@ import Wishlist from "../../models/customer/wishlist.model.js";
 import DeviceToken from "../../models/customer/deviceToken.model.js";
 import Review from "../../models/customer/review.model.js";
 import ApiError from "../../utils/apiError.js";
+import { identityVariants } from "../../services/customerIdentity.js";
 import { getCustomerAuth } from "../../config/customerAuth.js";
 import { config } from "../../config/config.js";
 import { isMasterOtpMatch } from "../../utils/masterOtp.js";
 
 const getCustomerUserFilter = (authUserId) => {
-  const filters = [{ id: authUserId }, { _id: authUserId }];
-  if (mongoose.Types.ObjectId.isValid(authUserId)) {
-    filters.push({ _id: new mongoose.Types.ObjectId(authUserId) });
-  }
-  return { $or: filters };
+  return { $or: [{ id: authUserId }, { _id: { $in: identityVariants(authUserId) } }] };
 };
 
 /**
@@ -58,20 +55,15 @@ export const deleteMyAccount = async (req, res, next) => {
     try {
       session.startTransaction();
 
-      const sessionUserIds = [authUserId];
-      if (mongoose.Types.ObjectId.isValid(authUserId)) {
-        sessionUserIds.push(new mongoose.Types.ObjectId(authUserId));
-      }
-      const authReference = { userId: { $in: sessionUserIds } };
-
-      const profile = await CustomerProfile.findOne({ authUserId }).session(session);
+      const authReference = { userId: { $in: identityVariants(authUserId) } };
+      const profile = req.customerProfile;
       if (profile) {
         await Cart.deleteMany({ customer: profile._id }, { session });
         await Wishlist.deleteMany({ customer: profile._id }, { session });
         await DeviceToken.deleteMany({ customer: profile._id }, { session });
       }
       await Review.deleteMany({ customerAuthUserId: authUserId }, { session });
-      await CustomerProfile.deleteOne({ authUserId }, { session });
+      await CustomerProfile.deleteOne({ _id: profile._id }, { session });
 
       // Order snapshots are retained for fulfillment, refunds and financial records.
       await db.collection("customerSession").deleteMany(authReference, { session });

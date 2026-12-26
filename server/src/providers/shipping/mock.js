@@ -2,6 +2,16 @@ import { randomUUID } from "node:crypto";
 import ApiError from "../../utils/apiError.js";
 import { config } from "../../config/config.js";
 
+const pickup = {
+  id: "mock-pickup",
+  name: "Mock Mumbai warehouse",
+  address: "42 Market Road, Fort",
+  city: "Mumbai",
+  state: "Maharashtra",
+  pincode: "400001",
+  status: "approved",
+};
+
 export function simulateFault(fault) {
   if (fault === "failure") throw new ApiError(502, "Simulated provider rejection", "MOCK_REJECTED");
   if (fault === "timeout")
@@ -41,12 +51,12 @@ export const mockProvider = {
       },
     ];
   },
-  async createShipment({ order, option, fault }) {
+  async createShipment({ order, option, fault, bookingReference = order.orderNumber }) {
     simulateFault(fault);
     return {
       awb: "MOCK" + randomUUID().replaceAll("-", ""),
       courier: option.courier,
-      providerReference: order.orderNumber,
+      providerReference: bookingReference,
     };
   },
   async trackShipment(shipment) {
@@ -87,8 +97,9 @@ export const mockProvider = {
     };
   },
   async getWarehouses() {
-    return [
-      { id: "mock-pickup", name: "Mock Mumbai warehouse", pincode: "400001", status: "approved" },
-    ];
+    return [pickup];
+  },
+  async getPickupLocation() {
+    return pickup;
   },
 };

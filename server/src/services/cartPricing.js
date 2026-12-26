@@ -1,4 +1,4 @@
-import { shippingRates } from "./shippingQuotes.js";
+import { checkoutEligibility, shippingRates } from "./shippingQuotes.js";
 import crypto from "node:crypto";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { config } from "../config/config.js";
@@ -69,10 +69,19 @@ export async function priceCart(requestedItems, delivery) {
       },
     };
   });
-  const deliveryQuote =
-    delivery && items.length && !hasUnavailableItems
-      ? await shippingRates(items, delivery.address, delivery.method)
-      : null;
+  const eligibility = delivery?.includeEligibility
+    ? await checkoutEligibility(delivery.address)
+    : null;
+  let deliveryQuote;
+  let deliveryError;
+  if (delivery && items.length && !hasUnavailableItems && (!eligibility || eligibility[delivery.method])) {
+    try {
+      deliveryQuote = await shippingRates(items, delivery.address, delivery.method, eligibility);
+    } catch (error) {
+      if (!eligibility || error.code !== "NO_ELIGIBLE_COURIER") throw error;
+      deliveryError = { message: error.message, code: error.code };
+    }
+  }
   const shippingPaise =
     deliveryQuote?.options[0].chargePaise ?? (items.length ? config.shippingFeePaise : 0);
   const quotedCodFee = delivery?.method === "cod" ? deliveryQuote?.options[0].codFeePaise : 0;
@@ -112,7 +121,9 @@ export async function priceCart(requestedItems, delivery) {
     .digest("hex");
   return {
     items,
+    ...(eligibility && { eligibility }),
     ...(deliveryQuote && { delivery: deliveryQuote }),
+    ...(deliveryError && { deliveryError }),
     pricing: {
       quoteId,
       currency: "INR",
@@ -124,7 +135,8 @@ export async function priceCart(requestedItems, delivery) {
       shipping: shippingPaise / 100,
       total: hasSafeTotal ? totalPaise / 100 : null,
       totalPaise: hasSafeTotal ? totalPaise : null,
-      canCheckout: items.length > 0 && !hasUnavailableItems && hasSafeTotal,
+      canCheckout:
+        items.length > 0 && !hasUnavailableItems && hasSafeTotal && (!delivery || Boolean(deliveryQuote)),
     },
   };
 }

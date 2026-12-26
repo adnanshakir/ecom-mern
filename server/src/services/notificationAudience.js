@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { customerDisplayName } from "./customerIdentity.js";
 import CustomerProfile from "../models/customer/customer.model.js";
 import Cart from "../models/customer/cart.model.js";
 import Wishlist from "../models/customer/wishlist.model.js";
@@ -35,7 +36,7 @@ export async function getActiveCustomerMeta(customerIds = null) {
   }
 
   const profiles = await CustomerProfile.find(query)
-    .select("_id authUserId createdAt addresses")
+    .select("_id authUserId fullName createdAt")
     .lean();
 
   const authIds = profiles.map((p) => p.authUserId).filter(Boolean);
@@ -52,8 +53,7 @@ export async function getActiveCustomerMeta(customerIds = null) {
     if (u && (u.banned === true || u.deletedAt || u.isDeleted === true)) {
       continue;
     }
-    const defaultAddr = p.addresses?.find((a) => a.isDefault) || p.addresses?.[0];
-    const name = u?.name || defaultAddr?.fullName || "";
+    const name = customerDisplayName(u, p);
     result.set(String(p._id), {
       customerId: p._id,
       authUserId: p.authUserId,

@@ -37,7 +37,7 @@ export const restoreCustomerSession = createAsyncThunk(
       if (error) {
         return rejectWithValue(error.message || "Failed to restore session");
       }
-      if (!data?.session || !data?.user) {
+      if (!data?.session || !data?.user || data.user.isActive === false) {
         return null;
       }
       return serializeUser(data.user);
@@ -47,21 +47,20 @@ export const restoreCustomerSession = createAsyncThunk(
   }
 );
 
-/**
- * Customer Sign-Out thunk.
- * Always clears client-side state even if remote request fails.
- */
 export const customerSignOut = createAsyncThunk(
   "customerAuth/signOut",
-  async (_, { rejectWithValue }) => {
+  async (_, { getState, rejectWithValue }) => {
+    const owner = getState().customerAuth.user?.id;
     try {
-      await authClient.signOut();
-      return true;
+      const { error } = await authClient.signOut();
+      if (error) return rejectWithValue(error.message || "Sign out failed");
     } catch (err) {
-      // Return rejectWithValue so thunk completes, but extraReducer will still clear state
       return rejectWithValue(err.message || "Sign out failed");
     }
-  }
+    if (owner) sessionStorage.removeItem("delivery-address:" + owner);
+    return true;
+  },
+  { condition: (_, { getState }) => getState().customerAuth.status !== "signingOut" }
 );
 
 const customerAuthSlice = createSlice({
@@ -119,8 +118,8 @@ const customerAuthSlice = createSlice({
         state.status = state.user ? "authenticated" : "unauthenticated";
         state.authReady = true;
       })
-      // customerSignOut — ALWAYS clear local state on both fulfilled and rejected
       .addCase(customerSignOut.pending, (state) => {
+        state.status = "signingOut";
         state.authEpoch += 1;
         state.restorationRequest = null;
       })
@@ -128,11 +127,13 @@ const customerAuthSlice = createSlice({
         state.user = null;
         state.status = "unauthenticated";
         state.authReady = true;
+        state.authEpoch += 1;
+        state.restorationRequest = null;
+        state.error = null;
       })
       .addCase(customerSignOut.rejected, (state) => {
-        state.user = null;
-        state.status = "unauthenticated";
-        state.authReady = true;
+        if (state.status === "signingOut")
+          state.status = state.user ? "authenticated" : "unauthenticated";
       });
   },
 });

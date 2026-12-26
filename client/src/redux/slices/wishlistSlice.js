@@ -17,7 +17,11 @@ const MAX_WISHLIST_MERGE_ITEMS = 100;
 const extractIds = (products) =>
   (products || []).map((p) => (p?._id || p)?.toString()).filter(Boolean);
 
-async function syncCustomerWishlist() {
+async function syncCustomerWishlist(getState) {
+  const epoch = getState().customerAuth.authEpoch;
+  const verifyOwner = () => {
+    if (getState().customerAuth.authEpoch !== epoch) throw new Error("Account changed");
+  };
   const guestItems = getGuestWishlist();
 
   if (guestItems.length === 0) {
@@ -37,7 +41,9 @@ async function syncCustomerWishlist() {
   let latestProducts = null;
   for (let i = 0; i < uniqueProductIds.length; i += MAX_WISHLIST_MERGE_ITEMS) {
     const batchIds = uniqueProductIds.slice(i, i + MAX_WISHLIST_MERGE_ITEMS);
+    verifyOwner();
     const { data } = await mergeWishlistRequest(batchIds);
+    verifyOwner();
     latestProducts = data.data.products;
     reconcileGuestWishlistAfterMerge(batchIds);
   }
@@ -50,6 +56,7 @@ const initialState = {
   products: [], // Full populated product objects (for wishlist page rendering)
   status: "idle",
   error: null,
+  requests: {},
   pendingProducts: [], // productIds currently being toggled
 };
 
@@ -61,9 +68,9 @@ const initialState = {
  */
 export const fetchWishlist = createAsyncThunk(
   "wishlist/fetch",
-  async (_, { rejectWithValue }) => {
+  async (_, { getState, rejectWithValue }) => {
     try {
-      return await syncCustomerWishlist();
+      return await syncCustomerWishlist(getState);
     } catch (err) {
       return rejectWithValue(err.response?.data?.message || "Failed to load wishlist");
     }
@@ -96,9 +103,9 @@ export const removeFromWishlist = createAsyncThunk(
 
 export const mergeGuestWishlistThunk = createAsyncThunk(
   "wishlist/mergeGuest",
-  async (_, { rejectWithValue }) => {
+  async (_, { getState, rejectWithValue }) => {
     try {
-      return await syncCustomerWishlist();
+      return await syncCustomerWishlist(getState);
     } catch (err) {
       return rejectWithValue(err.response?.data?.message || "Failed to merge wishlist");
     }
@@ -136,9 +143,7 @@ const wishlistSlice = createSlice({
       const pid = product._id.toString();
       const exists = state.productIds.includes(pid);
       if (exists) {
-        state.products = state.products.filter(
-          (p) => (p._id || p).toString() !== pid
-        );
+        state.products = state.products.filter((p) => (p._id || p).toString() !== pid);
         state.productIds = state.productIds.filter((id) => id !== pid);
       } else {
         state.products.push(product);
@@ -158,9 +163,7 @@ const wishlistSlice = createSlice({
       if (readResult.ok) {
         state.products = readResult.items;
       }
-      state.products = state.products.filter(
-        (p) => (p._id || p).toString() !== pid
-      );
+      state.products = state.products.filter((p) => (p._id || p).toString() !== pid);
       state.productIds = extractIds(state.products);
       saveGuestWishlist(state.products);
     },
@@ -173,20 +176,29 @@ const wishlistSlice = createSlice({
       state.status = "idle";
       state.error = null;
       state.pendingProducts = [];
+      state.requests = {};
     },
   },
   extraReducers: (builder) => {
+    const complete = (state, action) => {
+      if (!state.requests[action.meta.requestId]) return false;
+      delete state.requests[action.meta.requestId];
+      return true;
+    };
     // fetchWishlist
     builder
-      .addCase(fetchWishlist.pending, (state) => {
+      .addCase(fetchWishlist.pending, (state, action) => {
+        state.requests[action.meta.requestId] = true;
         state.status = "loading";
       })
       .addCase(fetchWishlist.fulfilled, (state, action) => {
+        if (!complete(state, action)) return;
         state.status = "succeeded";
         state.products = action.payload;
         state.productIds = extractIds(action.payload);
       })
       .addCase(fetchWishlist.rejected, (state, action) => {
+        if (!complete(state, action)) return;
         state.status = "failed";
         state.error = action.payload;
       });
@@ -194,60 +206,59 @@ const wishlistSlice = createSlice({
     // addToWishlist
     builder
       .addCase(addToWishlist.pending, (state, action) => {
+        state.requests[action.meta.requestId] = true;
         state.pendingProducts.push(action.meta.arg);
       })
       .addCase(addToWishlist.fulfilled, (state, action) => {
+        if (!complete(state, action)) return;
         state.products = action.payload;
         state.productIds = extractIds(action.payload);
-        state.pendingProducts = state.pendingProducts.filter(
-          (id) => id !== action.meta.arg
-        );
+        state.pendingProducts = state.pendingProducts.filter((id) => id !== action.meta.arg);
       })
       .addCase(addToWishlist.rejected, (state, action) => {
+        if (!complete(state, action)) return;
         state.error = action.payload;
-        state.pendingProducts = state.pendingProducts.filter(
-          (id) => id !== action.meta.arg
-        );
+        state.pendingProducts = state.pendingProducts.filter((id) => id !== action.meta.arg);
       });
 
     // removeFromWishlist
     builder
       .addCase(removeFromWishlist.pending, (state, action) => {
+        state.requests[action.meta.requestId] = true;
         state.pendingProducts.push(action.meta.arg);
       })
       .addCase(removeFromWishlist.fulfilled, (state, action) => {
+        if (!complete(state, action)) return;
         state.products = action.payload;
         state.productIds = extractIds(action.payload);
-        state.pendingProducts = state.pendingProducts.filter(
-          (id) => id !== action.meta.arg
-        );
+        state.pendingProducts = state.pendingProducts.filter((id) => id !== action.meta.arg);
       })
       .addCase(removeFromWishlist.rejected, (state, action) => {
+        if (!complete(state, action)) return;
         state.error = action.payload;
-        state.pendingProducts = state.pendingProducts.filter(
-          (id) => id !== action.meta.arg
-        );
+        state.pendingProducts = state.pendingProducts.filter((id) => id !== action.meta.arg);
       });
 
     // mergeGuestWishlistThunk
     builder
+      .addCase(mergeGuestWishlistThunk.pending, (state, action) => {
+        state.requests[action.meta.requestId] = true;
+      })
       .addCase(mergeGuestWishlistThunk.fulfilled, (state, action) => {
+        if (!complete(state, action)) return;
         state.products = action.payload;
         state.productIds = extractIds(action.payload);
         state.status = "succeeded";
       })
       .addCase(mergeGuestWishlistThunk.rejected, (state, action) => {
+        if (!complete(state, action)) return;
         state.error = action.payload;
       });
   },
 });
 
-export const {
-  loadGuestWishlist,
-  toggleGuestWishlist,
-  removeGuestWishlist,
-  resetWishlist,
-} = wishlistSlice.actions;
+export const { loadGuestWishlist, toggleGuestWishlist, removeGuestWishlist, resetWishlist } =
+  wishlistSlice.actions;
 
 // ── Selectors ─────────────────────────────────────────────────────────────────
 

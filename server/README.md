@@ -1,5 +1,21 @@
 # Fibio E-Commerce Backend API Documentation
 
+## Scheduled shipment tracking
+
+Set `SHIPPING_SYNC_ENABLED=true` on the long-running backend process that starts `server.js` to persist carrier updates for active shipments. Set `SHIPPING_SYNC_INTERVAL_MINUTES` to control the time between attempts for each shipment. It defaults to 30 minutes. The backend checks immediately on startup and every minute thereafter and claims up to ten due shipments per tick.
+
+Customers can refresh active carrier tracking from the order page. This serves as a fallback when the scheduler is stopped. Admin users can also synchronize the shipment.
+
+## Customer profile and replacement booking rollout
+
+Before switching customer profile writers, run `node --env-file=.env src/scripts/auditCustomerIdentity.js --dry-run` from the server directory and back up the database. Resolve ambiguous aliases and duplicate profiles with writes paused. Keep the chosen profile's addresses and reassign dependent orders, carts, wishlists, reviews, device tokens, and notification logs before retiring a duplicate. Resolve unique-key conflicts explicitly for carts, wishlists, and reviews. The audit reports duplicates without exposing customer IDs.
+
+With older customer writers drained, run `node --env-file=.env src/scripts/auditCustomerIdentity.js --normalize-profile-keys` on a replica set and rerun the audit before allowing writes. The command refuses ambiguous or duplicate profiles, keeps existing profile IDs, and updates redundant review ownership references for verified aliases. The same canonical string key then works for both profile writers. Both writers use the Better Auth customer record for display names. If a deployment already wrote different profile-only names, reconcile those names before rollback.
+
+Live and staging replacement bookings require `SHIPPING_REBOOK_ENABLED=true`. Enable them only after all shipping API and reconciliation processes support booking references. For rollback, disable new replacements first and keep replacement-aware tracking, document downloads, cancellations, and reconciliation running while any replacement bookings are active or awaiting verification. Use the exact current booking reference when confirming a replacement is absent. The display order number and archived AWBs cannot identify a replacement.
+
+The storefront can use the previous API's priced delivery quote. A quote without a carrier rate cannot authorize checkout. When the selected method has no eligible courier, customers can choose another available payment method for the same address.
+
 A high-performance, enterprise-grade Node.js & Express REST API built with MongoDB (Mongoose) powering the Fibio wholesale e-commerce storefront and admin dashboard.
 
 ---

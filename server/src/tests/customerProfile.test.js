@@ -5,6 +5,7 @@ import app from "../app.js";
 import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import CustomerProfile from "../models/customer/customer.model.js";
+import { auditCustomerIdentity, normalizeCustomerProfileKeys } from "../scripts/auditCustomerIdentity.js";
 import DeviceToken from "../models/customer/deviceToken.model.js";
 beforeAll(async () => {
   await connectTestDB();
@@ -36,6 +37,82 @@ async function loginWithPhone(phoneNumber) {
 }
 
 describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
+  const recipient = {
+    type: "work",
+    fullName: "ज़ोया",
+    phone: "+91 87654-32100",
+    line1: "Row 4 / Flat 27, Bldg. (East) #12",
+    city: "Bengaluru",
+    state: "karnataka",
+    postalCode: "560001",
+  };
+
+  it("initializes an unnamed account only on a successful new address and preserves the verified phone", async () => {
+    const { cookies } = await loginWithPhone("+919876543210");
+    const update = (addresses) =>
+      request(app).put("/api/customers/profile").set("Cookie", cookies).send({ addresses });
+    for (const [key, value] of [
+      ["fullName", "Recipient 2"],
+      ["fullName", "' - ."],
+      ["city", "New 26723892"],
+      ["state", "geoi%$#%"],
+      ["line1", "# / (.*)"],
+      ["line1", "\tMarket Road"],
+      ["phone", "+91 87654321000"],
+      ["postalCode", "023456"],
+    ]) {
+      const invalid = await update([{ ...recipient, [key]: value }]);
+      expect(invalid.status).toBe(400);
+      expect(invalid.body.fields[key]).toBeTruthy();
+    }
+    expect((await CustomerProfile.findOne()).fullName).toBeUndefined();
+    const success = await update([recipient]);
+    expect(success.body.data).toMatchObject({
+      name: recipient.fullName,
+      phoneNumber: "+919876543210",
+      addresses: [{ state: "Karnataka", phone: "+918765432100", fullName: recipient.fullName }],
+    });
+    const [saved] = success.body.data.addresses;
+    const edited = await update([{ ...saved, fullName: "O’Neill-J.", state: "Orissa" }]);
+    expect(edited.body.data).toMatchObject({
+      name: recipient.fullName,
+      phoneNumber: "+919876543210",
+      addresses: [{ _id: saved._id, fullName: "O’Neill-J.", state: "Odisha" }],
+    });
+  });
+
+  it("protects the first profile name from competing address submissions and later recipients", async () => {
+    const { cookies } = await loginWithPhone("+919876543210");
+    const update = (body) =>
+      request(app).put("/api/customers/profile").set("Cookie", cookies).send(body);
+    const outcomes = await Promise.all([
+      update({ addresses: [recipient], addressVersion: 0 }),
+      update({ addresses: [{ ...recipient, fullName: "Second Recipient" }], addressVersion: 0 }),
+    ]);
+    expect(outcomes.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const saved = outcomes.find(({ status }) => status === 200).body.data;
+    const next = await update({
+      addresses: [...saved.addresses, { ...recipient, fullName: "Alternate Recipient" }],
+      addressVersion: saved.addressVersion,
+    });
+    expect(next.body.data.name).toBe(saved.name);
+    expect(next.body.data.addresses.at(-1).fullName).toBe("Alternate Recipient");
+  });
+
+  it("preserves a genuine historical authentication name when a delivery recipient differs", async () => {
+    const { cookies } = await loginWithPhone("+919876543210");
+    await mongoose.connection.db
+      .collection("customerUser")
+      .updateOne({ phoneNumber: "+919876543210" }, { $set: { name: "Historical Account Holder" } });
+    const response = await request(app)
+      .put("/api/customers/profile")
+      .set("Cookie", cookies)
+      .send({ addresses: [recipient] });
+    expect(response.status).toBe(200);
+    expect(response.body.data.name).toBe("Historical Account Holder");
+    expect((await CustomerProfile.findOne()).fullName).toBeUndefined();
+  });
+
   it("GET /api/customers/profile returns 401 when unauthenticated", async () => {
     const res = await request(app).get("/api/customers/profile");
     expect(res.status).toBe(401);
@@ -60,6 +137,8 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
       .set("Cookie", cookies)
       .send({
         address: {
+          fullName: "Test Recipient",
+          phone: "9876543210",
           line1: "123 Tech Park",
           city: "Bengaluru",
           state: "Karnataka",
@@ -79,13 +158,14 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
   });
 
   it("updates name, contact email, and address without changing the login email", async () => {
-    const { verifyRes, cookies } = await loginWithPhone("+919876543210");
+    const { cookies } = await loginWithPhone("+919876543210");
 
     const updatePayload = {
       name: "Adnan Shakir",
       email: "adnan@example.com",
       address: {
         fullName: "Adnan Shakir",
+        phone: "+91 98765 43210",
         line1: "123 Tech Park",
         city: "Bengaluru",
         state: "Karnataka",
@@ -118,12 +198,16 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
     const authUser = await mongoose.connection.db.collection("customerUser").findOne({
       phoneNumber: "+919876543210",
     });
-    expect(authUser.email).toBe(verifyRes.body.user.email);
+    expect(authUser.email).toMatch(/@customer\.local$/);
+    expect(authUser.name).toBe("Adnan Shakir");
   });
 
   it("rejects an existing session on customer routes after the profile is deactivated", async () => {
     const { verifyRes, cookies } = await loginWithPhone("+919876543210");
-    await CustomerProfile.create({ authUserId: verifyRes.body.user.id, isActive: false });
+    await CustomerProfile.updateOne(
+      { authUserId: verifyRes.body.user.id },
+      { $set: { isActive: false } }
+    );
 
     const res = await request(app).get("/api/customers/profile").set("Cookie", cookies);
     expect(res.status).toBe(403);
@@ -156,13 +240,15 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
 
     expect(updateRes.status).toBe(400);
     expect(updateRes.body.success).toBe(false);
-    expect(updateRes.body.message).toContain("Please enter a valid email address");
+    expect(updateRes.body.message).toContain("Invalid email address");
   });
 
   it("PUT /api/customers/profile replaces and deletes addresses without a version", async () => {
     const { cookies } = await loginWithPhone("+919876543210");
     const address = {
       label: "Office",
+      fullName: "Test Recipient",
+      phone: "9876543210",
       line1: "123 Tech Park",
       city: "Bengaluru",
       state: "Karnataka",
@@ -217,6 +303,131 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
       .send({ addresses: [null] });
 
     expect(res.status).toBe(400);
-    expect(res.body.message).toContain("Each address must be an object");
+    expect(res.body.code).toBe("PROFILE_VALIDATION");
+  });
+  it("initializes one profile across concurrent reads and preserves it at returning login", async () => {
+    const first = await loginWithPhone("+919876543210");
+    const authUserId = first.verifyRes.body.user.id;
+    expect(first.verifyRes.body.user).toMatchObject({
+      name: "",
+      email: "",
+      phoneNumberVerified: true,
+    });
+    expect(await CustomerProfile.countDocuments({ authUserId })).toBe(1);
+    // Exercise lazy initialization for an older authentication identity.
+    await CustomerProfile.deleteOne({ authUserId });
+    const paths = ["/api/customers/profile", "/api/v1/customers/auth/get-session"];
+    const requests = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        request(app)
+          .get(paths[index % paths.length])
+          .set("Cookie", first.cookies)
+      )
+    );
+    expect(requests.every(({ status }) => status === 200)).toBe(true);
+    const [profile] = await CustomerProfile.find({ authUserId });
+    expect(await CustomerProfile.countDocuments({ authUserId })).toBe(1);
+    const returning = await loginWithPhone("+919876543210");
+    expect(returning.verifyRes.body.user.profileId).toBe(String(profile._id));
+  });
+
+  it("keeps alternate recipients separate and rejects invalid or foreign addresses", async () => {
+    const first = await loginWithPhone("+919876543210");
+    const second = await loginWithPhone("+919876543211");
+    const update = (cookies, body) =>
+      request(app).put("/api/customers/profile").set("Cookie", cookies).send(body);
+    const address = {
+      type: "work",
+      fullName: "ज़ोया सेन",
+      phone: "+91 87654-32100",
+      line1: "Suite #2 / West",
+      city: "New Delhi",
+      state: "Delhi",
+      postalCode: "888888",
+    };
+    const saved = await update(first.cookies, {
+      name: "Test Holder",
+      addresses: [address],
+      addressVersion: 0,
+    });
+    expect(saved.status).toBe(200);
+    const result = saved.body.data;
+    expect(result).toMatchObject({
+      name: "Test Holder",
+      phoneNumber: "+919876543210",
+      addressVersion: 1,
+    });
+    expect(result.addresses[0]).toMatchObject({
+      type: "work",
+      label: "Work",
+      fullName: address.fullName,
+      phone: "+918765432100",
+    });
+
+    const uppercase = { ...result.addresses[0], _id: result.addresses[0]._id.toUpperCase() };
+    expect((await update(second.cookies, { addresses: [uppercase] })).status).toBe(400);
+    const own = await update(first.cookies, { addresses: [uppercase], addressVersion: result.addressVersion });
+    expect(own.status).toBe(200);
+    expect(own.body.data.addresses[0]._id).toBe(result.addresses[0]._id);
+    expect((await update(first.cookies, { addresses: [], addressVersion: 0 })).status).toBe(409);
+    for (const [field, value] of [
+      ["phone", "98765432100"],
+      ["phone", "987654321x"],
+      ["phone", "98765#43210"],
+      ["postalCode", "1234567"],
+      ["postalCode", "012345"],
+      ["postalCode", "1.2345"],
+      ["fullName", "   "],
+      ["line1", ""],
+      ["type", "warehouse"],
+    ]) {
+      const response = await update(second.cookies, {
+        addresses: [{ ...address, [field]: value }],
+      });
+      expect(response.status).toBe(400);
+      expect(response.body.fields).toHaveProperty(field);
+    }
+  });
+
+  it("normalizes unambiguous profile keys in place and refuses profiles with duplicate auth aliases", async () => {
+    const db = mongoose.connection.db;
+    const userId = new mongoose.Types.ObjectId();
+    const profileId = new mongoose.Types.ObjectId();
+    const canonical = "customer-alias-fixture";
+    await db.collection("customerUser").insertOne({ _id: userId, id: canonical });
+    await CustomerProfile.collection.insertOne({ _id: profileId, authUserId: userId, addresses: [] });
+    const duplicate = await CustomerProfile.collection.insertOne({ authUserId: canonical });
+    expect((await auditCustomerIdentity(db)).duplicateProfileGroups).toBe(1);
+    const client = mongoose.connection.getClient();
+    await expect(normalizeCustomerProfileKeys(db, client)).rejects.toThrow("duplicate");
+    await CustomerProfile.collection.deleteOne({ _id: duplicate.insertedId });
+    await db.collection("reviews").insertOne({ customer: profileId, customerAuthUserId: String(userId) });
+    await expect(normalizeCustomerProfileKeys(db, client)).resolves.toMatchObject({ normalizedProfiles: 1 });
+    expect(await CustomerProfile.collection.findOne({ _id: profileId })).toMatchObject({ authUserId: canonical });
+    expect(await db.collection("reviews").findOne({ customer: profileId })).toMatchObject({ customerAuthUserId: canonical });
+    await expect(normalizeCustomerProfileKeys(db, client)).resolves.toMatchObject({ normalizedProfiles: 0 });
+  });
+
+  it("reuses a profile with a BSON ObjectId authentication reference and reports ambiguous profiles", async () => {
+    const { verifyRes, cookies } = await loginWithPhone("+919876543210");
+    const authUserId = verifyRes.body.user.id;
+    const profileId = new mongoose.Types.ObjectId(verifyRes.body.user.profileId);
+    await CustomerProfile.collection.updateOne(
+      { _id: profileId },
+      {
+        $set: { authUserId: new mongoose.Types.ObjectId(authUserId) },
+      }
+    );
+    const load = () => request(app).get("/api/customers/profile").set("Cookie", cookies);
+    expect((await load()).body.data.profileId).toBe(String(profileId));
+    await CustomerProfile.create({ authUserId });
+    const report = await auditCustomerIdentity(mongoose.connection.db, Buffer.from("fixture-salt"));
+    expect(report).toMatchObject({
+      duplicateProfileGroups: 1,
+      bsonObjectIdProfileReferences: 1,
+      uniqueProfileIdentityIndex: true,
+    });
+    expect(JSON.stringify(report)).not.toContain(authUserId);
+    expect((await load()).status).toBe(409);
   });
 });

@@ -172,6 +172,7 @@ export async function finalizeCancellation(orderId, userId) {
       order.stockRestored = true;
     }
     order.orderStatus = "cancelled";
+    order.shippingCancellationRequested = undefined;
     order.fulfillmentRecoveryNeeded = false;
     if (!cod) {
       order.payment.status = "refunded";
@@ -220,7 +221,13 @@ export async function cancelOrder(orderId, userId, customer) {
     throw new ApiError(409, "Order is past cancellation or its booking requires reconciliation");
   if (!canRequestOrderCancellation(current, existing))
     throw new ApiError(409, "Only confirmed orders before pickup can be cancelled");
-  if (current.shippingBookingActive || (existing && beforePickup(existing.status))) {
+  // Hold rebooking while a full-order cancellation awaits the carrier or refund.
+  await Order.updateOne(
+    { _id: orderId, orderStatus: { $in: ["placed", "packed"] } },
+    { $set: { shippingCancellationRequested: true } }
+  );
+  const activeShipment = await Shipment.findById(orderId);
+  if (activeShipment && !["failed", "cancelled"].includes(activeShipment.status)) {
     const shipment = await cancelShipment(orderId);
     if (shipment.status !== "cancelled")
       throw new ApiError(409, "Shipment cancellation pending. Retry after carrier confirmation");
