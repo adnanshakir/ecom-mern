@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import ApiError from "../../utils/apiError.js";
 import { config } from "../../config/config.js";
+import { mockRemittances, mockRemittanceDetails } from "./mockRemittance.js";
 
 const pickup = {
   id: "mock-pickup",
@@ -19,6 +20,8 @@ export function simulateFault(fault) {
 }
 
 export const mockProvider = {
+  getRemittances: mockRemittances,
+  getRemittanceDetails: mockRemittanceDetails,
   async checkServiceability(pincode) {
     const prepaid = pincode !== "999999";
     return {
@@ -70,7 +73,15 @@ export const mockProvider = {
   },
   async cancelShipment(shipment) {
     simulateFault(shipment.mockFault);
-    return { confirmed: true };
+    return { confirmed: shipment.mockCancelOutcome !== "pending" };
+  },
+  async requestReattempt(shipment) {
+    simulateFault(shipment.mockNdrFault);
+    return { accepted: true, acknowledgement: "Mock reattempt accepted" };
+  },
+  async requestRto(shipment) {
+    simulateFault(shipment.mockNdrFault);
+    return { accepted: true, acknowledgement: "Mock return accepted" };
   },
   async getDetails(s, order) {
     simulateFault(s.mockFault);

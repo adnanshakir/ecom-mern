@@ -12,9 +12,14 @@ import InventoryMovement from "../models/admin/inventoryMovement.model.js";
 import CustomerProfile from "../models/customer/customer.model.js";
 import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
+import Ndr from "../models/ndr.model.js";
+import Remittance, { RemittanceAudit, RemittanceDay } from "../models/remittance.model.js";
+import { indiaDateTime } from "../utils/shippingDates.js";
 import { mockProvider } from "../providers/shipping/mock.js";
+import { mockRemittanceDetails, mockRemittances } from "../providers/shipping/mockRemittance.js";
+import { syncDueRemittances } from "../services/remittance.js";
 import { reconcileShipmentCancellation, trackShipment } from "../services/shipping.js";
-import { syncDueShipments } from "../services/shippingScheduler.js";
+import { syncDueCancellations, syncDueShipments } from "../services/shippingScheduler.js";
 import Cart from "../models/customer/cart.model.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import { cleanupLegacyOrderIndexes } from "../config/db.js";
@@ -109,7 +114,7 @@ beforeEach(async () => {
         ],
       },
     },
-    { returnDocument: "after" }
+    { returnDocument: "after" },
   );
   addressId = customerProfile.addresses[0]._id.toString();
 
@@ -262,13 +267,13 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
               crypto
                 .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET)
                 .update(delayedFailure)
-                .digest("hex")
+                .digest("hex"),
             )
             .send(delayedFailure)
-        ).status
+        ).status,
       ).toBe(204);
       expect(await mongoose.connection.collection("paymentWebhookReceipts").countDocuments()).toBe(
-        2
+        2,
       );
       const completed = await Order.findById(order.body.data.orderId);
       expect(completed.payment.status).toBe("paid");
@@ -348,7 +353,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
       createCalls += 1;
       if (createCalls === 1) {
         const dupErr = new Error(
-          "E11000 duplicate key error collection: orders index: orderNumber_1"
+          "E11000 duplicate key error collection: orders index: orderNumber_1",
         );
         dupErr.code = 11000;
         dupErr.keyPattern = { orderNumber: 1 };
@@ -387,7 +392,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
 
     await CustomerProfile.updateOne(
       { _id: customerProfile._id, "addresses._id": addressId },
-      { $set: { "addresses.$.fullName": "Adnan Buyer" } }
+      { $set: { "addresses.$.fullName": "Adnan Buyer" } },
     );
 
     let callNum = 0;
@@ -627,7 +632,11 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
     expect((await ProductVariant.findById(variantB._id)).stock).toBe(0);
     const ledger = await InventoryMovement.find({ order: orderInDb._id }).sort("previousStock");
     expect(
-      ledger.map(({ type, previousStock, newStock }) => ({ type, previousStock, newStock }))
+      ledger.map(({ type, previousStock, newStock }) => ({
+        type,
+        previousStock,
+        newStock,
+      })),
     ).toEqual([
       { type: "sale", previousStock: 2, newStock: 0 },
       { type: "sale", previousStock: 10, newStock: 8 },
@@ -783,7 +792,7 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     await ProductVariant.updateOne({ _id: variantA._id }, { $set: { stock: 8 } });
     await ProductVariant.updateOne(
       { _id: variantB._id },
-      { $set: { stock: variantBStockAfterSale } }
+      { $set: { stock: variantBStockAfterSale } },
     );
 
     const doc = await Order.create({
@@ -843,6 +852,166 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
       currency: "INR",
     });
 
+  it("reviews prepaid returns after physical receipt and refunds once without cancelling the order", async () => {
+    const order = await seedPaidOrder();
+    const shipping = (method, path) => {
+      const endpoint = request(app)[method]("/api/shipping/" + path);
+      return endpoint.set("Authorization", "Bearer " + adminToken);
+    };
+    const refund = () => shipping("post", order.id + "/rto/refund").send({ confirmed: true });
+    expect((await shipping("post", "create").send({ orderId: order.id })).status).toBe(201);
+    for (const status of [
+      "pickup_scheduled",
+      "picked_up",
+      "rto_initiated",
+      "rto_in_transit",
+      "rto_delivered",
+    ])
+      expect((await shipping("patch", `mock/${order.id}/status`).send({ status })).status).toBe(
+        200,
+      );
+    const paymentId = order.payment.razorpayPaymentId;
+    const base = "https://api.razorpay.com/v1/payments/" + paymentId;
+    let submits = 0;
+    global.fetch = jest.fn(async (url) => {
+      if (url === base) return capturedPayment(order);
+      if (url === base + "/refund") {
+        submits++;
+        return Response.json({
+          id: "rfnd_rto_fixture",
+          payment_id: paymentId,
+          amount: 370000,
+          status: "processed",
+        });
+      }
+      throw new Error("Unexpected gateway request");
+    });
+    expect((await refund()).status).toBe(409);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect(
+      (
+        await shipping("post", order.id + "/rto/receive").send({
+          confirmed: true,
+          items: [0, 1].map((index) => ({
+            index,
+            received: 2,
+            restockable: 2,
+            damaged: 0,
+            missing: 0,
+          })),
+        })
+      ).status,
+    ).toBe(200);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect((await refund()).body.data).toEqual({ status: "processed" });
+    expect((await refund()).body.data).toEqual({ status: "processed" });
+    expect(submits).toBe(1);
+    expect(await Order.findById(order.id)).toMatchObject({
+      orderStatus: "shipped",
+      stockRestored: true,
+      payment: { refundStatus: "processed", status: "refunded" },
+    });
+  });
+
+  it("returns the persisted refund status when another writer finishes the return refund claim", async () => {
+    const order = await seedPaidOrder();
+    await Shipment.create({
+      _id: order.id,
+      mode: "mock",
+      provider: "mock",
+      status: "return_received",
+      returnReceipt: { at: new Date() },
+    });
+    const paymentId = order.payment.razorpayPaymentId;
+    const base = "https://api.razorpay.com/v1/payments/" + paymentId;
+    global.fetch = jest.fn(async (url) => {
+      if (url === base) return capturedPayment(order);
+      if (url !== base + "/refund") throw new Error("Unexpected gateway request");
+      await Order.updateOne(
+        { _id: order.id },
+        {
+          $set: {
+            "payment.refundStatus": "processed",
+            "payment.status": "refunded",
+            "payment.refundClaimedAt": null,
+            "payment.refundId": "rfnd_claim_race",
+          },
+        },
+      );
+      return Response.json({
+        id: "rfnd_claim_race",
+        payment_id: paymentId,
+        amount: 370000,
+        status: "pending",
+      });
+    });
+    const result = await request(app)
+      .post("/api/shipping/" + order.id + "/rto/refund")
+      .set("Authorization", "Bearer " + adminToken)
+      .send({ confirmed: true });
+    expect(result.body.data).toEqual({ status: "processed" });
+    expect((await Order.findById(order.id)).payment.status).toBe("refunded");
+  });
+
+  it("resumes a confirmed prepaid cancellation with a restarted worker without issuing a second refund", async () => {
+    const order = await seedPaidOrder();
+    await Order.updateOne({ _id: order._id }, { $set: { shippingMode: "mock" } });
+    const shipping = (method, path) => {
+      const endpoint = request(app)[method]("/api/shipping/" + path);
+      return endpoint.set("Authorization", "Bearer " + adminToken);
+    };
+    expect((await shipping("post", "create").send({ orderId: order.id })).status).toBe(201);
+    expect(
+      (
+        await shipping("patch", `mock/${order.id}/status`).send({
+          cancelOutcome: "pending",
+        })
+      ).status,
+    ).toBe(200);
+    const cancel = () =>
+      request(app)
+        .post("/api/orders/" + order.id + "/cancel")
+        .set("Authorization", "Bearer " + adminToken);
+    expect((await cancel()).status).toBe(409);
+    const paymentId = order.payment.razorpayPaymentId;
+    const base = "https://api.razorpay.com/v1/payments/" + paymentId;
+    const refund = {
+      id: "rfnd_cancel_fixture",
+      payment_id: paymentId,
+      amount: 370000,
+      status: "pending",
+    };
+    let submits = 0;
+    global.fetch = jest.fn(async (url) => {
+      if (url === base) return capturedPayment(order);
+      if (url === base + "/refunds") return Response.json({ items: [refund] });
+      if (url === base + "/refund") {
+        submits++;
+        return Response.json(refund);
+      }
+      throw new Error("Unexpected gateway request");
+    });
+    expect(
+      (
+        await shipping("patch", `mock/${order.id}/status`).send({
+          status: "cancelled",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await Order.findById(order.id)).payment.status).toBe("refund_pending");
+    expect((await ProductVariant.findById(variantA.id)).stock).toBe(8);
+    refund.status = "processed";
+    await Promise.all([syncDueCancellations(), syncDueCancellations()]);
+    expect((await Order.findById(order.id)).orderStatus).toBe("cancelled");
+    expect(
+      await InventoryMovement.countDocuments({
+        order: order.id,
+        type: "return",
+      }),
+    ).toBe(2);
+    expect(submits).toBe(1);
+  });
+
   it("replays an early refund webhook and finishes stock restoration once", async () => {
     const order = await seedPaidOrder();
     const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
@@ -863,13 +1032,18 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
           crypto
             .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET)
             .update(payload)
-            .digest("hex")
+            .digest("hex"),
         )
         .send(payload);
     try {
       await Order.updateOne(
         { _id: order._id },
-        { $set: { "payment.refundStatus": "pending", "payment.status": "refund_pending" } }
+        {
+          $set: {
+            "payment.refundStatus": "pending",
+            "payment.status": "refund_pending",
+          },
+        },
       );
       expect((await post()).status).toBe(503);
       await Order.updateOne({ _id: order._id }, { $set: { "payment.refundId": entity.id } });
@@ -885,23 +1059,80 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
       else process.env.RAZORPAY_WEBHOOK_SECRET = secret;
     }
   });
+  it("clears stale fulfillment recovery on a processed return refund replay without cancelling the order", async () => {
+    const order = await seedPaidOrder();
+    const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+    process.env.RAZORPAY_WEBHOOK_SECRET = "fixture-refund-secret";
+    const entity = {
+      id: "rfnd_return_fixture",
+      payment_id: order.payment.razorpayPaymentId,
+      amount: Math.round(order.total * 100),
+      status: "processed",
+    };
+    const payload = JSON.stringify({
+      event: "refund.processed",
+      payload: { refund: { entity } },
+    });
+    const signature = crypto
+      .createHmac("sha256", process.env.RAZORPAY_WEBHOOK_SECRET)
+      .update(payload)
+      .digest("hex");
+    const replay = () =>
+      request(app)
+        .post("/api/webhooks/razorpay")
+        .set("Content-Type", "application/json")
+        .set("X-Razorpay-Signature", signature)
+        .send(payload);
+    try {
+      await Order.updateOne(
+        { _id: order.id },
+        {
+          $set: {
+            orderStatus: "shipped",
+            returnRefundApprovedAt: new Date(),
+            fulfillmentRecoveryNeeded: true,
+            "payment.refundId": entity.id,
+            "payment.refundStatus": "processed",
+            "payment.status": "refunded",
+          },
+        },
+      );
+      for (const response of await Promise.all([replay(), replay()]))
+        expect(response.status).toBe(204);
+      expect(await Order.findById(order.id)).toMatchObject({
+        orderStatus: "shipped",
+        fulfillmentRecoveryNeeded: false,
+        stockRestored: false,
+      });
+      expect(
+        await InventoryMovement.countDocuments({
+          order: order.id,
+          type: "return",
+        }),
+      ).toBe(0);
+    } finally {
+      if (secret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
+      else process.env.RAZORPAY_WEBHOOK_SECRET = secret;
+    }
+  });
+
   it("restricts PATCH status and seen mutations to admin/super_admin while allowing staff reads", async () => {
     const order = await seedPaidOrder();
 
     // Staff CAN read stats, list, detail
     expect(
       (await request(app).get("/api/orders/stats").set("Authorization", `Bearer ${staffToken}`))
-        .status
+        .status,
     ).toBe(200);
     expect(
-      (await request(app).get("/api/orders").set("Authorization", `Bearer ${staffToken}`)).status
+      (await request(app).get("/api/orders").set("Authorization", `Bearer ${staffToken}`)).status,
     ).toBe(200);
     expect(
       (
         await request(app)
           .get(`/api/orders/${order._id}`)
           .set("Authorization", `Bearer ${staffToken}`)
-      ).status
+      ).status,
     ).toBe(200);
 
     // Staff CANNOT mutate status or seen
@@ -1212,7 +1443,12 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     // Fresh pending claim must reject concurrent cancel with 409
     await Order.updateOne(
       { _id: order._id },
-      { $set: { "payment.refundStatus": "pending", "payment.refundClaimedAt": new Date() } }
+      {
+        $set: {
+          "payment.refundStatus": "pending",
+          "payment.refundClaimedAt": new Date(),
+        },
+      },
     );
     const freshRes = await request(app)
       .patch(`/api/orders/${order._id}/status`)
@@ -1230,7 +1466,11 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     // Expire lease and mock Razorpay returning an existing processed refund
     await Order.updateOne(
       { _id: order._id },
-      { $set: { "payment.refundClaimedAt": new Date(Date.now() - 10 * 60 * 1000) } }
+      {
+        $set: {
+          "payment.refundClaimedAt": new Date(Date.now() - 10 * 60 * 1000),
+        },
+      },
     );
 
     let refundCreateCalls = 0;
@@ -1371,7 +1611,7 @@ describe("Shipping and COD checkout", () => {
   async function checkout() {
     await CustomerProfile.updateOne(
       { "addresses._id": addressId },
-      { $set: { "addresses.$.fullName": "Test Recipient" } }
+      { $set: { "addresses.$.fullName": "Test Recipient" } },
     );
     const r = await request(app)
       .post("/api/customers/payments/orders")
@@ -1380,10 +1620,465 @@ describe("Shipping and COD checkout", () => {
     expect(r.status).toBe(201);
     return r.body.data.orderId;
   }
+  async function booked() {
+    const id = await checkout();
+    expect((await admin("post", "create").send({ orderId: id })).status).toBe(201);
+    return id;
+  }
+  const mockStatus = (id, status, extra = {}) =>
+    admin("patch", `mock/${id}/status`).send({ status, ...extra });
+  async function reachDelivery(id) {
+    for (const status of ["pickup_scheduled", "picked_up", "in_transit", "out_for_delivery"])
+      expect((await mockStatus(id, status)).status).toBe(200);
+  }
+  const attemptFor = async (id) => String((await Shipment.findById(id)).activeNdr);
+  const reattempt = (attemptId = String(new mongoose.Types.ObjectId())) => ({
+    attemptId,
+    reattemptDate: indiaDateTime(new Date(Date.now() + 86400_000)).slice(0, 10),
+    reattemptTime: "15:00:00",
+    phone: "+919876500111",
+    address: "42 Market Road, Mumbai 400001",
+    addressType: "home",
+  });
+  const rto = { confirmed: true, reason: "Customer refused delivery" };
+
+  it("deduplicates repeated failed scans, approves a single reattempt and follows tracking to delivery", async () => {
+    const id = await booked();
+    await reachDelivery(id);
+    const original = await Order.findById(id).lean();
+    const at = new Date(Date.now() + 1000).toISOString();
+    const event = {
+      status: "delivery_failed",
+      providerStatus: "Undelivered",
+      at,
+      reason: "Incorrect address",
+      attempt: 1,
+    };
+    const carrier = jest.spyOn(mockProvider, "trackShipment").mockResolvedValue({
+      status: "delivery_failed",
+      providerStatus: "Undelivered",
+      history: [event, event],
+    });
+    const path = id + "/ndr/reattempt";
+    expect(
+      (
+        await request(app)
+          .post("/api/shipping/" + path)
+          .send(reattempt())
+      ).status,
+    ).toBe(401);
+    expect((await admin("post", path).send(reattempt())).status).toBe(409);
+    await trackShipment(id);
+    await trackShipment(id);
+    expect(await Ndr.countDocuments({ order: id })).toBe(1);
+    const attemptId = await attemptFor(id);
+    for (const invalid of [
+      { phone: "02012345678" },
+      { address: " " },
+      { reattemptDate: "2000-01-01" },
+    ])
+      expect(
+        (
+          await admin("post", path).send({
+            ...reattempt(attemptId),
+            ...invalid,
+          })
+        ).status,
+      ).toBe(400);
+    const action = jest.spyOn(mockProvider, "requestReattempt");
+    const results = await Promise.all([
+      admin("post", path).send(reattempt(attemptId)),
+      admin("post", path).send(reattempt(attemptId)),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    expect(action).toHaveBeenCalledTimes(1);
+    expect(await Shipment.findById(id)).toMatchObject({
+      status: "delivery_failed",
+      resolutionStatus: "reattempt_accepted",
+    });
+    expect((await admin("post", id + "/ndr/rto").send({ ...rto, attemptId })).status).toBe(409);
+    expect((await Order.findById(id).lean()).shippingAddress).toEqual(original.shippingAddress);
+    const again = {
+      status: "out_for_delivery",
+      at: new Date(Date.parse(at) + 1000).toISOString(),
+    };
+    const done = {
+      status: "delivered",
+      at: new Date(Date.parse(at) + 2000).toISOString(),
+    };
+    carrier.mockResolvedValue({
+      status: "delivered",
+      history: [done, again, event],
+    });
+    expect(await trackShipment(id)).toMatchObject({ status: "delivered" });
+    expect(await Ndr.findOne({ order: id })).toMatchObject({
+      status: "resolved",
+    });
+  });
+
+  it("keeps timed-out actions for review and records a second attempt before RTO", async () => {
+    const id = await booked();
+    await reachDelivery(id);
+    expect(
+      (
+        await mockStatus(id, "delivery_failed", {
+          reason: "Customer unavailable",
+          ndrFault: "timeout",
+        })
+      ).status,
+    ).toBe(200);
+    const firstAttempt = await attemptFor(id);
+    expect((await admin("post", id + "/ndr/reattempt").send(reattempt(firstAttempt))).status).toBe(
+      504,
+    );
+    expect((await admin("post", id + "/ndr/reattempt").send(reattempt(firstAttempt))).status).toBe(
+      409,
+    );
+    expect((await admin("get", "ndr?status=review")).body.data.records).toHaveLength(1);
+    expect((await mockStatus(id, "out_for_delivery", { ndrFault: null })).status).toBe(200);
+    expect(
+      (
+        await mockStatus(id, "delivery_failed", {
+          reason: "Customer refused delivery",
+        })
+      ).status,
+    ).toBe(200);
+    expect(await Ndr.countDocuments({ order: id })).toBe(2);
+    const attemptId = await attemptFor(id);
+    const returnCall = jest.spyOn(mockProvider, "requestRto");
+    expect(
+      (
+        await admin("post", id + "/ndr/rto").send({
+          ...rto,
+          attemptId: firstAttempt,
+        })
+      ).status,
+    ).toBe(409);
+    expect(returnCall).not.toHaveBeenCalled();
+    expect(
+      (
+        await admin("post", id + "/ndr/rto").send({
+          ...rto,
+          attemptId,
+          confirmed: false,
+        })
+      ).status,
+    ).toBe(400);
+    expect((await admin("post", id + "/ndr/rto").send({ ...rto, attemptId })).status).toBe(200);
+    expect((await Shipment.findById(id)).status).toBe("delivery_failed");
+    expect((await admin("post", id + "/ndr/reattempt").send(reattempt(attemptId))).status).toBe(
+      409,
+    );
+    for (const status of ["rto_initiated", "rto_in_transit", "rto_delivered"]) {
+      expect((await mockStatus(id, status)).status).toBe(200);
+      expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(0);
+    }
+    const body = {
+      confirmed: true,
+      items: [
+        { index: 0, received: 2, restockable: 1, damaged: 1, missing: 0 },
+        { index: 1, received: 0, restockable: 0, damaged: 0, missing: 2 },
+      ],
+    };
+    const receipt = () => admin("post", id + "/rto/receive").send(body);
+    for (const response of await Promise.all([receipt(), receipt()]))
+      expect(response.status).toBe(200);
+    expect((await receipt()).status).toBe(200);
+    expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(1);
+    expect((await ProductVariant.findById(variantA.id)).stock).toBe(9);
+    expect((await Order.findById(id)).payment).toMatchObject({
+      status: "pending",
+      refundStatus: "none",
+    });
+    expect((await admin("post", id + "/rto/refund").send({ confirmed: true })).status).toBe(409);
+    const customer = await request(app)
+      .get("/api/customers/payments/orders/" + id)
+      .set("Cookie", customerCookies);
+    expect(customer.body.data).toMatchObject({
+      shipmentStatus: "return_received",
+      codPaymentDue: false,
+    });
+    expect(JSON.stringify(customer.body)).not.toContain("Customer refused delivery");
+  });
+
+  it("records an exact settled NDR claim and reopens the attempt without another carrier request", async () => {
+    const id = await booked();
+    await reachDelivery(id);
+    await mockStatus(id, "delivery_failed", { ndrFault: "timeout" });
+    const attemptId = await attemptFor(id);
+    const carrier = jest.spyOn(mockProvider, "requestReattempt");
+    const submit = () => admin("post", id + "/ndr/reattempt").send(reattempt(attemptId));
+    expect((await submit()).status).toBe(504);
+    const { action } = await Ndr.findById(attemptId);
+    const reconcile = (fields) =>
+      admin("post", id + "/ndr/reconcile").send({
+        attemptId,
+        claimId: action.claimId,
+        requestedAt: action.requestedAt,
+        outcome: "not_applied",
+        note: "Carrier confirmed no action in case 42",
+        ...fields,
+      });
+    expect((await reconcile()).status).toBe(409);
+    const requestedAt = new Date(Date.now() - 10 * 60_000);
+    await Ndr.updateOne({ _id: attemptId }, { $set: { "action.requestedAt": requestedAt } });
+    expect((await reconcile()).status).toBe(409);
+    expect((await reconcile({ requestedAt })).status).toBe(200);
+    expect((await reconcile({ requestedAt })).status).toBe(409);
+    expect(carrier).toHaveBeenCalledTimes(1);
+    expect(await Ndr.findById(attemptId).lean()).toMatchObject({
+      status: "open",
+      action: {
+        outcome: "not_applied",
+        verification: { note: "Carrier confirmed no action in case 42" },
+      },
+    });
+    await admin("patch", "mock/" + id + "/status").send({ ndrFault: null });
+    expect((await submit()).status).toBe(200);
+    expect((await Ndr.findById(attemptId)).priorActions).toHaveLength(1);
+    expect(carrier).toHaveBeenCalledTimes(2);
+  });
+
+  it("reconciles remittance details without equating delivery, settlement and collection", async () => {
+    const id = await booked();
+    await reachDelivery(id);
+    await mockStatus(id, "delivered");
+    const date = indiaDateTime().slice(0, 10);
+    const sync = () => admin("post", "remittances/sync").send({ date });
+    const details = () => admin("get", "remittances/details?date=" + date);
+    expect((await admin("get", "remittances/pending")).body.data.records).toHaveLength(1);
+    expect(
+      (
+        await request(app)
+          .post("/api/shipping/remittances/sync")
+          .set("Authorization", "Bearer " + staffToken)
+          .send({ date })
+      ).status,
+    ).toBe(403);
+    expect((await sync()).status).toBe(200);
+    expect((await details()).body.data.records).toEqual([]);
+    expect(
+      (
+        await admin("patch", `mock/${id}/status`).send({
+          collection: "collected",
+        })
+      ).status,
+    ).toBe(200);
+    expect((await sync()).status).toBe(200);
+    expect((await details()).body.data.records[0].reconciliation.status).toBe("reconciled");
+    const auditCount = await RemittanceAudit.countDocuments();
+    expect((await sync()).status).toBe(200);
+    expect(await RemittanceAudit.countDocuments()).toBe(auditCount);
+    for (const [scenario, issue] of [
+      ["deductions", null],
+      ["mismatch", "reported_amount_differs_from_expected_cod"],
+      ["partial", "reported_amount_differs_from_expected_cod"],
+      ["duplicate", "duplicate_awb_entry"],
+      ["wrong_reference", "order_reference_mismatch"],
+      ["unknown", "unknown_awb"],
+      ["multiple", "multiple_summaries"],
+    ]) {
+      expect((await admin("patch", "mock/remittances").send({ date, scenario })).status).toBe(200);
+      expect((await sync()).status).toBe(200);
+      const records = (await details()).body.data.records;
+      const issues = records.flatMap((row) => row.reconciliation.issues);
+      if (issue) expect(issues).toContain(issue);
+      else expect(issues).toEqual([]);
+    }
+    expect((await admin("get", "remittances?date=" + date)).body.data.records).toHaveLength(2);
+    const setScenario = (scenario) => admin("patch", "mock/remittances").send({ date, scenario });
+    await setScenario("mismatch");
+    await sync();
+    const stale = (await details()).body.data.records[0];
+    await setScenario("partial");
+    await sync();
+    const current = (await details()).body.data.records[0];
+    expect(current._id).toBe(stale._id);
+    expect(current.evidenceVersion).not.toBe(stale.evidenceVersion);
+    const review = (row) =>
+      admin("post", "remittances/review").send({
+        id: row._id,
+        evidenceVersion: row.evidenceVersion,
+        note: "Checked with carrier",
+      });
+    expect((await review(stale)).status).toBe(409);
+    expect((await details()).body.data.records[0].reconciliation.review).toBeUndefined();
+    expect((await review(current)).status).toBe(200);
+    await setScenario("matching");
+    await sync();
+    expect((await details()).body.data.records[0].reconciliation.status).toBe("reconciled");
+    expect((await admin("get", "remittances?date=" + date)).body.data.records).toHaveLength(1);
+    expect(
+      await Remittance.countDocuments({
+        date,
+        type: "summary",
+        superseded: true,
+      }),
+    ).toBe(1);
+    expect(
+      await RemittanceAudit.exists({
+        record: current._id,
+        "previous.reconciliation.review.note": "Checked with carrier",
+      }),
+    ).toBeTruthy();
+    await setScenario("missing");
+    await sync();
+    expect((await details()).body.data.records).toEqual([]);
+    expect(
+      await Remittance.countDocuments({
+        date,
+        type: "detail",
+        superseded: true,
+      }),
+    ).toBe(2);
+    expect((await admin("get", "remittances/pending")).body.data.records).toHaveLength(1);
+    await Remittance.create({
+      mode: "production",
+      provider: "ithink",
+      date,
+      type: "summary",
+      key: "PROD",
+    });
+    expect(
+      (await admin("get", "remittances?date=" + date)).body.data.records.every(
+        (row) => row.mode === "mock",
+      ),
+    ).toBe(true);
+  });
+
+  it("paginates mock remittances within the requested India calendar date", async () => {
+    const id = await booked();
+    const order = await Order.findById(id).lean();
+    const date = "2026-12-15";
+    const collectedAtMidnight = new Date("2026-12-14T18:30:00.000Z");
+    const fixtures = Array.from({ length: 104 }, (_, index) => {
+      const _id = new mongoose.Types.ObjectId();
+      return {
+        order: { ...order, _id, orderNumber: "COD-DATE-" + index },
+        shipment: {
+          _id,
+          mode: "mock",
+          provider: "mock",
+          status: "delivered",
+          awb: "DATE-" + index,
+          codCollection:
+            index < 51
+              ? { status: "collected", remittanceDate: "2026-12-14" }
+              : { status: "collected", at: collectedAtMidnight },
+        },
+      };
+    });
+    fixtures.at(-1).shipment.codCollection.at = new Date("2026-12-15T18:30:00.000Z");
+    fixtures.at(-2).shipment.codCollection = {
+      status: "collected",
+      remittanceDate: date,
+    };
+    await Order.insertMany(fixtures.map((entry) => entry.order));
+    await Shipment.insertMany(fixtures.map((entry) => entry.shipment));
+    const details = await mockRemittanceDetails(date);
+    expect(details).toHaveLength(52);
+    expect(details[0].awb).toBe("DATE-51");
+    expect(details.at(-1).awb).toBe("DATE-102");
+    expect(await mockRemittances(date)).toMatchObject([
+      { codGeneratedPaise: 52 * order.totalPaise },
+    ]);
+  });
+
+  it("keeps fetching an older settlement with only a partial set of detail rows", async () => {
+    const id = await booked();
+    await reachDelivery(id);
+    await mockStatus(id, "delivered");
+    const shipment = await Shipment.findById(id).lean();
+    const date = indiaDateTime(new Date(Date.now() - 3 * 86400_000)).slice(0, 10);
+    const amountPaise = (await Order.findById(id)).totalPaise;
+    await Shipment.updateOne(
+      { _id: id },
+      { $set: { codCollection: { status: "collected", amountPaise } } },
+    );
+    const summary = jest.spyOn(mockProvider, "getRemittances").mockResolvedValue([
+      {
+        remittanceId: "partial-settlement",
+        codGeneratedPaise: amountPaise * 2,
+      },
+    ]);
+    jest.spyOn(mockProvider, "getRemittanceDetails").mockResolvedValue([
+      {
+        awb: shipment.awb,
+        orderReference: shipment.bookingReference,
+        amountPaise,
+      },
+    ]);
+    expect((await admin("post", "remittances/sync").send({ date })).status).toBe(200);
+    const detail = await Remittance.findOne({ date, type: "detail" }).lean();
+    expect(detail.reconciliation.status).toBe("reconciled");
+    await RemittanceDay.updateOne({ _id: "mock:" + date }, { $set: { nextSyncAt: new Date(0) } });
+    summary.mockClear();
+    await syncDueRemittances();
+    expect(summary).toHaveBeenCalledWith(date);
+  });
+
+  it("does not reconcile or restore stock when pickup wins a pending cancellation", async () => {
+    const id = await booked();
+    await mockStatus(id, "pickup_scheduled", { cancelOutcome: "pending" });
+    const cancel = () =>
+      request(app)
+        .post("/api/orders/" + id + "/cancel")
+        .set("Authorization", "Bearer " + adminToken);
+    expect((await cancel()).status).toBe(409);
+    expect((await mockStatus(id, "picked_up")).status).toBe(200);
+    expect((await mockStatus(id, "cancelled")).status).toBe(409);
+    expect(await Shipment.findById(id)).toMatchObject({
+      status: "picked_up",
+      cancellationPending: false,
+    });
+    expect(
+      (await admin("get", "ndr?status=review")).body.data.records[0].cancellationConflict,
+    ).toMatch(/pickup/);
+    expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(0);
+  });
+
+  it("retains cancelled booking history after delayed shipment-only confirmation and flags its AWB remittance", async () => {
+    const id = await booked();
+    const original = await Shipment.findById(id).lean();
+    await admin("patch", `mock/${id}/status`).send({
+      cancelOutcome: "pending",
+    });
+    expect((await admin("post", id + "/cancel")).status).toBe(202);
+    expect((await mockStatus(id, "cancelled")).status).toBe(200);
+    expect((await mockStatus(id, "cancelled")).status).toBe(200);
+    expect(await Order.findById(id)).toMatchObject({
+      orderStatus: "placed",
+      stockRestored: false,
+    });
+    expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(0);
+    expect((await admin("post", "create").send({ orderId: id })).status).toBe(201);
+    expect((await Shipment.findById(id)).awb).not.toEqual(original.awb);
+    await reachDelivery(id);
+    await mockStatus(id, "delivered");
+    const date = indiaDateTime().slice(0, 10);
+    jest.spyOn(mockProvider, "getRemittances").mockResolvedValue([{ remittanceId: "historical" }]);
+    jest.spyOn(mockProvider, "getRemittanceDetails").mockResolvedValue([
+      {
+        awb: original.awb,
+        orderReference: original.bookingReference,
+        amountPaise: 100,
+        deliveredAt: null,
+      },
+    ]);
+    expect((await admin("post", "remittances/sync").send({ date })).status).toBe(200);
+    const response = await admin("get", "remittances/details?date=" + date);
+    expect(response.body.data.records[0].reconciliation).toMatchObject({
+      orderId: id,
+      historical: true,
+      status: "disputed",
+      bookingReference: original.bookingReference,
+      issues: ["booking_not_delivered"],
+    });
+  });
   it("validates the saved recipient before calculating a checkout quote or creating a payment", async () => {
     await CustomerProfile.updateOne(
       { "addresses._id": addressId },
-      { $set: { "addresses.$.phone": "02012345678" } }
+      { $set: { "addresses.$.phone": "02012345678" } },
     );
     global.fetch = jest.fn();
     for (const [path, body] of [
@@ -1411,12 +2106,12 @@ describe("Shipping and COD checkout", () => {
           "addresses.$.country": "IN",
           "addresses.$.line2": "Flat 8",
         },
-      }
+      },
     );
     const orderId = await checkout();
     await CustomerProfile.updateOne(
       { "addresses._id": addressId },
-      { $set: { "addresses.$.line2": "Flat 10" } }
+      { $set: { "addresses.$.line2": "Flat 10" } },
     );
     const order = await Order.findById(orderId).lean();
     expect(order.shippingAddress).toMatchObject({
@@ -1440,7 +2135,7 @@ describe("Shipping and COD checkout", () => {
     ]) {
       await CustomerProfile.updateOne(
         { "addresses._id": addressId },
-        { $set: { "addresses.$.postalCode": postalCode } }
+        { $set: { "addresses.$.postalCode": postalCode } },
       );
       const response = await quote("cod");
       expect(response.status).toBe(200);
@@ -1489,7 +2184,7 @@ describe("Shipping and COD checkout", () => {
     expect(prepaid.options).toHaveLength(2);
     expect(prepaid.parcel).toMatchObject({ sample: true, weightKg: 0.8, heightCm: 8 });
     expect((await rates("cod")).body.data.options[0].chargePaise).toBeGreaterThan(
-      prepaid.options[0].chargePaise
+      prepaid.options[0].chargePaise,
     );
   });
   it("lets admins complete older paid orders without allowing carrier-managed transitions", async () => {
@@ -1556,20 +2251,38 @@ describe("Shipping and COD checkout", () => {
     const requestedAt = new Date(Date.now() - 120_000);
     await Shipment.updateOne({ _id: id }, { $set: { cancellationPending: true, cancellationRequestedAt: requestedAt } });
     const carrier = jest.spyOn(mockProvider, "trackShipment").mockResolvedValue({
-      status: "created", providerStatus: "Created", history: [], cancellationRejected: true,
+      status: "created",
+      providerStatus: "Created",
+      history: [],
+      cancellationRejected: true,
     });
-    expect(await trackShipment(id)).toMatchObject({ cancellationPending: true });
-    await expect(reconcileShipmentCancellation(id, awb, {
-      rejectedAt: new Date(requestedAt.getTime() - 1).toISOString(),
-    })).rejects.toMatchObject({ statusCode: 409 });
-    carrier.mockResolvedValue({ status: "created", providerStatus: "Created", history: [] });
-    await expect(reconcileShipmentCancellation(id, awb, {
-      rejectedAt: requestedAt.toISOString(),
-    })).rejects.toMatchObject({ statusCode: 409 });
+    expect(await trackShipment(id)).toMatchObject({
+      cancellationPending: true,
+    });
+    await expect(
+      reconcileShipmentCancellation(id, awb, {
+        rejectedAt: new Date(requestedAt.getTime() - 1).toISOString(),
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
     carrier.mockResolvedValue({
-      status: "created", providerStatus: "Created", history: [], cancellationRejected: true,
+      status: "created",
+      providerStatus: "Created",
+      history: [],
     });
-    await reconcileShipmentCancellation(id, awb, { rejectedAt: requestedAt.toISOString() });
+    await expect(
+      reconcileShipmentCancellation(id, awb, {
+        rejectedAt: requestedAt.toISOString(),
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    carrier.mockResolvedValue({
+      status: "created",
+      providerStatus: "Created",
+      history: [],
+      cancellationRejected: true,
+    });
+    await reconcileShipmentCancellation(id, awb, {
+      rejectedAt: requestedAt.toISOString(),
+    });
     expect((await Shipment.findById(id)).cancellationPending).toBe(false);
     expect((await Order.findById(id)).shippingBookingActive).toBe(true);
   });
@@ -1592,7 +2305,7 @@ describe("Shipping and COD checkout", () => {
           .post("/api/shipping/create")
           .set("Authorization", "Bearer " + staffToken)
           .send({ orderId })
-      ).status
+      ).status,
     ).toBe(403);
     const booked = await Promise.all([create(), create()]);
     expect(booked.map((r) => r.status).sort()).toEqual([201, 409]);
@@ -1616,7 +2329,7 @@ describe("Shipping and COD checkout", () => {
         await request(app)
           .get("/api/shipping/" + orderId + "/manifest")
           .set("Cookie", customerCookies)
-      ).status
+      ).status,
     ).toBe(401);
     const track = () =>
       request(app)
@@ -1642,7 +2355,7 @@ describe("Shipping and COD checkout", () => {
           .patch(`/api/orders/${orderId}/status`)
           .set("Authorization", "Bearer " + adminToken)
           .send({ orderStatus: "delivered" })
-      ).status
+      ).status,
     ).toBe(409);
     for (const [status, orderStatus] of [
       ["pickup_scheduled", "packed"],
@@ -1664,7 +2377,7 @@ describe("Shipping and COD checkout", () => {
             await request(app)
               .post(`/api/customers/payments/orders/${orderId}/cancel`)
               .set("Cookie", customerCookies)
-          ).status
+          ).status,
         ).toBe(409);
     }
     expect((await patch({ status: "delivered" })).status).toBe(409);
@@ -1674,7 +2387,7 @@ describe("Shipping and COD checkout", () => {
         await request(app)
           .post(`/api/orders/${orderId}/cancel`)
           .set("Authorization", "Bearer " + adminToken)
-      ).status
+      ).status,
     ).toBe(409);
     expect((await track()).body.data.history).toHaveLength(6);
     expect((await track()).body.data.history).toHaveLength(6);
@@ -1688,7 +2401,7 @@ describe("Shipping and COD checkout", () => {
           .post("/api/shipping/rates")
           .set("Cookie", customerCookies)
           .send({ orderId })
-      ).status
+      ).status,
     ).toBe(404);
   });
   it("cancels an owned COD order and restores booked inventory once", async () => {
@@ -1709,7 +2422,7 @@ describe("Shipping and COD checkout", () => {
     global.fetch = jest.fn();
     await Cart.updateOne(
       { customer: customerProfile.id },
-      { $pull: { items: { variant: variantB.id } } }
+      { $pull: { items: { variant: variantB.id } } },
     );
     const id = await checkout();
     const path = `/api/orders/${id}/cancel`;
@@ -1718,7 +2431,7 @@ describe("Shipping and COD checkout", () => {
         await request(app)
           .post(path)
           .set("Authorization", "Bearer " + staffToken)
-      ).status
+      ).status,
     ).toBe(403);
     const results = await Promise.all([
       request(app)
@@ -1766,7 +2479,7 @@ describe("Shipping and COD checkout", () => {
   it("keeps inventory reserved during provider failure and pending carrier cancellation", async () => {
     await Cart.updateOne(
       { customer: customerProfile.id },
-      { $pull: { items: { variant: variantB.id } } }
+      { $pull: { items: { variant: variantB.id } } },
     );
     const id = await checkout();
     expect((await admin("post", "create").send({ orderId: id })).status).toBe(201);
@@ -1787,7 +2500,7 @@ describe("Shipping and COD checkout", () => {
     expect(pending.cancellationPending).toBe(true);
     expect(pending.cancellationRequestedAt).toBeInstanceOf(Date);
     expect(pending.cancellationAcceptedAt.getTime()).toBeGreaterThanOrEqual(
-      pending.cancellationRequestedAt.getTime()
+      pending.cancellationRequestedAt.getTime(),
     );
     expect((await ProductVariant.findById(variantA.id)).stock).toBe(8);
     expect((await Order.findById(id)).orderStatus).toBe("packed");
@@ -1795,6 +2508,7 @@ describe("Shipping and COD checkout", () => {
       .spyOn(mockProvider, "trackShipment")
       .mockResolvedValue({ status: "cancelled", providerStatus: "cancelled", history: [] });
     expect((await admin("post", id + "/sync")).body.data.status).toBe("cancelled");
+    expect((await Order.findById(id)).orderStatus).toBe("cancelled");
     expect((await admin("post", "create").send({ orderId: id })).status).toBe(409);
     expect((await cancel()).status).toBe(200);
     expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(1);
@@ -1805,7 +2519,7 @@ describe("Shipping and COD checkout", () => {
       { customer: customerProfile.id },
       {
         $set: { items: [{ variant: variantA.id, quantity: 1 }] },
-      }
+      },
     );
     await ProductVariant.updateOne(
       { _id: variantA.id },
@@ -1815,7 +2529,7 @@ describe("Shipping and COD checkout", () => {
           salePrice: 599,
           weight: { value: 1.2, unit: "kg" },
         },
-      }
+      },
     );
     const quote = (paymentMethod) =>
       request(app)
@@ -1853,7 +2567,7 @@ describe("Shipping and COD checkout", () => {
       .send({ addressId, paymentMethod: "cod" });
     await CustomerProfile.updateOne(
       { "addresses._id": addressId },
-      { $set: { "addresses.$.postalCode": "400002" } }
+      { $set: { "addresses.$.postalCode": "400002" } },
     );
     const result = await request(app)
       .post("/api/customers/payments/orders")
@@ -1866,7 +2580,7 @@ describe("Shipping and COD checkout", () => {
     const initial = (await rates("prepaid")).body.data;
     await Cart.updateOne({ customer: customerProfile._id }, { $set: { "items.0.quantity": 3 } });
     expect((await rates("prepaid")).body.data.parcel.weightKg).toBeGreaterThan(
-      initial.parcel.weightKg
+      initial.parcel.weightKg,
     );
     await Cart.updateOne({ customer: customerProfile._id }, { $set: { items: [] } });
     expect((await rates("prepaid")).status).toBe(422);
@@ -1957,7 +2671,7 @@ describe("Shipping and COD checkout", () => {
     expect((await create()).status).toBe(409);
     await Order.updateOne(
       { _id: orderId },
-      { $set: { orderStatus: "placed", "payment.method": "razorpay" } }
+      { $set: { orderStatus: "placed", "payment.method": "razorpay" } },
     );
     expect((await create()).status).toBe(409);
     await Order.updateOne({ _id: orderId }, { $set: { "payment.method": "cod" } });

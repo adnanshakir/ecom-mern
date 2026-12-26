@@ -113,6 +113,35 @@ const TEMPLATES = [
     titleTpl: "📉 Price drop: {{product}}",
     bodyTpl: "Now ₹{{price}} (was ₹{{oldPrice}}). Grab it before it changes.",
   },
+  ...[
+    [
+      "delivery_unsuccessful",
+      "Delivery could not be completed",
+      "Check tracking for the next update.",
+    ],
+    [
+      "reattempt_confirmed",
+      "Another delivery attempt has been requested",
+      "Check tracking for the next update.",
+    ],
+    ["return_started", "Your package is returning to the seller", "Check your order for updates."],
+    [
+      "return_carrier_delivered",
+      "Your package arrived at the seller",
+      "The seller will confirm receipt.",
+    ],
+    ["return_received", "The seller received your return", "Check your order for payment updates."],
+    ["cancellation_completed", "Order cancelled", "Cancellation is complete."],
+    ["refund_completed", "Refund processed", "Check your order for refund details."],
+  ].map(([key, title, body]) => ({
+    key,
+    name: title,
+    type: "custom",
+    channel: "app",
+    auto: true,
+    titleTpl: title,
+    bodyTpl: "Order {{orderNumber}}. " + body,
+  })),
 ];
 
 export async function seedNotificationTemplates() {

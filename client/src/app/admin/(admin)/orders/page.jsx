@@ -25,6 +25,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import StatusBadge from "@/components/admin/orders/StatusBadge";
+import { OrderStatus } from "@/components/orders/OrderSections";
+import { deliveryStatus } from "@/lib/deliveryTimeline.mjs";
 
 const money = (value) => `₹${Number(value || 0).toLocaleString("en-IN")}`;
 const statuses = ["placed", "packed", "shipped", "out_for_delivery", "delivered", "cancelled"];
@@ -135,7 +137,11 @@ export default function OrdersPage() {
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      <StatusBadge status={order.orderStatus} />
+                      {order.orderStatus !== "cancelled" && deliveryStatus(order) ? (
+                        <OrderStatus order={order} />
+                      ) : (
+                        <StatusBadge status={order.orderStatus} />
+                      )}
                     </TableCell>
                     <TableCell>{new Date(order.createdAt).toLocaleDateString("en-IN")}</TableCell>
                     <TableCell>

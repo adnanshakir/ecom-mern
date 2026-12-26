@@ -1,5 +1,7 @@
 import ApiError from "../../utils/apiError.js";
 import { normalizeShippingAddress } from "../../utils/shippingAddress.js";
+import { carrierTimestamp } from "../../utils/shippingDates.js";
+import { remittanceSummary, remittanceDetail } from "./remittance.js";
 
 function addressFields(address) {
   const { fullName, line1, line2, postalCode, city, state, country, phone } =
@@ -32,6 +34,14 @@ const rows = (data) => {
   if (!data || typeof data !== "object") throw invalid();
   return Object.values(data);
 };
+function remittanceRows(data, normalizeRow) {
+  if (
+    !Array.isArray(data) ||
+    data.some((row) => !row || typeof row !== "object" || Array.isArray(row))
+  )
+    throw invalid();
+  return data.map(normalizeRow);
+}
 const statusMap = new Map(
   Object.entries({
     manifested: "created",
@@ -43,13 +53,17 @@ const statusMap = new Map(
     "in transit": "in_transit",
     "reached at destination": "in_transit",
     "out for delivery": "out_for_delivery",
+    undelivered: "delivery_failed",
     delivered: "delivered",
     cancelled: "cancelled",
     "rto pending": "rto_initiated",
     "rto processing": "rto_initiated",
-    "rto in transit": "rto_initiated",
+    "rto in transit": "rto_in_transit",
+    "reached at origin": "rto_in_transit",
+    "rto out for delivery": "rto_in_transit",
+    "rto undelivered": "rto_in_transit",
     "rto delivered": "rto_delivered",
-  })
+  }),
 );
 const normalize = (value) => statusMap.get(String(value).toLowerCase()) ?? "unknown";
 
@@ -57,14 +71,14 @@ export function ithinkProvider(settings) {
   let pickup,
     pickupExpiresAt = 0,
     pickupRequest;
-  async function post(path, fields) {
+  async function post(path, fields, endpoint) {
     const base =
       path === "order/track" && settings.mode === "production"
         ? "https://api.ithinklogistics.com/api_v3"
         : settings.base;
     const signal = AbortSignal.timeout(settings.timeoutMs);
     try {
-      const response = await fetch(base + "/" + path + ".json", {
+      const response = await fetch(endpoint || base + "/" + path + ".json", {
         method: "POST",
         redirect: "error",
         signal,
@@ -87,6 +101,20 @@ export function ithinkProvider(settings) {
       if (error instanceof ApiError) throw error;
       throw invalid();
     }
+  }
+  async function ndrAction(awb, fields) {
+    const { data } = await post("ndr/add-reattempt-rto", {
+      shipments: [{ awb_numbers: awb, ...fields }],
+    });
+    const row = data?.[awb];
+    const status = typeof row?.status === "string" && row.status.toLowerCase();
+    if (["failed", "failure", "rejected"].includes(status))
+      throw new ApiError(502, "Carrier rejected the NDR instruction", "NDR_REJECTED");
+    if (status !== "success") throw invalid();
+    return {
+      accepted: true,
+      acknowledgement: "Carrier acknowledged the action",
+    };
   }
   function pdfLink(file) {
     if (typeof file !== "string" || !URL.canParse(file))
@@ -231,6 +259,36 @@ export function ithinkProvider(settings) {
       const row = data?.[awb];
       if (row?.message !== "success" || !row.current_status || String(row.awb_no) !== awb)
         throw invalid();
+      const lastScan = row.last_scan_details;
+      const attempt = Number(row.ofd_count);
+      const history = (row.scan_details ?? []).map((s) => ({
+        status: normalize(s.status),
+        providerStatus: s.status,
+        at: carrierTimestamp(s.scan_date_time) || s.scan_date_time,
+        location: s.scan_location || "",
+        ...(normalize(s.status) === "delivery_failed" && {
+          reason: String(s.status_reason || s.remark || "").slice(0, 500),
+        }),
+      }));
+      if (lastScan && normalize(lastScan.status) === "delivery_failed") {
+        const at = carrierTimestamp(lastScan.status_date_time);
+        const matched = history.find((s) => s.status === "delivery_failed" && s.at === at);
+        const reason = lastScan.reason?.trim?.() || lastScan.remark?.trim?.();
+        const fields = {
+          ...(reason && { reason: reason.slice(0, 500) }),
+          ...(Number.isSafeInteger(attempt) && attempt > 0 && { attempt }),
+        };
+        if (matched) Object.assign(matched, fields);
+        else if (at)
+          history.push({
+            status: "delivery_failed",
+            providerStatus: lastScan.status,
+            at,
+            location: lastScan.scan_location || "",
+            reason: "Carrier reported an unsuccessful delivery",
+            ...fields,
+          });
+      }
       return {
         orderReference: row.order_details?.order_number,
         courier: row.logistic,
@@ -238,13 +296,35 @@ export function ithinkProvider(settings) {
         providerStatus: row.current_status,
         status: normalize(row.current_status),
         estimatedDelivery: row.expected_delivery_date,
-        history: (row.scan_details ?? []).map((s) => ({
-          status: normalize(s.status),
-          providerStatus: s.status,
-          at: s.scan_date_time,
-          location: s.scan_location || "",
-        })),
+        history,
       };
+    },
+    requestReattempt({ awb }, input) {
+      return ndrAction(awb, {
+        ndr_action: "1",
+        reattempt_date: input.reattemptDate,
+        reattempt_time: input.reattemptTime,
+        reattempt_mobile_number: input.phone,
+        reattempt_address: input.address,
+        reattempt_address_type: input.addressType === "home" ? "1" : "2",
+      });
+    },
+    requestRto({ awb }, input) {
+      return ndrAction(awb, { ndr_action: "2", rto_remark: input.reason });
+    },
+    async getRemittances(date) {
+      const { data } = await post("remittance/get", { remittance_date: date });
+      return remittanceRows(data, remittanceSummary);
+    },
+    async getRemittanceDetails(date) {
+      if (settings.mode === "staging" && !settings.remittanceDetailsUrl)
+        throw new ApiError(503, "Staging remittance details endpoint is unconfigured");
+      const { data } = await post(
+        "remittance/get_details",
+        { remittance_date: date },
+        settings.remittanceDetailsUrl,
+      );
+      return remittanceRows(data, remittanceDetail);
     },
     async cancelShipment({ awb, providerReference }) {
       const { data } = await post("order/cancel", { awb_numbers: awb });
@@ -268,7 +348,7 @@ export function ithinkProvider(settings) {
       const matches = rows(data).filter(
         (row) =>
           String(row.order) === bookingReference &&
-          (!shipment.awb || String(row.awb_no) === shipment.awb)
+          (!shipment.awb || String(row.awb_no) === shipment.awb),
       );
       if (matches.length !== 1 || !/^[a-z\d-]{1,80}$/i.test(String(matches[0].awb_no ?? "")))
         throw new ApiError(409, "A unique carrier booking could not be confirmed");

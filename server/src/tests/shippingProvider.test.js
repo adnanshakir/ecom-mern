@@ -15,19 +15,182 @@ const stub = (body) =>
   jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => body });
 afterEach(() => jest.restoreAllMocks());
 
+it("uses AWB-keyed NDR acknowledgements and the documented per-shipment fields", async () => {
+  const call = stub({
+    status: "success",
+    status_code: 200,
+    data: { AWB1: { status: "success" } },
+  });
+  const date = new Date(Date.now() + 86400_000).toISOString().slice(0, 10);
+  await expect(
+    provider.requestReattempt(
+      { awb: "AWB1" },
+      {
+        reattemptDate: date,
+        reattemptTime: "12:30:00",
+        phone: "9876500111",
+        address: "42 Market Road",
+        addressType: "work",
+      },
+    ),
+  ).resolves.toMatchObject({ accepted: true });
+  expect(call.mock.calls[0][0]).toBe(settings.base + "/ndr/add-reattempt-rto.json");
+  expect(JSON.parse(call.mock.calls[0][1].body).data).toMatchObject({
+    access_token: credentials.ITHINK_ACCESS_TOKEN,
+    shipments: [
+      {
+        awb_numbers: "AWB1",
+        ndr_action: "1",
+        reattempt_date: date,
+        reattempt_time: "12:30:00",
+        reattempt_mobile_number: "9876500111",
+        reattempt_address_type: "2",
+      },
+    ],
+  });
+  await provider.requestRto({ awb: "AWB1" }, { reason: "Customer refused delivery" });
+  expect(JSON.parse(call.mock.calls[1][1].body).data.shipments).toEqual([
+    {
+      awb_numbers: "AWB1",
+      ndr_action: "2",
+      rto_remark: "Customer refused delivery",
+    },
+  ]);
+  await expect(
+    provider.requestRto({ awb: "AWB2" }, { reason: "Customer refused delivery" }),
+  ).rejects.toMatchObject({ statusCode: 502 });
+});
+
+it("distinguishes a specific AWB rejection from an ambiguous carrier response", async () => {
+  stub({
+    status: "success",
+    status_code: 200,
+    data: { AWB1: { status: "failed" } },
+  });
+  const shipment = { awb: "AWB1" };
+  const input = { reason: "Customer refused delivery" };
+  await expect(provider.requestRto(shipment, input)).rejects.toMatchObject({
+    code: "NDR_REJECTED",
+  });
+  await expect(provider.requestRto({ awb: "OTHER" }, input)).rejects.toMatchObject({
+    code: "SHIPPING_RESPONSE",
+  });
+});
+
+it("keeps a failed scan reason when the last scan has a blank reason", async () => {
+  stub({
+    status: "success",
+    status_code: 200,
+    data: {
+      AWB1: {
+        message: "success",
+        current_status: "Undelivered",
+        awb_no: "AWB1",
+        ofd_count: "2",
+        scan_details: [
+          {
+            status: "Undelivered",
+            scan_date_time: "2026-01-01 13:14:16",
+            status_reason: "Incorrect address",
+          },
+        ],
+        last_scan_details: {
+          status: "Undelivered",
+          status_date_time: "2026-01-01 13:14:16",
+          reason: "  ",
+        },
+      },
+    },
+  });
+  const result = await provider.trackShipment({ awb: "AWB1" });
+  expect(result.history).toHaveLength(1);
+  expect(result.history[0]).toMatchObject({
+    reason: "Incorrect address",
+    attempt: 2,
+  });
+});
+
+it("requires staging remittance detail opt-in and preserves zero, unknown and signed amounts", async () => {
+  const date = new Date().toISOString().slice(0, 10);
+  const call = stub({
+    status: "success",
+    status_code: 200,
+    data: [
+      {
+        remittance_id: "00001",
+        cod_generated: "0.00",
+        cod_remitted: "010.91",
+        bill_adjusted: "-1.05",
+      },
+    ],
+  });
+  await expect(provider.getRemittanceDetails(date)).rejects.toMatchObject({
+    statusCode: 503,
+  });
+  expect(call).not.toHaveBeenCalled();
+  expect(await provider.getRemittances(date)).toMatchObject([
+    {
+      remittanceId: "00001",
+      codGeneratedPaise: 0,
+      codRemittedPaise: 1091,
+      billAdjustedPaise: -105,
+      walletAmountPaise: null,
+    },
+  ]);
+  const path = settings.base + "/remittance/get_details.json";
+  expect(() =>
+    shippingConfig({
+      ...credentials,
+      SHIPPING_MODE: "staging",
+      ITHINK_STAGING_REMITTANCE_DETAILS_URL:
+        "https://my.ithinklogistics.com/api_v3/remittance/get_details.json",
+    }),
+  ).toThrow("staging remittance details URL");
+  const staging = ithinkProvider({ ...settings, remittanceDetailsUrl: path });
+  call.mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      status: "success",
+      status_code: 200,
+      data: [
+        {
+          airway_bill_no: "AWB-01",
+          order_no: "#01",
+          price: "1.01",
+          delivered_date: "2026-01-01 13:14:16",
+        },
+      ],
+    }),
+  });
+  expect(await staging.getRemittanceDetails(date)).toEqual([
+    {
+      awb: "AWB-01",
+      orderReference: "#01",
+      amountPaise: 101,
+      deliveredAt: "2026-01-01T07:44:16.000Z",
+    },
+  ]);
+  expect(call.mock.calls[1][0]).toBe(path);
+  expect(JSON.parse(call.mock.calls[1][1].body).data.remittance_date).toBe(date);
+});
+
 it("validates environment isolation and credentials at startup", () => {
   expect(shippingConfig({}).mode).toBe("mock");
   expect(() => shippingConfig({ SHIPPING_MODE: "staging" })).toThrow("ITHINK_ACCESS_TOKEN");
   for (const env of ["development", "test"])
     expect(() =>
-      shippingConfig({ SHIPPING_MODE: "production", NODE_ENV: env, ...credentials })
+      shippingConfig({
+        SHIPPING_MODE: "production",
+        NODE_ENV: env,
+        ...credentials,
+      }),
     ).toThrow("production");
   expect(() =>
     shippingConfig({
       SHIPPING_MODE: "staging",
       ITHINK_STAGING_BASE_URL: "https://my.ithinklogistics.com/api_v3",
       ...credentials,
-    })
+    }),
   ).toThrow("base URL");
 });
 it("normalizes documented pincode flags without returning provider payloads", async () => {
@@ -74,9 +237,15 @@ it("rejects off-site labels and ambiguous item-level cancellation", async () => 
   });
   fetch.mockResolvedValue({
     ok: true,
-    json: async () => ({ status: "success", status_code: 200, data: { 1: { status: "Error" } } }),
+    json: async () => ({
+      status: "success",
+      status_code: 200,
+      data: { 1: { status: "Error" } },
+    }),
   });
-  await expect(provider.cancelShipment({ awb: "123" })).rejects.toMatchObject({ statusCode: 502 });
+  await expect(provider.cancelShipment({ awb: "123" })).rejects.toMatchObject({
+    statusCode: 502,
+  });
 });
 it("sends collectable rupees and parcel units and rejects a missing AWB", async () => {
   const call = stub({ status: "success", status_code: 200, data: { 1: { status: "Success" } } });
@@ -103,7 +272,7 @@ it("sends collectable rupees and parcel units and rejects a missing AWB", async 
       order,
       parcel: { weightKg: 0.5, lengthCm: 10, widthCm: 8, heightCm: 4 },
       option: { courier: "Delhivery", service: "surface" },
-    })
+    }),
   ).rejects.toMatchObject({ statusCode: 502 });
   const body = JSON.parse(call.mock.calls[0][1].body);
   expect(body.data.pickup_address_id).toBe("12");
@@ -173,7 +342,14 @@ it("rates the configured pickup location and filters couriers by payment method"
   const call = jest
     .spyOn(global, "fetch")
     .mockResolvedValueOnce(
-      success([{ id: "12", company_name: "Warehouse", pincode: "400001", status: "approved" }])
+      success([
+        {
+          id: "12",
+          company_name: "Warehouse",
+          pincode: "400001",
+          status: "approved",
+        },
+      ]),
     )
     .mockResolvedValueOnce(
       success([
@@ -186,7 +362,7 @@ it("rates the configured pickup location and filters couriers by payment method"
           delivery_tat: "2",
         },
         { logistic_name: "Other", cod: "N", pickup: "Y", rate: 1 },
-      ])
+      ]),
     );
   const result = await provider.getShippingRates({
     pincode: "560001",
@@ -255,7 +431,7 @@ it.each(["invoice", "manifest"])(
     const [url, options] = call.mock.calls.at(-1);
     expect(url).toBe(settings.base + "/shipping/" + kind + ".json");
     expect(JSON.parse(options.body).data.awb_numbers).toBe("123");
-  }
+  },
 );
 it("recovers only an unambiguous AWB for the original order number", async () => {
   const row = { order: "ORD-A", awb_no: "A123" };

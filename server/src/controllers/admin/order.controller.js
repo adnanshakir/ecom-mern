@@ -162,7 +162,7 @@ export const getAdminOrders = async (req, res, next) => {
     const [enriched, shipments] = await Promise.all([
       customerDetails(orders),
       Shipment.find({ _id: { $in: orders.map((order) => order._id) }, mode: config.shipping.mode })
-        .select("status")
+        .select("status resolutionStatus codCollection.status cancellationConflict")
         .lean(),
     ]);
     const byId = new Map(shipments.map((shipment) => [String(shipment._id), shipment]));

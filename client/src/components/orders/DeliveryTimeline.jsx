@@ -3,7 +3,7 @@
 import { Check, ChevronDown } from "lucide-react";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
-import { deliveryMilestones, returnShipmentNotice, trackingEvents } from "@/lib/deliveryTimeline.mjs";
+import { deliveryMilestones, deliveryStatus, trackingEvents } from "@/lib/deliveryTimeline.mjs";
 import { orderDate } from "./OrderSections";
 
 export function CarrierEvents({ history, courier }) {
@@ -57,6 +57,7 @@ export function CarrierEvents({ history, courier }) {
 
 export function DeliveryTimeline({ order, shipment }) {
   const milestones = deliveryMilestones(order, shipment);
+  const status = deliveryStatus(order, shipment);
   const issue = shipment?.cancellationPending
     ? "Awaiting carrier cancellation confirmation"
     : shipment?.status === "failed"
@@ -69,13 +70,13 @@ export function DeliveryTimeline({ order, shipment }) {
   return (
     <div className="@container grid min-w-0 gap-2">
       <ol className="grid gap-0 @lg:grid-cols-5" aria-label="Delivery milestones">
-        {milestones.map(({ key, label, complete, current, at }) => (
+        {milestones.map(({ key, label, complete, current, at }, index) => (
           <li
             key={key}
             className="relative flex items-start gap-3 pb-3 last:pb-0 @lg:flex-col @lg:gap-2 @lg:pb-0 @lg:pr-2"
             aria-current={current ? "step" : undefined}
           >
-            {key !== "delivered" && (
+            {index < milestones.length - 1 && (
               <span
                 aria-hidden
                 className={
@@ -118,10 +119,21 @@ export function DeliveryTimeline({ order, shipment }) {
           </li>
         ))}
       </ol>
-      {returnShipmentNotice(shipment?.status) && (
-        <p role="status" className="text-sm font-medium">{returnShipmentNotice(shipment.status)}</p>
-      )}
       {issue && <p className="text-sm text-muted-foreground">{issue}</p>}
+      {status && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {status === "Delivery unsuccessful"
+            ? "Delivery could not be completed."
+            : status === "Delivery reattempt requested"
+              ? "Another delivery attempt has been requested."
+              : status}
+        </p>
+      )}
+      {shipment?.reattemptDate && (
+        <p className="text-sm text-muted-foreground">
+          Requested delivery date {shipment.reattemptDate}
+        </p>
+      )}
       <CarrierEvents history={shipment?.history} courier={shipment?.courier} />
     </div>
   );

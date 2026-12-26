@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { detailSeparator, formatDiscount, formatPrice } from "@/lib/formatCurrency";
+import { deliveryStatus } from "@/lib/deliveryTimeline.mjs";
 
 export const statusLabel = (status) =>
   status === "packed"
@@ -16,6 +17,9 @@ export const orderPaymentMethod = (order) =>
 export function orderPaymentStatus(order) {
   const { orderStatus, payment } = order;
   if (payment?.method === "cod") {
+    if (order.codPaymentDue === false || order.shipment?.noPaymentDue) return "No payment due";
+    if (order.codPaymentDue === true) return "Collection under review";
+    if (order.codCollectionConfirmed) return "Payment collected";
     if (payment.status === "paid") return "Payment collected";
     if (orderStatus === "cancelled" && payment.status === "pending") return "No payment due";
     if (orderStatus === "delivered" && payment.status === "pending")
@@ -31,7 +35,7 @@ export function orderDisplayStatus(order) {
     ["pending", "failed"].includes(order.payment.status)
   )
     return order.payment.status === "failed" ? "Payment failed" : "Payment pending";
-  return statusLabel(order.orderStatus);
+  return deliveryStatus(order) || statusLabel(order.orderStatus);
 }
 
 export const orderDate = (value) => {
@@ -46,7 +50,7 @@ export function OrderStatus({ order }) {
   const color =
     status === "Delivered"
       ? "bg-emerald-500/10 text-emerald-800 dark:text-emerald-300"
-      : ["Cancelled", "Payment failed"].includes(status)
+      : ["Cancelled", "Order cancelled", "Payment failed", "Delivery unsuccessful"].includes(status)
         ? "bg-destructive/10 text-destructive"
         : "bg-primary/10 text-primary";
   return <Badge className={"rounded-md " + color}>{status}</Badge>;
@@ -167,6 +171,8 @@ export function PaymentSummary({ order, admin = false }) {
   const { payment } = order;
   const balance =
     order.orderStatus !== "cancelled" &&
+    !order.shipmentStatus?.startsWith("rto_") &&
+    order.shipmentStatus !== "return_received" &&
     (payment.status === "paid"
       ? payment.method === "cod"
         ? null

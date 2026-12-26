@@ -2,6 +2,7 @@ import Shipment from "../../models/shipment.model.js";
 import { config } from "../../config/config.js";
 import { shipmentView } from "../../services/shipping.js";
 import { withShipment } from "../../services/shipmentLifecycle.js";
+import { notifyShippingCustomer } from "../../services/shippingNotifications.js";
 import { withOrderImages } from "../../services/orderImages.js";
 import {
   canRequestOrderCancellation,
@@ -96,7 +97,11 @@ export const quoteCheckout = async (req, res, next) => {
         ...(await getCheckoutQuote(
           req.customerProfile._id,
           req.body,
-          address && { address, method: req.body.paymentMethod || "prepaid", includeEligibility: true }
+          address && {
+            address,
+            method: req.body.paymentMethod || "prepaid",
+            includeEligibility: true,
+          },
         )),
         ...(address && { shippingAddress: address }),
       },
@@ -118,11 +123,11 @@ async function fulfillInventory(current, session) {
     const previous = await ProductVariant.findOneAndUpdate(
       { _id: item.variantId, isActive: true, stock: { $gte: item.quantity } },
       { $inc: { stock: -item.quantity } },
-      { session, returnDocument: "before" }
+      { session, returnDocument: "before" },
     );
     if (!previous) {
       throw new InsufficientStockAtCaptureError(
-        `Insufficient stock for ${item.name || "item"} when completing captured payment`
+        `Insufficient stock for ${item.name || "item"} when completing captured payment`,
       );
     }
     movements.push({
@@ -144,7 +149,7 @@ async function fulfillInventory(current, session) {
   const purchasedItems = new Map(
     current.items
       .filter((item) => item.cartItemId)
-      .map((item) => [String(item.cartItemId), item.quantity])
+      .map((item) => [String(item.cartItemId), item.quantity]),
   );
   if (purchasedItems.size) {
     const cart = await Cart.findOne({ customer: current.customer }).session(session);
@@ -155,7 +160,7 @@ async function fulfillInventory(current, session) {
       throw new ApiError(
         409,
         "Cart changed before COD confirmation. Review the updated cart.",
-        "QUOTE_CHANGED"
+        "QUOTE_CHANGED",
       );
     }
     if (cart) {
@@ -215,7 +220,7 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
             fulfillmentFailureReason: error.message,
           },
         },
-        { returnDocument: "after" }
+        { returnDocument: "after" },
       );
       const target = recorded || (await Order.findById(order._id));
       if (target?.payment?.status === "refund_pending") {
@@ -273,13 +278,13 @@ export const createPaymentOrder = async (req, res, next) => {
     const quote = await getCheckoutQuote(
       req.customerProfile._id,
       { variantId, quantity },
-      { address, method: cod ? "cod" : "prepaid" }
+      { address, method: cod ? "cod" : "prepaid" },
     );
     if (quoteId && quoteId !== quote.pricing.quoteId) {
       throw new ApiError(
         409,
         "Prices, availability, or the delivery address changed. Review your updated checkout.",
-        "QUOTE_CHANGED"
+        "QUOTE_CHANGED",
       );
     }
     if (!quote.items.length) throw new ApiError(400, "Your cart is empty");
@@ -456,7 +461,12 @@ const evaluateCapturedPayment = async (order, razorpayOrderId, paymentId) => {
 async function recordUncapturedPayment(order, paymentId, status) {
   const result = await Order.updateOne(
     { _id: order._id, "payment.status": { $nin: FINALIZED_PAYMENT_STATUSES } },
-    { $set: { "payment.status": status, "payment.razorpayPaymentId": paymentId } }
+    {
+      $set: {
+        "payment.status": status,
+        "payment.razorpayPaymentId": paymentId,
+      },
+    },
   );
   if (result.matchedCount) return status;
   const latest = await Order.findById(order._id).select("payment.status").lean();
@@ -515,7 +525,7 @@ export const verifyPayment = async (req, res, next) => {
     const { gatewayState, paidAt } = await evaluateCapturedPayment(
       order,
       razorpayOrderId,
-      paymentId
+      paymentId,
     );
     if (gatewayState === "mismatch") {
       throw new ApiError(400, "Payment details do not match order");
@@ -574,7 +584,7 @@ export const reconcilePayment = async (req, res, next) => {
     const { gatewayState, paidAt } = await evaluateCapturedPayment(
       order,
       razorpayOrderId,
-      razorpayPaymentId
+      razorpayPaymentId,
     );
     if (gatewayState === "mismatch")
       return res.json({ success: true, data: { status: "failed", orderId: order._id } });
@@ -603,7 +613,7 @@ export const reconcilePayment = async (req, res, next) => {
 };
 
 const publicOrderFields =
-  "orderNumber items.product items.variantId items.sku items.name items.variant items.image items.quantity items.unitPrice shippingAddress subtotal shipping shippingPaise codFeePaise listSubtotalPaise productDiscountPaise discount tax total totalPaise payment.method payment.status payment.currency payment.paidAt payment.refundStatus payment.refundAmountPaise payment.refundedAt codConfirmedAt orderStatus shippingOption.estimatedDelivery createdAt";
+  "orderNumber items.product items.variantId items.sku items.name items.variant items.image items.quantity items.unitPrice shippingAddress subtotal shipping shippingPaise codFeePaise listSubtotalPaise productDiscountPaise discount tax total totalPaise payment.method payment.status payment.currency payment.paidAt payment.refundStatus payment.refundAmountPaise payment.refundedAt codConfirmedAt orderStatus shippingCancellationRequested shippingOption.estimatedDelivery createdAt";
 export async function retryPayment(req, res) {
   const order = await Order.findOne({ _id: req.params.id, customer: req.customerProfile._id });
   if (!order) throw new ApiError(404, "Order not found");
@@ -615,7 +625,7 @@ export async function retryPayment(req, res) {
     throw new ApiError(
       409,
       "This order was refunded. Start a new checkout.",
-      "PAYMENT_ATTEMPT_CLOSED"
+      "PAYMENT_ATTEMPT_CLOSED",
     );
   if (
     status === "refund_pending" ||
@@ -627,7 +637,7 @@ export async function retryPayment(req, res) {
     throw new ApiError(
       409,
       "This order was cancelled. Start a new checkout.",
-      "PAYMENT_ATTEMPT_CLOSED"
+      "PAYMENT_ATTEMPT_CLOSED",
     );
   if (!order.payment.razorpayOrderId || !["pending", "failed", "paid"].includes(status))
     throw new ApiError(409, "This payment cannot be retried");
@@ -640,7 +650,7 @@ export async function retryPayment(req, res) {
     const { gatewayState, paidAt } = await evaluateCapturedPayment(
       order,
       order.payment.razorpayOrderId,
-      captured.id
+      captured.id,
     );
     if (gatewayState !== "captured") throw new ApiError(409, "Payment confirmation pending");
     const completed = await markOrderPaid(order, captured.id, paidAt);
@@ -690,8 +700,11 @@ export const getCustomerOrders = async (req, res, next) => {
       .select(publicOrderFields)
       .lean();
     const [shipments, enriched] = await Promise.all([
-      Shipment.find({ _id: { $in: orders.map((o) => o._id) }, mode: config.shipping.mode })
-        .select("status")
+      Shipment.find({
+        _id: { $in: orders.map((o) => o._id) },
+        mode: config.shipping.mode,
+      })
+        .select("status resolutionStatus codCollection.status cancellationConflict")
         .lean(),
       withOrderImages(orders),
     ]);
@@ -743,7 +756,12 @@ export const handleRazorpayWebhook = async (req, res, next) => {
             "payment.razorpayOrderId": payment.order_id,
             "payment.status": { $in: ["pending", "failed"] },
           },
-          { $set: { "payment.status": "failed", "payment.razorpayPaymentId": payment.id } }
+          {
+            $set: {
+              "payment.status": "failed",
+              "payment.razorpayPaymentId": payment.id,
+            },
+          },
         );
       }
     }
@@ -768,7 +786,7 @@ export const handleRazorpayWebhook = async (req, res, next) => {
           event.event === "refund." + refund.status
         ) {
           const processed = refund.status === "processed";
-          await Order.updateOne(
+          const updated = await Order.updateOne(
             {
               _id: order._id,
               "payment.refundId": refund.id,
@@ -783,12 +801,32 @@ export const handleRazorpayWebhook = async (req, res, next) => {
                   "payment.status": "refunded",
                   "payment.refundedAt": new Date(),
                   "payment.refundClaimedAt": null,
-                  fulfillmentRecoveryNeeded: order.orderStatus !== "cancelled",
+                  fulfillmentRecoveryNeeded:
+                    !order.returnRefundApprovedAt && order.orderStatus !== "cancelled",
                 }),
               },
-            }
+            },
           );
-          if (processed && order.orderStatus !== "cancelled") await finalizeCancellation(order._id);
+          if (processed && order.returnRefundApprovedAt) {
+            if (updated.modifiedCount) {
+              notifyShippingCustomer(order, "refund_completed");
+            } else {
+              const recovered = await Order.updateOne(
+                {
+                  _id: order._id,
+                  returnRefundApprovedAt: { $type: "date" },
+                  "payment.refundId": refund.id,
+                  "payment.razorpayPaymentId": refund.payment_id,
+                  "payment.refundStatus": "processed",
+                  "payment.status": "refunded",
+                  fulfillmentRecoveryNeeded: true,
+                },
+                { $set: { fulfillmentRecoveryNeeded: false } },
+              );
+              if (recovered.modifiedCount) notifyShippingCustomer(order, "refund_completed");
+            }
+          } else if (processed && order.orderStatus !== "cancelled")
+            await finalizeCancellation(order._id);
         }
       }
     }
@@ -800,7 +838,7 @@ export const handleRazorpayWebhook = async (req, res, next) => {
           const { gatewayState, paidAt } = await evaluateCapturedPayment(
             order,
             payment.order_id,
-            payment.id
+            payment.id,
           );
           if (gatewayState !== "captured")
             throw new ApiError(502, "Capture could not be confirmed");
