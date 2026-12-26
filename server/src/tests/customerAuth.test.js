@@ -85,6 +85,7 @@ describe("Customer Auth - Phone OTP sign-up", () => {
     expect(verifyRes.status).toBe(200);
     expect(verifyRes.body.user).toBeDefined();
     expect(verifyRes.body.user.phoneNumber).toBe("+919876543210");
+    expect(verifyRes.body.user.canVerifyAccountEmail).toBe(false);
   });
 
   it("signs in an existing account on subsequent phone OTP verification", async () => {
@@ -707,10 +708,10 @@ describe("Customer Auth - Atomic Failed OTP Attempts & Attempt Limits", () => {
 
     const db = mongoose.connection.db;
     const expired = await db
-      .collection("customerVerification")
+      .collection("customerSmsLimits")
       .updateOne(
-        { identifier: `phone-number-otp-${testPhone}` },
-        { $set: { expiresAt: new Date(Date.now() - 1000) } }
+        { "challenge.codeHash": { $exists: true } },
+        { $set: { "challenge.expiresAt": new Date(Date.now() - 1000) } }
       );
     expect(expired.modifiedCount).toBe(1);
 
@@ -826,6 +827,26 @@ describe("Customer Auth - OTP logging, wrong codes, sign-out and admin isolation
 describe("Customer Auth - SMS limits", () => {
   const phoneNumber = "+919876500100";
 
+  it("returns resend delays based on MongoDB time when the API clock differs", async () => {
+    const systemNow = Date.now;
+    const apiClock = jest.spyOn(Date, "now").mockImplementation(() => systemNow() + 600_000);
+    try {
+      const sent = await requestPhoneOtp(phoneNumber);
+      expect(sent.status).toBe(200);
+      const resendAfter = Number(sent.headers["x-otp-resend-after"]);
+      expect(resendAfter).toBeGreaterThan(0);
+      expect(resendAfter).toBeLessThanOrEqual(60);
+
+      const limited = await requestPhoneOtp(phoneNumber);
+      expect(limited.status).toBe(429);
+      const retryAfter = Number(limited.headers["retry-after"]);
+      expect(retryAfter).toBeGreaterThan(1);
+      expect(retryAfter).toBeLessThanOrEqual(resendAfter);
+    } finally {
+      apiClock.mockRestore();
+    }
+  });
+
   it("blocks concurrent resends, keeps the original code valid and allows a resend after cooldown", async () => {
     const results = await Promise.all([
       requestPhoneOtp(phoneNumber),
@@ -921,23 +942,31 @@ describe("Customer Auth - SMS providers", () => {
   it("delivers the real Better Auth code to the masked local terminal only", async () => {
     const info = jest.spyOn(console, "info").mockImplementation(() => {});
     try {
-      await withSmsSettings({ NODE_ENV: "development", SMS_MOCK_LOG_OTP: "true" }, async () => {
-        const response = await requestPhoneOtp(phoneNumber);
-        expect(response.status).toBe(200);
-        expect(response.body).toEqual({ message: "code sent" });
-        const code = await getTestPhoneOtp(phoneNumber);
-        expect(code).toMatch(/^\d{6}$/);
-        expect(info).toHaveBeenCalledWith(`[Local SMS to ***0300] ${code}`);
-        const challenge = await mongoose.connection.db.collection("customerVerification").findOne({
-          identifier: `phone-number-otp-${phoneNumber}`,
-        });
-        expect(challenge.expiresAt.getTime() - challenge.createdAt.getTime()).toBeGreaterThan(
-          299_000
-        );
-        expect(challenge.expiresAt.getTime() - challenge.createdAt.getTime()).toBeLessThanOrEqual(
-          300_000
-        );
-      });
+      await withSmsSettings(
+        { NODE_ENV: "development", SMS_MOCK_LOG_OTP: "true", LOG_DEVELOPMENT_OTP: "true" },
+        async () => {
+          const response = await requestPhoneOtp(phoneNumber);
+          expect(response.status).toBe(200);
+          expect(response.body).toEqual({ message: "code sent" });
+          const code = await getTestPhoneOtp(phoneNumber);
+          expect(code).toMatch(/^\d{6}$/);
+          expect(info).toHaveBeenCalledWith(`[Local SMS to ***0300] ${code}`);
+          const challenge = await mongoose.connection.db
+            .collection("customerVerification")
+            .findOne({
+              identifier: `phone-number-otp-${phoneNumber}`,
+            });
+          expect(challenge.expiresAt.getTime() - challenge.createdAt.getTime()).toBeGreaterThan(
+            299_000
+          );
+          expect(challenge.expiresAt.getTime() - challenge.createdAt.getTime()).toBeLessThanOrEqual(
+            300_000
+          );
+          expect((await verifyPhoneOtp(phoneNumber, code)).body.user.canVerifyAccountEmail).toBe(
+            true
+          );
+        }
+      );
     } finally {
       info.mockRestore();
     }
@@ -946,6 +975,28 @@ describe("Customer Auth - SMS providers", () => {
   it("requires an injected MSG91 transport in tests", async () => {
     await expect(withSmsSettings(msg91TestEnv, jest.fn())).rejects.toThrow(/stubbed SMS transport/);
     expect(await getTestPhoneOtp(phoneNumber)).toBeUndefined();
+  });
+
+  it("consumes only the exact phone code accepted by the SMS provider", async () => {
+    const transport = jest.fn(async () => msg91Acceptance());
+    await withSmsSettings(
+      msg91TestEnv,
+      async () => {
+        expect((await requestPhoneOtp(phoneNumber)).status).toBe(200);
+        const acceptedCode = transport.mock.calls[0][0].searchParams.get("otp");
+        const otherCode = acceptedCode === "123456" ? "654321" : "123456";
+        await mongoose.connection.db
+          .collection("customerVerification")
+          .updateOne(
+            { identifier: `phone-number-otp-${phoneNumber}` },
+            { $set: { value: `${otherCode}:0` } }
+          );
+        expect((await verifyPhoneOtp(phoneNumber, otherCode)).status).toBe(400);
+        expect(await mongoose.connection.db.collection("customerSession").countDocuments()).toBe(0);
+        expect((await verifyPhoneOtp(phoneNumber, acceptedCode)).status).toBe(200);
+      },
+      transport
+    );
   });
 
   it("signs up and signs back in on the same profile using codes passed to MSG91", async () => {

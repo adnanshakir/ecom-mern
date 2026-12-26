@@ -13,7 +13,7 @@ import {
   storedIndianPhoneVariants,
 } from "../utils/phoneUtils.js";
 import { ensureCustomerProfileIndex } from "../services/customerIdentity.js";
-import { createPhoneOtpLimiter } from "../services/sms/phoneOtpLimits.js";
+import { createPhoneOtpLimiter, phoneOtpPolicy } from "../services/sms/phoneOtpLimits.js";
 import { SmsDeliveryError } from "../services/sms/sms.errors.js";
 import { createSmsService } from "../services/sms/sms.service.js";
 import { enrichCustomerSessionResponse } from "../utils/customerSessionResponse.js";
@@ -38,7 +38,6 @@ const invalidCode = () =>
 
 let customerAuthInstance = null;
 let customerAuthHandler = null;
-let customerPhoneOtpLimits = null;
 
 function accountEmailVerification() {
   const plugin = emailOTP({
@@ -71,6 +70,7 @@ export async function createCustomerAuth({ smsFetch } = {}) {
   }
   const sms = createSmsService(smsConfig, smsFetch);
   const users = db.collection("customerUser");
+  const verifications = db.collection("customerVerification");
 
   await ensureCustomerProfileIndex();
   await users.createIndex({ phoneNumber: 1 }, { unique: true, sparse: true }).catch(() => {
@@ -79,8 +79,7 @@ export async function createCustomerAuth({ smsFetch } = {}) {
     );
   });
 
-  await db
-    .collection("customerVerification")
+  await verifications
     .createIndexes([
       {
         key: { identifier: 1 },
@@ -184,16 +183,7 @@ export async function createCustomerAuth({ smsFetch } = {}) {
           );
         }
 
-        if (sending) {
-          ctx.context.smsReservation = reservation;
-        } else {
-          if (
-            typeof ctx.body.code !== "string" ||
-            !/^\d{6}$/.test(ctx.body.code) ||
-            !(await phoneOtpLimits.wasAccepted(phone))
-          )
-            throw invalidCode();
-        }
+        if (sending) ctx.context.smsReservation = reservation;
 
         // Better Auth looks up the verification and user by the same phone field.
         // Use the original database value for an existing compact legacy account.
@@ -228,28 +218,35 @@ export async function createCustomerAuth({ smsFetch } = {}) {
     plugins: [
       phoneNumber({
         otpLength: 6,
-        expiresIn: 300,
-        allowedAttempts: 5,
+        ...phoneOtpPolicy,
         sendOTP: async ({ phoneNumber, code }, ctx) => {
           const to = normalizePhoneNumber(phoneNumber);
-          const { requestId, nextAllowedAt } = ctx.context.smsReservation;
-          const wait = () => Math.max(0, Math.ceil((nextAllowedAt - Date.now()) / 1000));
+          const { requestId, delay } = ctx.context.smsReservation;
+          const wait = () => phoneOtpLimits.getSendDelay(to).catch(() => delay);
+          const verification = {
+            identifier: `phone-number-otp-${phoneNumber}`,
+            value: `${code}:0`,
+          };
+          let issuedVerification;
           let delivery;
           try {
+            issuedVerification = await verifications.findOne(verification, {
+              projection: { _id: 1 },
+            });
             delivery = await sms.send({
               to,
               template: "phone-verification",
               variables: { code },
             });
-            if (!(await phoneOtpLimits.markAccepted(to, requestId))) {
+            if (!(await phoneOtpLimits.markAccepted(to, requestId, code))) {
               throw new SmsDeliveryError("superseded");
             }
           } catch (error) {
             const details = error instanceof SmsDeliveryError ? error : { category: "internal" };
-            // Better Auth stores the challenge before calling sendOTP. Consume it through its API.
-            if (details.category !== "superseded") {
+            // Clean up only the library's original record. Acceptance lives in the limiter.
+            if (issuedVerification && details.category !== "superseded") {
               try {
-                await auth.api.consumePhoneNumberOTP({ body: { phoneNumber, code } });
+                await verifications.deleteOne({ _id: issuedVerification._id, ...verification });
               } catch {
                 console.error("Customer SMS challenge cleanup failed");
               }
@@ -260,7 +257,7 @@ export async function createCustomerAuth({ smsFetch } = {}) {
               httpStatus: details.httpStatus,
               providerCode: details.providerCode,
             });
-            throw smsUnavailable(wait());
+            throw smsUnavailable(await wait());
           }
           if (
             delivery.requestId &&
@@ -273,7 +270,19 @@ export async function createCustomerAuth({ smsFetch } = {}) {
               requestId: delivery.requestId,
             });
           }
-          ctx.setHeader("X-OTP-Resend-After", String(wait()));
+          ctx.setHeader("X-OTP-Resend-After", String(await wait()));
+        },
+        verifyOTP: async ({ phoneNumber, code }) => {
+          const phone = normalizePhoneNumber(phoneNumber);
+          if (!isCanonicalIndianPhoneNumber(phone) || !/^\d{6}$/.test(code)) return false;
+          const { exhausted, valid } = await phoneOtpLimits.consume(phone, code);
+          if (exhausted) {
+            throw new APIError("FORBIDDEN", {
+              code: "TOO_MANY_ATTEMPTS",
+              message: "Too many attempts. Request a new verification code.",
+            });
+          }
+          return valid;
         },
         phoneNumberValidator: (phone) => isCanonicalIndianPhoneNumber(normalizePhoneNumber(phone)),
         signUpOnVerification: {
@@ -301,15 +310,11 @@ export async function createCustomerAuth({ smsFetch } = {}) {
     return response;
   });
   customerAuthInstance = auth;
-  customerPhoneOtpLimits = phoneOtpLimits;
   return auth;
 }
 
 export async function consumeCustomerPhoneOtp(phoneNumber, code) {
   const auth = getCustomerAuth();
-  if (!(await customerPhoneOtpLimits.wasAccepted(normalizePhoneNumber(phoneNumber)))) {
-    throw invalidCode();
-  }
   return auth.api.consumePhoneNumberOTP({ body: { phoneNumber, code } });
 }
 

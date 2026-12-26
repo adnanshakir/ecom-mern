@@ -1,15 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { useDispatch } from "react-redux";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/authClient";
-import { restoreCustomerSession } from "@/redux/slices/customerAuthSlice";
 
-export function VerifyAccountEmailDialog({ hasAccountEmail, onClose }) {
-  const dispatch = useDispatch();
+export function VerifyAccountEmailDialog({ hasAccountEmail, onClose, onVerified }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
@@ -29,8 +26,7 @@ export function VerifyAccountEmailDialog({ hasAccountEmail, onClose }) {
       if (result.error) {
         setError(result.error.message || "Could not verify your account email");
       } else if (sent) {
-        onClose();
-        dispatch(restoreCustomerSession());
+        onVerified(newEmail);
       } else {
         setSent(true);
       }

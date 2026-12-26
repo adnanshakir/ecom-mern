@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { config } from "../config/config.js";
 import CustomerProfile from "../models/customer/customer.model.js";
 import ApiError from "../utils/apiError.js";
 import { addressStates } from "../utils/indianStates.js";
@@ -72,8 +73,16 @@ export async function writeCustomerName(authUserId, name, session) {
     .limit(2)
     .toArray();
   if (matched.length !== 1)
-    throw new ApiError(409, "Customer name needs identity reconciliation", "CUSTOMER_IDENTITY_CONFLICT");
-  await users.updateOne({ _id: matched[0]._id }, { $set: { name, updatedAt: new Date() } }, { session });
+    throw new ApiError(
+      409,
+      "Customer name needs identity reconciliation",
+      "CUSTOMER_IDENTITY_CONFLICT"
+    );
+  await users.updateOne(
+    { _id: matched[0]._id },
+    { $set: { name, updatedAt: new Date() } },
+    { session }
+  );
 }
 
 const realName = (value) => (typeof value === "string" && /\p{L}/u.test(value) ? value.trim() : "");
@@ -95,6 +104,7 @@ export function customerView(user, profile) {
     name: customerDisplayName(user, profile),
     email: publicEmail(profile?.contactEmail ?? user?.email),
     accountEmail: publicEmail(user?.emailVerified === true ? user.email : user?.accountEmail),
+    canVerifyAccountEmail: config.logDevelopmentOtp,
     phoneNumber: phoneNumberVerified ? user.phoneNumber || "" : "",
     phoneNumberVerified,
     addresses: profile?.addresses ?? [],
