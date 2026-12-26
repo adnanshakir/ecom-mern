@@ -94,6 +94,7 @@ export function customerView(user, profile) {
     isActive: profile?.isActive !== false,
     name: customerDisplayName(user, profile),
     email: publicEmail(profile?.contactEmail ?? user?.email),
+    accountEmail: publicEmail(user?.emailVerified === true ? user.email : user?.accountEmail),
     phoneNumber: phoneNumberVerified ? user.phoneNumber || "" : "",
     phoneNumberVerified,
     addresses: profile?.addresses ?? [],

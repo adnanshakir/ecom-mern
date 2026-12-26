@@ -8,12 +8,14 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProfileHeader } from "./ProfileHeader";
 import { EditProfileDialog } from "./EditProfileDialog";
+import { VerifyAccountEmailDialog } from "./VerifyAccountEmailDialog";
 import { SavedAddresses } from "./SavedAddresses";
 
 export function ProfileView() {
   const logout = useCustomerLogout();
   const { user, authReady, status } = useSelector((state) => state.customerAuth);
   const [editing, setEditing] = useState(false);
+  const [verifyingEmail, setVerifyingEmail] = useState(false);
   const displayName = user?.name || "My Account";
 
   return (
@@ -41,7 +43,7 @@ export function ProfileView() {
               {[
                 ["Full name", user.name],
                 ["Mobile number", user.phoneNumber],
-                ["Email address", user.email],
+                ["Contact email", user.email],
               ].map(([label, value]) => (
                 <div key={label} className="min-w-0">
                   <dt className="text-muted-foreground">{label}</dt>
@@ -49,12 +51,28 @@ export function ProfileView() {
                 </div>
               ))}
             </dl>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-4 text-sm">
+              <div className="min-w-0">
+                <p className="text-muted-foreground">Verified account email</p>
+                <p className="break-words">{user.accountEmail || "Not added yet"}</p>
+              </div>
+              <Button type="button" variant="outline" onClick={() => setVerifyingEmail(true)}>
+                {user.accountEmail ? "Change account email" : "Add account email"}
+              </Button>
+            </div>
           </section>
           <section className="rounded-xl border bg-card p-5">
             <SavedAddresses key={user.id} user={user} />
           </section>
           {editing && (
             <EditProfileDialog key={user.id} user={user} onClose={() => setEditing(false)} />
+          )}
+          {verifyingEmail && (
+            <VerifyAccountEmailDialog
+              key={user.id}
+              hasAccountEmail={Boolean(user.accountEmail)}
+              onClose={() => setVerifyingEmail(false)}
+            />
           )}
         </>
       )}

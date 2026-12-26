@@ -1,6 +1,11 @@
 import mongoose from "mongoose";
 import { pathToFileURL } from "node:url";
 import { createHmac, randomBytes } from "node:crypto";
+import {
+  isCanonicalIndianPhoneNumber,
+  normalizePhoneNumber,
+  storedIndianPhoneVariants,
+} from "../utils/phoneUtils.js";
 
 const collections = [
   "customerAccount",
@@ -25,10 +30,11 @@ const profileReferences = [
 const validId = (id) =>
   (typeof id === "string" && Boolean(id.trim())) || id?._bsontype === "ObjectId";
 
-async function authAliasIndex(db) {
+async function authAliasIndex(db, inspectUser) {
   const aliases = new Map();
   const ambiguous = new Set();
-  for await (const user of db.collection("customerUser").find({}, { projection: { id: 1 } })) {
+  const projection = inspectUser ? { id: 1, phoneNumber: 1, email: 1, emailVerified: 1 } : { id: 1 };
+  for await (const user of db.collection("customerUser").find({}, { projection })) {
     const id = String(user._id);
     const owner = {
       key: (user._id?._bsontype ?? typeof user._id) + ":" + id,
@@ -38,6 +44,7 @@ async function authAliasIndex(db) {
       if (aliases.has(alias) && aliases.get(alias).key !== owner.key) ambiguous.add(alias);
       aliases.set(alias, owner);
     }
+    inspectUser?.(user, owner.key);
   }
   return { aliases, ambiguous };
 }
@@ -94,7 +101,37 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
   );
   const redact = (value) =>
     createHmac("sha256", auditSalt).update(String(value)).digest("hex").slice(0, 12);
-  const { aliases: users, ambiguous: ambiguousAuthIds } = await authAliasIndex(db);
+  const seenPhones = new Set();
+  const duplicatePhones = new Set();
+  const phoneFormats = { canonical: 0, compactLegacy: 0, other: 0, canonicalConflicts: 0 };
+  const needsPhone = [];
+  const { aliases: users, ambiguous: ambiguousAuthIds } = await authAliasIndex(db, (user, ownerKey) => {
+    const canonical = normalizePhoneNumber(user.phoneNumber);
+    const compatible =
+      isCanonicalIndianPhoneNumber(canonical) &&
+      storedIndianPhoneVariants(canonical).includes(user.phoneNumber);
+    if (compatible) {
+      if (user.phoneNumber === canonical) phoneFormats.canonical++;
+      else phoneFormats.compactLegacy++;
+    } else {
+      const missingPhone = user.phoneNumber == null || user.phoneNumber === "";
+      if (user.phoneNumber != null) phoneFormats.other++;
+      const email = typeof user.email === "string" ? user.email.trim() : "";
+      const hasRealEmail =
+        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/@customer\.local$/i.test(email);
+      needsPhone.push({
+        userId: String(user._id),
+        ownerKey,
+        phone: missingPhone ? "missing" : "unsupported",
+        email: hasRealEmail ? (user.emailVerified === true ? "verified" : "unverified") : "missing",
+      });
+    }
+    if (isCanonicalIndianPhoneNumber(canonical)) {
+      if (seenPhones.has(canonical)) duplicatePhones.add(canonical);
+      seenPhones.add(canonical);
+    }
+  });
+  phoneFormats.canonicalConflicts = duplicatePhones.size;
 
   const profiles = new Map();
   const byAuthId = new Map();
@@ -164,6 +201,16 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
     authenticationUsersWithoutProfiles: counts.customerUser - matchedUsers.size,
     bsonObjectIdProfileReferences: bsonAuthRefs,
     ambiguousAuthAliases: ambiguousAuthIds.size,
+    phoneFormats,
+    phoneEnrollment: {
+      accounts: needsPhone.length,
+      missingPhone: needsPhone.filter(({ phone }) => phone === "missing").length,
+      unsupportedPhone: needsPhone.filter(({ phone }) => phone === "unsupported").length,
+      verifiedEmail: needsPhone.filter(({ email }) => email === "verified").length,
+      unverifiedEmail: needsPhone.filter(({ email }) => email === "unverified").length,
+      noRealEmail: needsPhone.filter(({ email }) => email === "missing").length,
+      linkedProfile: needsPhone.filter(({ ownerKey }) => matchedUsers.has(ownerKey)).length,
+    },
     brokenReferences,
     potentiallyObsoleteCollections: ["customers", "customerrefreshtokens"].filter((name) =>
       present.has(name)
@@ -173,6 +220,11 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
       missingAuthenticationReferences: missingAuthRefs.slice(0, 10).map(redact),
       orphanProfiles: orphanProfiles.slice(0, 10).map(redact),
       ambiguousAuthAliases: [...ambiguousAuthIds].slice(0, 10).map(redact),
+      needsPhoneEnrollment: needsPhone.slice(0, 10).map(({ userId, phone, email }) => ({
+        reference: redact(userId),
+        phone,
+        email,
+      })),
     },
   };
 }
