@@ -42,7 +42,8 @@ export function HeroBanner() {
   const currentSlide = slides[currentIndex] || slides[0];
   const rawImageUrl = currentSlide.image?.url || "/banner-1.webp";
   const imageUrl =
-    typeof rawImageUrl === "string" && (rawImageUrl.startsWith("/") || !rawImageUrl.startsWith("http"))
+    typeof rawImageUrl === "string" &&
+    (rawImageUrl.startsWith("/") || !rawImageUrl.startsWith("http"))
       ? rawImageUrl.replace(/\.(png|webp)$/i, ".webp")
       : rawImageUrl;
   const href = currentSlide.href || "/category/all";
@@ -62,6 +63,10 @@ export function HeroBanner() {
             src={imageUrl}
             alt={currentSlide.title || "Hero Banner"}
             decoding="async"
+            onError={({ currentTarget }) => {
+              if (currentTarget.getAttribute("src") !== "/banner-1.webp")
+                currentTarget.src = "/banner-1.webp";
+            }}
             className="w-full h-full object-cover object-center transition-all duration-700 ease-in-out group-hover/link:scale-[1.01]"
           />
         </Link>

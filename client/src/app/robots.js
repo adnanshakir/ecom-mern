@@ -8,16 +8,7 @@ export default function robots() {
       {
         userAgent: "*",
         allow: "/",
-        disallow: [
-          "/cart",
-          "/checkout",
-          "/account",
-          "/orders",
-          "/admin",
-          "/login",
-          "/profile",
-          "/wishlist",
-        ],
+        disallow: ["/cart", "/checkout", "/account", "/admin", "/login", "/profile", "/wishlist"],
       },
     ],
     sitemap: `${siteUrl}/sitemap.xml`,

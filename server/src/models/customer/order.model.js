@@ -36,6 +36,7 @@ const orderSchema = new mongoose.Schema(
     idempotencyKey: { type: String, trim: true },
     quoteId: String,
     shippingBookingActive: Boolean,
+    shippingCancellationRequested: Boolean,
     shippingMode: String,
     shippingPackage: { type: mongoose.Schema.Types.Mixed },
     shippingOption: { type: mongoose.Schema.Types.Mixed },

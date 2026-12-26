@@ -4,12 +4,11 @@ import { PricingBreakdown } from "@/components/orders/OrderSections";
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useDispatch, useSelector, useStore } from "react-redux";
-import { ArrowLeft, Loader2, MapPin, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
+import { useDispatch, useSelector } from "react-redux";
+import { ArrowLeft, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
-import { setCustomerAuthSession } from "@/redux/slices/customerAuthSlice";
-import { selectDeliveryAddress, selectPaymentMethod } from "@/redux/slices/cartSlice";
+import { selectPaymentMethod } from "@/redux/slices/cartSlice";
 import { refreshCustomerCart } from "@/redux/slices/cartSlice";
 import {
   createPaymentOrderRequest,
@@ -18,81 +17,36 @@ import {
   reconcilePaymentRequest,
   verifyPaymentRequest,
 } from "@/services/storefront/payments";
-import {
-  getCustomerProfileRequest,
-  updateCustomerProfileRequest,
-} from "@/services/storefront/customerAuth";
-import { formatPrice } from "@/lib/formatCurrency";
+import { SavedAddresses } from "../account/SavedAddresses";
+import { selectedSavedAddress, addressFingerprint } from "@/lib/cartDelivery.mjs";
+import { detailSeparator, formatPrice } from "@/lib/formatCurrency";
 import { Button } from "@/components/ui/button";
 
 import { loadRazorpay } from "@/services/storefront/razorpay";
 const RECONCILIATION_STORAGE_KEY = "fibio:pending-reconciliation";
 const RECONCILIATION_POLL_MS = 4000;
-const EMPTY_ADDRESS = {
-  label: "Home",
-  fullName: "",
-  line1: "",
-  line2: "",
-  city: "",
-  state: "",
-  postalCode: "",
-  country: "India",
-  phone: "",
-};
-
-const ADDRESS_FIELD_CONFIG = [
-  { key: "label", placeholder: "Label (e.g. Home, Office)" },
-  { key: "fullName", placeholder: "Full name *" },
-  { key: "line1", placeholder: "House / flat / street *" },
-  { key: "line2", placeholder: "Landmark / area (optional)" },
-  { key: "city", placeholder: "City *" },
-  { key: "state", placeholder: "State" },
-  { key: "postalCode", placeholder: "Postal code *" },
-  { key: "phone", placeholder: "Recipient mobile number *" },
-];
-
-const getDefaultFullName = (currentUser) => {
-  const candidate = currentUser?.name?.trim();
-  if (!candidate) return "";
-  if (candidate === currentUser?.phoneNumber || candidate === currentUser?.phone) return "";
-  if (/^(?:\+?91)?\d{10}$/.test(candidate.replace(/\s/g, ""))) return "";
-  return candidate;
-};
-
 export function CheckoutView() {
+  const owner = useSelector((state) => state.customerAuth.user?.id);
+  return <Checkout key={owner || "anonymous"} />;
+}
+
+function Checkout() {
   const router = useRouter();
   const dispatch = useDispatch();
   const authStatus = useSelector((state) => state.customerAuth.status);
   const authReady = useSelector((state) => state.customerAuth.authReady);
   const user = useSelector((state) => state.customerAuth.user);
   const customerId = user?.id;
-  const authEpoch = useSelector((state) => state.customerAuth.authEpoch);
-  const store = useStore();
-  const currentAddressSession = () => {
-    const auth = store.getState().customerAuth;
-    if (
-      auth.status !== "authenticated" ||
-      auth.user?.id !== customerId ||
-      auth.authEpoch !== authEpoch
-    ) {
-      return null;
-    }
-    return auth.user;
-  };
   const reconciliationKey = `${RECONCILIATION_STORAGE_KEY}:${customerId}`;
   const cartQuoteId = useSelector((state) => state.cart.pricing?.quoteId);
   const [directCheckoutItem, setDirectCheckoutItem] = useState(undefined);
   const [quoteResult, setQuoteResult] = useState(null);
   const paymentMethod = useSelector((s) => s.cart.paymentMethod);
   const setPaymentMethod = (value) => dispatch(selectPaymentMethod(value));
-  const [alternate, setAlternate] = useState(null);
   const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [isPaying, setIsPaying] = useState(false);
-  const [addresses, setAddresses] = useState([]);
-  const [selectedAddressId, setSelectedAddressId] = useState("");
-  const [addressForm, setAddressForm] = useState(null);
-  const [addressOwner, setAddressOwner] = useState(null);
-  const addressLoading = addressOwner !== customerId;
+  const selectedAddress = useSelector(selectedSavedAddress);
+  const selectedAddressId = selectedAddress?._id;
   const [recovery, setPaymentReconciliation] = useState(null);
   const paymentReconciliation = recovery?.customerId === customerId ? recovery : null;
   const [isReconciling, setIsReconciling] = useState(false);
@@ -168,42 +122,22 @@ export function CheckoutView() {
     }
   }, [authReady, authStatus, router]);
 
-  useEffect(() => {
-    if (!authReady || authStatus !== "authenticated") return;
-    const controller = new AbortController();
-    getCustomerProfileRequest(controller.signal)
-      .then(({ data }) => {
-        if (controller.signal.aborted) return;
-        const savedAddresses = data.data?.addresses || [];
-        setAddresses(savedAddresses);
-        setSelectedAddressId(
-          savedAddresses.find(
-            (a) => a._id === sessionStorage.getItem("delivery-address:" + customerId)
-          )?._id ||
-            savedAddresses.find((address) => address.isDefault)?._id ||
-            savedAddresses[0]?._id ||
-            ""
-        );
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        setAddresses([]);
-        setSelectedAddressId("");
-        toast.error("Unable to load saved addresses");
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setAddressOwner(customerId);
-      });
-    return () => controller.abort();
-  }, [authReady, authStatus, customerId]);
-
   const selectionKey = directCheckoutItem
     ? `${directCheckoutItem.variantId}:${directCheckoutItem.quantity}`
     : cartQuoteId || "cart";
-  const addressVersion = JSON.stringify(addresses.find((a) => a._id === selectedAddressId));
+  const addressVersion = addressFingerprint(selectedAddress);
   const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${addressVersion}:${paymentMethod}:${quoteAttempt}`;
   const quote = quoteResult?.key === quoteKey ? quoteResult.data : null;
-  const quoteError = quoteResult?.key === quoteKey ? quoteResult.error : null;
+  const quoteError = quoteResult?.key === quoteKey ? (quoteResult.error ?? quote?.deliveryError) : null;
+  const eligibility = quote?.eligibility;
+  const canPlaceOrder = Boolean(
+    quote?.delivery?.options?.length && quote.pricing.canCheckout && eligibility?.[paymentMethod] !== false
+  );
+  // Older servers can return a priced delivery without explicit method eligibility.
+  const canTryMethod = (method) =>
+    eligibility?.[method] ??
+    Boolean(selectedAddressId && (quote?.delivery || quoteError?.status === 422));
+
   useEffect(() => {
     if (
       authStatus !== "authenticated" ||
@@ -212,25 +146,6 @@ export function CheckoutView() {
     )
       return;
     const controller = new AbortController();
-    const other = paymentMethod === "cod" ? "prepaid" : "cod";
-    if (selectedAddressId) {
-      dispatch(selectDeliveryAddress(selectedAddressId));
-      sessionStorage.setItem("delivery-address:" + customerId, selectedAddressId);
-      quoteCheckoutRequest(
-        { ...directCheckoutItem, addressId: selectedAddressId, paymentMethod: other },
-        controller.signal
-      )
-        .then(({ data }) => {
-          if (!controller.signal.aborted)
-            setAlternate({
-              key: quoteKey,
-              available: Boolean(data.data.delivery?.options?.length),
-            });
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setAlternate({ key: quoteKey, available: false });
-        });
-    }
     quoteCheckoutRequest(
       { ...directCheckoutItem, addressId: selectedAddressId || undefined, paymentMethod },
       controller.signal
@@ -242,7 +157,12 @@ export function CheckoutView() {
         if (!controller.signal.aborted)
           setQuoteResult({
             key: quoteKey,
-            error: error.response?.data?.message || "Unable to load current checkout prices.",
+            error: {
+              message: error.response?.data?.message || "Unable to load current checkout prices.",
+              status: error.response?.status,
+              retryable:
+                !error.response || error.response.status >= 500 || error.response.status === 429,
+            },
           });
       });
     const timer = setTimeout(() => setQuoteAttempt((n) => n + 1), 300000);
@@ -250,15 +170,7 @@ export function CheckoutView() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [
-    authStatus,
-    directCheckoutItem,
-    quoteKey,
-    selectedAddressId,
-    customerId,
-    paymentMethod,
-    dispatch,
-  ]);
+  }, [authStatus, directCheckoutItem, quoteKey, selectedAddressId, customerId, paymentMethod]);
 
   const checkoutItems = quote?.items ?? [];
   const checkoutCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -394,67 +306,8 @@ export function CheckoutView() {
     paymentReconciliation?.status,
   ]);
 
-  /** Replace the saved addresses with the current list from this tab. */
-  const saveAddress = async (event) => {
-    event.preventDefault();
-    const nextAddress = { ...addressForm };
-    if (!nextAddress.fullName?.trim() || !nextAddress.line1.trim() || !nextAddress.city.trim()) {
-      toast.error("Full name, house/street, and city are required");
-      return;
-    }
-    if (!/^[1-9]\d{5}$/.test(nextAddress.postalCode.trim())) {
-      toast.error("Enter a six-digit Indian pincode");
-      return;
-    }
-    if (!/^(?:\+?91)?[6-9]\d{9}$/.test(nextAddress.phone.replace(/[\s()-]/g, ""))) {
-      toast.error("Enter a valid Indian recipient mobile number");
-      return;
-    }
-
-    const nextAddresses = nextAddress._id
-      ? addresses.map((address) => (address._id === nextAddress._id ? nextAddress : address))
-      : [...addresses, { ...nextAddress, isDefault: addresses.length === 0 }];
-
-    if (!currentAddressSession()) return;
-    try {
-      const { data } = await updateCustomerProfileRequest({ addresses: nextAddresses });
-      const current = currentAddressSession();
-      if (!current) return;
-      const saved = data.data.addresses || nextAddresses;
-      dispatch(setCustomerAuthSession({ ...current, addresses: saved }));
-      setAddresses(saved);
-      setSelectedAddressId(nextAddress._id || saved[saved.length - 1]?._id || "");
-      setQuoteAttempt((attempt) => attempt + 1);
-      setAddressForm(null);
-      toast.success("Address saved");
-    } catch (error) {
-      if (currentAddressSession())
-        toast.error(error.response?.data?.message || "Unable to save address");
-    }
-  };
-
-  /** Replace the saved addresses after removing the selected address. */
-  const removeAddress = async (addressId) => {
-    if (!currentAddressSession()) return;
-    try {
-      const { data } = await updateCustomerProfileRequest({
-        addresses: addresses.filter((address) => address._id !== addressId),
-      });
-      const current = currentAddressSession();
-      if (!current) return;
-      const saved = data.data.addresses || [];
-      dispatch(setCustomerAuthSession({ ...current, addresses: saved }));
-      setAddresses(saved);
-      setSelectedAddressId(saved[0]?._id || "");
-    } catch (error) {
-      if (currentAddressSession())
-        toast.error(error.response?.data?.message || "Unable to remove address");
-    }
-  };
-
-  /** Load and validate the gateway before creating an order or opening checkout. */
   const pay = async () => {
-    if (paymentInProgress.current || !quote?.pricing.canCheckout) return;
+    if (paymentInProgress.current || !canPlaceOrder) return;
     if (!selectedAddressId || paymentReconciliation) {
       if (paymentReconciliation) {
         toast.error(
@@ -511,7 +364,6 @@ export function CheckoutView() {
         router.replace("/account/orders/" + order.orderId);
         return;
       }
-      const selectedAddress = quote.shippingAddress;
       const razorpay = new Razorpay({
         key: order.keyId,
         amount: order.amount,
@@ -519,7 +371,7 @@ export function CheckoutView() {
         name: "Fibio Wholesale",
         description: `${checkoutCount} item${checkoutCount === 1 ? "" : "s"}`,
         order_id: order.razorpayOrderId,
-        prefill: { name: selectedAddress?.fullName || user?.name || "" },
+        prefill: { name: quote.shippingAddress?.fullName || selectedAddress?.fullName || user?.name || "" },
         theme: { color: "#033936" },
         handler: async (payment) => {
           reconcilingRef.current = true;
@@ -627,47 +479,24 @@ export function CheckoutView() {
     }
   };
 
-  if (
-    !authReady ||
-    authStatus === "loading" ||
-    (authStatus === "authenticated" && !quote && !quoteError && directCheckoutItem !== false)
-  ) {
+  if (!authReady || authStatus === "loading" || directCheckoutItem === undefined) {
     return (
       <div className="flex justify-center py-32">
-        <Loader2 className="size-5 animate-spin text-[#033936]" />
+        <Loader2 className="size-5 animate-spin" />
       </div>
     );
   }
-  if (authStatus !== "authenticated") return null;
-  if (quoteError || directCheckoutItem === false) {
+  if (authStatus !== "authenticated" || !user) return null;
+  if (directCheckoutItem === false)
     return (
       <div className="mx-auto max-w-xl px-4 py-24 text-center">
-        <p role="alert">{quoteError || "Select a product to use Buy now."}</p>
-        <Button
-          className="mt-4"
-          onClick={() =>
-            quoteError ? setQuoteAttempt((attempt) => attempt + 1) : router.push("/cart")
-          }
-        >
-          {quoteError ? "Refresh checkout" : "Back to cart"}
+        <p role="alert">Select a product to use Buy now.</p>
+        <Button className="mt-4" onClick={() => router.push("/cart")}>
+          Back to cart
         </Button>
-        {quoteError && selectedAddressId && alternate?.key === quoteKey && alternate.available && (
-          <Button
-            variant="outline"
-            onClick={() => setPaymentMethod(paymentMethod === "cod" ? "prepaid" : "cod")}
-          >
-            Switch to {paymentMethod === "cod" ? "online payment" : "Cash on Delivery"}
-          </Button>
-        )}
-        {quoteError && selectedAddressId && (
-          <Button className="mt-4" onClick={() => setSelectedAddressId("")}>
-            Choose another address
-          </Button>
-        )}
       </div>
     );
-  }
-  if (!checkoutItems.length && !paymentReconciliation) {
+  if (quote && !checkoutItems.length && !paymentReconciliation) {
     return (
       <div className="mx-auto max-w-xl px-4 py-24 text-center">
         <p className="font-medium">Your cart is empty.</p>
@@ -677,16 +506,6 @@ export function CheckoutView() {
       </div>
     );
   }
-
-  const deliveryAddresses = addresses.map((address) =>
-    address._id === selectedAddressId && quote?.shippingAddress
-      ? { ...address, ...quote.shippingAddress }
-      : address
-  );
-
-  const openNewAddressForm = () => {
-    setAddressForm({ ...EMPTY_ADDRESS, fullName: getDefaultFullName(user) });
-  };
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
@@ -710,103 +529,13 @@ export function CheckoutView() {
       </div>
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="rounded-lg border bg-card p-6">
-          <div className="flex items-center justify-between">
-            <h1 className="text-xl font-semibold">Delivery address</h1>
-            <button
-              className="inline-flex items-center gap-1 text-sm text-[#033936]"
-              onClick={openNewAddressForm}
-            >
-              <Plus className="size-4" /> Add address
-            </button>
-          </div>
-          {addressLoading ? (
-            <Loader2 className="mt-8 size-5 animate-spin text-[#033936]" />
-          ) : !addresses.length ? (
-            <button
-              className="mt-6 flex w-full items-center gap-3 rounded-lg border border-dashed p-4 text-left text-sm"
-              onClick={openNewAddressForm}
-            >
-              <MapPin className="size-5 text-[#033936]" /> Add a delivery address
-            </button>
-          ) : (
-            <div className="mt-5 grid gap-3">
-              {deliveryAddresses.map((address) => (
-                <div
-                  key={address._id}
-                  className={`rounded-lg border p-4 ${selectedAddressId === address._id ? "border-[#033936] ring-1 ring-[#033936]" : ""}`}
-                >
-                  <label className="flex cursor-pointer gap-3">
-                    <input
-                      type="radio"
-                      checked={selectedAddressId === address._id}
-                      onChange={() => setSelectedAddressId(address._id)}
-                    />
-                    <span className="min-w-0 text-sm">
-                      <strong>{address.label || "Address"}</strong>
-                      {address.fullName && (
-                        <span className="mt-0.5 block font-medium text-foreground">
-                          {address.fullName}
-                        </span>
-                      )}
-                      <span className="mt-1 block text-muted-foreground">
-                        {address.line1}
-                        {address.line2 ? `, ${address.line2}` : ""}, {address.city}, {address.state}{" "}
-                        - {address.postalCode}
-                      </span>
-                      <span className="block text-muted-foreground">
-                        {address.country} · {address.phone}
-                      </span>
-                    </span>
-                  </label>
-                  <div className="mt-3 flex gap-3 pl-6 text-xs">
-                    <button
-                      className="inline-flex items-center gap-1 text-[#033936]"
-                      onClick={() =>
-                        setAddressForm({
-                          ...EMPTY_ADDRESS,
-                          ...address,
-                          fullName: address.fullName || getDefaultFullName(user),
-                        })
-                      }
-                    >
-                      <Pencil className="size-3" /> Edit
-                    </button>
-                    <button
-                      className="inline-flex items-center gap-1 text-destructive"
-                      onClick={() => removeAddress(address._id)}
-                    >
-                      <Trash2 className="size-3" /> Remove
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-          {addressForm && (
-            <form
-              onSubmit={saveAddress}
-              className="mt-5 grid gap-3 rounded-lg border bg-muted/20 p-4"
-            >
-              {ADDRESS_FIELD_CONFIG.map(({ key, placeholder }) => (
-                <input
-                  key={key}
-                  className="h-10 rounded-md border bg-background px-3 text-sm"
-                  aria-label={placeholder}
-                  placeholder={placeholder}
-                  value={addressForm[key] || ""}
-                  onChange={(event) =>
-                    setAddressForm({ ...addressForm, [key]: event.target.value })
-                  }
-                />
-              ))}
-              <div className="flex gap-2">
-                <Button type="submit">Save address</Button>
-                <Button type="button" variant="outline" onClick={() => setAddressForm(null)}>
-                  Cancel
-                </Button>
-              </div>
-            </form>
-          )}
+          <SavedAddresses
+            user={user}
+            selectedId={selectedAddressId}
+            quotedAddress={quote?.shippingAddress}
+            checkout
+            disabled={isPaying}
+          />
         </div>
 
         <div className="h-fit rounded-lg border bg-card p-6">
@@ -814,41 +543,79 @@ export function CheckoutView() {
           <fieldset className="mt-5 space-y-2">
             <legend className="font-semibold">Payment method</legend>
             {["prepaid", "cod"].map((value) => {
-              const disabled =
-                !selectedAddressId ||
-                (value !== paymentMethod && !(alternate?.key === quoteKey && alternate.available));
+              const disabled = !canTryMethod(value) || isPaying;
               return (
-                <label key={value} className="flex items-center gap-2 text-sm">
+                <label
+                  key={value}
+                  className={"flex items-center gap-2 text-sm " + (disabled ? "opacity-55" : "")}
+                >
                   <input
                     type="radio"
                     name="paymentMethod"
                     checked={paymentMethod === value}
-                    disabled={disabled || isPaying}
+                    disabled={disabled}
                     onChange={() => setPaymentMethod(value)}
                   />
                   {value === "cod" ? "Cash on Delivery" : "Pay online with Razorpay"}
-                  {disabled &&
-                    value !== paymentMethod &&
-                    (alternate?.key === quoteKey ? " (unavailable)" : " (checking)")}
                 </label>
               );
             })}
-            {quote.delivery && (
-              <p className="text-sm">
-                Delivery available{" "}
-                {quote.delivery.options[0]?.estimatedDelivery &&
-                  " · " + quote.delivery.options[0].estimatedDelivery}
+            {selectedAddressId && !quote && !quoteError && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Checking delivery…
               </p>
             )}
+            {eligibility && !eligibility.prepaid && !eligibility.cod && (
+              <p role="status" className="text-sm">
+                Delivery is unavailable for this pincode. Please select another address.
+              </p>
+            )}
+            {eligibility && (eligibility.prepaid || eligibility.cod) && !eligibility.cod && (
+              <p className="text-sm text-muted-foreground">
+                Cash on Delivery is unavailable for this pincode.
+              </p>
+            )}
+            {eligibility && !eligibility.prepaid && eligibility.cod && (
+              <p className="text-sm text-muted-foreground">
+                Online payment is unavailable for this pincode.
+              </p>
+            )}
+            {quote?.delivery && (
+              <p className="text-sm">
+                Delivery available
+                {quote.delivery.options[0]?.estimatedDelivery &&
+                  detailSeparator + quote.delivery.options[0].estimatedDelivery}
+              </p>
+            )}
+            {quoteError && (
+              <div className="grid gap-2 text-sm" role="alert">
+                <p>
+                  {quoteError.retryable
+                    ? "Unable to check delivery right now."
+                    : quoteError.message}
+                </p>
+                {quoteError.retryable && (
+                  <Button
+                    className="w-fit"
+                    variant="outline"
+                    onClick={() => setQuoteAttempt((n) => n + 1)}
+                  >
+                    Retry delivery
+                  </Button>
+                )}
+              </div>
+            )}
           </fieldset>
-          <div className="mt-6 border-t pt-4">
-            <PricingBreakdown
-              pricing={quote.pricing}
-              method={paymentMethod}
-              shippingAvailable={Boolean(selectedAddressId)}
-              checkout
-            />
-          </div>
+          {quote && (!selectedAddressId || quote.delivery) && (
+            <div className="mt-6 border-t pt-4">
+              <PricingBreakdown
+                pricing={quote.pricing}
+                method={paymentMethod}
+                shippingAvailable={Boolean(quote.delivery)}
+                checkout
+              />
+            </div>
+          )}
           {paymentReconciliation && (
             <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
               <p className="font-medium text-foreground">
@@ -886,13 +653,7 @@ export function CheckoutView() {
             className="mt-6 w-full bg-[#033936] text-white hover:bg-[#022826]"
             size="lg"
             onClick={pay}
-            disabled={
-              isPaying ||
-              addressLoading ||
-              !selectedAddressId ||
-              !quote.pricing.canCheckout ||
-              Boolean(paymentReconciliation)
-            }
+            disabled={isPaying || !canPlaceOrder || Boolean(paymentReconciliation)}
           >
             {isPaying ? (
               <>

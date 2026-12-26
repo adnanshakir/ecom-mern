@@ -344,7 +344,7 @@ describe("notificationAudience", () => {
     });
   });
 
-  it("handles empty DB, invalid categoryId, wishlist variant image fallback, address fullName fallback, and cart+wishlist category precedence", async () => {
+  it("handles empty DB, invalid categoryId, wishlist variant image fallback, profile name precedence, and cart+wishlist category precedence", async () => {
     // Empty DB coverage for all segments
     for (const seg of [
       "cart",
@@ -391,10 +391,11 @@ describe("notificationAudience", () => {
       stock: 5,
     });
 
-    // Customer without customerUser doc -> falls back to default address fullName
+    // A saved profile name identifies the account holder even when an address names another recipient.
     const cAddr = await CustomerProfile.create({
       authUserId: "no-user-doc",
       isActive: true,
+      fullName: "Profile Name",
       addresses: [
         {
           fullName: "Addr Name",
@@ -424,7 +425,7 @@ describe("notificationAudience", () => {
 
     const wlAud = await resolveAudience("wishlist");
     expect(wlAud).toHaveLength(1);
-    expect(wlAud[0].name).toBe("Addr Name");
+    expect(wlAud[0].name).toBe("Profile Name");
     expect(wlAud[0].product).toEqual({
       name: "WishProd",
       slug: "wish-prod",

@@ -1,9 +1,9 @@
 import Image from "next/image";
-import { Check, Package } from "lucide-react";
+import { Package } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
-import { formatPrice } from "@/lib/formatCurrency";
+import { detailSeparator, formatDiscount, formatPrice } from "@/lib/formatCurrency";
 
 export const statusLabel = (status) =>
   status === "packed"
@@ -12,6 +12,17 @@ export const statusLabel = (status) =>
 
 export const orderPaymentMethod = (order) =>
   order.payment?.method === "cod" ? "Cash on Delivery" : "Razorpay";
+
+export function orderPaymentStatus(order) {
+  const { orderStatus, payment } = order;
+  if (payment?.method === "cod") {
+    if (payment.status === "paid") return "Payment collected";
+    if (orderStatus === "cancelled" && payment.status === "pending") return "No payment due";
+    if (orderStatus === "delivered" && payment.status === "pending")
+      return "Collection confirmation pending";
+  }
+  return statusLabel(payment?.status);
+}
 
 export function orderDisplayStatus(order) {
   if (
@@ -41,13 +52,14 @@ export function OrderStatus({ order }) {
   return <Badge className={"rounded-md " + color}>{status}</Badge>;
 }
 
-export function OrderSection({ title, children }) {
+export function OrderSection({ title, actions, children }) {
   return (
-    <Card className="border-0 shadow-sm">
-      <CardHeader>
+    <Card className="min-w-0 gap-3 border-0 py-4 shadow-sm">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle>
           <h2>{title}</h2>
         </CardTitle>
+        {actions}
       </CardHeader>
       <CardContent className="grid gap-3 text-sm">{children}</CardContent>
     </Card>
@@ -68,12 +80,12 @@ export function PurchasedItem({ item, preview = false }) {
         <p className="break-words font-medium">{item.name}</p>
         {(item.variant || item.sku) && (
           <p className="mt-0.5 break-words text-xs text-muted-foreground">
-            {[item.variant, item.sku].filter(Boolean).join(" ? ")}
+            {[item.variant, item.sku].filter(Boolean).join(detailSeparator)}
           </p>
         )}
         <p className="mt-1 text-xs text-muted-foreground">
           Qty {item.quantity}
-          {!preview && " ? " + formatPrice(item.unitPrice) + " each"}
+          {!preview && detailSeparator + formatPrice(item.unitPrice) + " each"}
         </p>
       </div>
       <p className="shrink-0 text-right font-medium tabular-nums">
@@ -107,8 +119,7 @@ function Amount({ label, value, negative = false }) {
     <div className="flex justify-between gap-3">
       <dt className="text-muted-foreground">{label}</dt>
       <dd className="shrink-0 text-right tabular-nums">
-        {negative && "−"}
-        {formatPrice(value)}
+        {negative ? formatDiscount(value) : formatPrice(value)}
       </dd>
     </div>
   );
@@ -157,17 +168,21 @@ export function PaymentSummary({ order, admin = false }) {
   const balance =
     order.orderStatus !== "cancelled" &&
     (payment.status === "paid"
-      ? "Amount paid"
+      ? payment.method === "cod"
+        ? null
+        : "Amount paid"
       : payment.status === "pending"
         ? payment.method === "cod"
-          ? "Payable on delivery"
+          ? order.orderStatus === "delivered"
+            ? null
+            : "Payable on delivery"
           : "Amount outstanding"
         : null);
   return (
     <OrderSection title="Payment summary">
       <p>
         {orderPaymentMethod(order)}{" "}
-        <span className="text-muted-foreground">? {statusLabel(payment.status)}</span>
+        <span className="text-muted-foreground">· {orderPaymentStatus(order)}</span>
       </p>
       <PricingBreakdown pricing={order} method={payment.method} />
       {balance && (
@@ -179,7 +194,7 @@ export function PaymentSummary({ order, admin = false }) {
         <p>
           Refund {payment.refundStatus}
           {payment.refundAmountPaise != null &&
-            " ? " + formatPrice(payment.refundAmountPaise / 100)}
+            detailSeparator + formatPrice(payment.refundAmountPaise / 100)}
         </p>
       )}
       {admin && payment.razorpayPaymentId && (
@@ -191,106 +206,6 @@ export function PaymentSummary({ order, admin = false }) {
         <p className="break-all text-xs text-muted-foreground">Refund ID {payment.refundId}</p>
       )}
       {admin && payment.refundError && <p className="text-destructive">{payment.refundError}</p>}
-    </OrderSection>
-  );
-}
-
-const stages = [
-  ["placed", "Order placed", []],
-  ["packed", "Processing", ["created", "pickup_scheduled"]],
-  ["shipped", "Shipped", ["picked_up", "in_transit"]],
-  ["out_for_delivery", "Out for delivery", ["out_for_delivery"]],
-  ["delivered", "Delivered", ["delivered"]],
-];
-
-export function DeliveryProgress({ order, shipment }) {
-  const current = stages.findIndex(([status]) => status === order.orderStatus);
-  const paymentPending =
-    order.payment.method !== "cod" && ["failed", "pending"].includes(order.payment.status);
-  if (order.orderStatus === "cancelled" || paymentPending)
-    return <p>{orderDisplayStatus(order)}</p>;
-  return (
-    <>
-      <ol className="grid gap-4 sm:grid-cols-5">
-        {stages.map(([key, label, statuses], index) => {
-          const scans = shipment?.history?.filter((event) => statuses.includes(event.status)) ?? [];
-          const date =
-            key === "placed"
-              ? order.createdAt
-              : key === "packed"
-                ? shipment?.bookedAt || scans[0]?.at
-                : key === "delivered"
-                  ? scans[0]?.at || shipment?.deliveredAt
-                  : scans[0]?.at;
-          return (
-            <li
-              key={key}
-              className="flex items-start gap-2 sm:flex-col"
-              aria-current={index === current ? "step" : undefined}
-            >
-              <span
-                className={
-                  "flex size-6 shrink-0 items-center justify-center rounded-full border " +
-                  (index <= current
-                    ? "border-primary bg-primary text-primary-foreground"
-                    : "border-border text-muted-foreground")
-                }
-              >
-                {index < current ? (
-                  <Check aria-label="Completed" className="size-3.5" />
-                ) : (
-                  <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
-                )}
-              </span>
-              <div className={index > current ? "text-muted-foreground" : "font-medium"}>
-                <p>{label}</p>
-                {index <= current && orderDate(date) && (
-                  <time className="block text-xs font-normal text-muted-foreground">
-                    {orderDate(date)}
-                  </time>
-                )}
-              </div>
-            </li>
-          );
-        })}
-      </ol>
-      {shipment?.status === "failed" && (
-        <p className="text-muted-foreground">Shipment booking failed</p>
-      )}
-      {shipment?.cancellationPending && (
-        <p className="text-muted-foreground">Awaiting carrier cancellation confirmation</p>
-      )}
-      {shipment?.stale && (
-        <p className="text-muted-foreground">Showing the last available tracking update.</p>
-      )}
-    </>
-  );
-}
-
-export function TrackingHistory({ shipment }) {
-  if (!shipment?.history?.length) return null;
-  return (
-    <OrderSection title="Tracking history">
-      <ol className="divide-y">
-        {[...shipment.history]
-          .sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
-          .map((event, index) => (
-            <li
-              key={index}
-              className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 py-2 first:pt-0 last:pb-0"
-            >
-              <div>
-                <p>{statusLabel(event.providerStatus || event.status)}</p>
-                {event.location && (
-                  <p className="text-xs text-muted-foreground">{event.location}</p>
-                )}
-              </div>
-              {orderDate(event.at) && (
-                <time className="text-xs text-muted-foreground">{orderDate(event.at)}</time>
-              )}
-            </li>
-          ))}
-      </ol>
     </OrderSection>
   );
 }

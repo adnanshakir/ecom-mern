@@ -1,6 +1,6 @@
 import { fromNodeHeaders } from "better-auth/node";
 import { getCustomerAuth } from "../config/customerAuth.js";
-import CustomerProfile from "../models/customer/customer.model.js";
+import { customerView, resolveCustomerProfile } from "../services/customerIdentity.js";
 import ApiError from "../utils/apiError.js";
 
 export const authenticateCustomerSession = async (req, res, next) => {
@@ -15,12 +15,8 @@ export const authenticateCustomerSession = async (req, res, next) => {
       throw new ApiError(401, "Unauthorized: Invalid or expired customer session");
     }
 
-    const customerProfile = await CustomerProfile.findOneAndUpdate(
-      { authUserId: session.user.id },
-      { $setOnInsert: { authUserId: session.user.id } },
-      { upsert: true, returnDocument: "after", setDefaultsOnInsert: true }
-    );
-    req.customer = session.user;
+    const customerProfile = await resolveCustomerProfile(session.user.id);
+    req.customer = customerView(session.user, customerProfile);
     req.customerProfile = customerProfile;
     req.session = session.session;
     next();

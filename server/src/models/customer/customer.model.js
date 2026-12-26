@@ -12,9 +12,11 @@ const customerProfileSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    fullName: { type: String, trim: true },
     contactEmail: { type: String, trim: true, lowercase: true },
     addresses: [
       {
+        type: { type: String, enum: ["home", "work"] },
         label: { type: String, trim: true },
         fullName: { type: String, trim: true },
         line1: { type: String, required: true, trim: true },
@@ -28,7 +30,7 @@ const customerProfileSchema = new mongoose.Schema(
       },
     ],
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 
 const CustomerProfile = mongoose.model("CustomerProfile", customerProfileSchema);

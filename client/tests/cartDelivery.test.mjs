@@ -76,3 +76,21 @@ test("surfaces an unavailable rate and requests a fresh quote at expiry", async 
   assert.equal(refreshes, 1);
   stop();
 });
+
+test("reuses an unchanged unexpired quote and refreshes at expiry", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
+  const request = t.mock.fn();
+  const refresh = t.mock.fn();
+  const stop = watchDeliveryQuote({
+    request,
+    receive: t.mock.fn(),
+    refresh,
+    cachedExpiresAt: 2000,
+  });
+  t.mock.timers.tick(999);
+  assert.equal(request.mock.callCount(), 0);
+  assert.equal(refresh.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  assert.equal(refresh.mock.callCount(), 1);
+  stop();
+});

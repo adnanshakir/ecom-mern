@@ -22,7 +22,7 @@ async function reconcile() {
       !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(requestedAt || ""))
   )
     throw new ReconciliationError(
-      "Usage: node src/scripts/reconcileShipment.js ORDER_ID --confirmed-absent | --attach-awb AWB | --confirm-cancel-not-submitted AWB | --confirm-cancel-rejected AWB REQUESTED_AT"
+      "Usage: node src/scripts/reconcileShipment.js ORDER_ID --confirmed-absent [BOOKING_REFERENCE] | --attach-awb AWB | --confirm-cancel-not-submitted AWB | --confirm-cancel-rejected AWB REQUESTED_AT"
     );
   await mongoose.connect(config.mongodbUri);
   if (["--confirm-cancel-not-submitted", "--confirm-cancel-rejected"].includes(action)) {
@@ -52,8 +52,11 @@ async function reconcile() {
     console.info("Shipping reconciliation completed", { status: recovered.status });
     return;
   }
+  const bookingReference = shipment.bookingReference || order.orderNumber;
+  if ((bookingReference !== order.orderNumber || awb) && awb !== bookingReference)
+    throw new ReconciliationError("Supply the exact current carrier booking reference");
   shipment.status = "failed";
-  shipment.failureReason = "Operator confirmed the original booking is absent";
+  shipment.failureReason = "Operator confirmed the current booking is absent";
   await mongoose.connection.transaction(async (session) => {
     await shipment.save({ session });
     await Order.updateOne({ _id: orderId }, { $unset: { shippingBookingActive: 1 } }, { session });

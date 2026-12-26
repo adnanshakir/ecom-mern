@@ -9,6 +9,7 @@ import { REGEXP_ONLY_DIGITS } from "input-otp";
 import { authClient } from "@/lib/authClient";
 import { restoreCustomerSession } from "@/redux/slices/customerAuthSlice";
 import { fetchCart } from "@/redux/slices/cartSlice";
+import { getGuestCart } from "@/lib/guestStorage";
 import { fetchWishlist } from "@/redux/slices/wishlistSlice";
 import { getSafeRedirectUrl } from "@/lib/redirect";
 import { Button } from "@/components/ui/button";
@@ -81,7 +82,9 @@ export function SignInView() {
       });
 
       if (apiErr) {
-        setError(apiErr.message || "Failed to send verification code. Please check your phone number.");
+        setError(
+          apiErr.message || "Failed to send verification code. Please check your phone number."
+        );
       } else {
         setStep("otp");
       }
@@ -141,9 +144,11 @@ export function SignInView() {
 
       // Success: Hydrate Redux session and user state
       const result = await dispatch(restoreCustomerSession());
-      if (restoreCustomerSession.fulfilled.match(result)) {
-        dispatch(fetchCart());
+      if (restoreCustomerSession.fulfilled.match(result) && result.payload) {
+        const hasGuestItems = getGuestCart().length > 0;
+        const cart = dispatch(fetchCart());
         dispatch(fetchWishlist());
+        if (hasGuestItems) await cart;
         const from = searchParams.get("from");
         router.push(getSafeRedirectUrl(from));
       } else {
@@ -185,7 +190,10 @@ export function SignInView() {
         {step === "input" ? (
           <form onSubmit={handleSendOtp} className="space-y-4">
             <div>
-              <label htmlFor="signin-phone" className="block text-xs font-semibold text-foreground mb-1.5">
+              <label
+                htmlFor="signin-phone"
+                className="block text-xs font-semibold text-foreground mb-1.5"
+              >
                 Mobile Number *
               </label>
               <div className="relative flex items-center rounded-md border border-input shadow-xs focus-within:ring-2 focus-within:ring-primary">

@@ -54,6 +54,9 @@ const statusMap = new Map(
 const normalize = (value) => statusMap.get(String(value).toLowerCase()) ?? "unknown";
 
 export function ithinkProvider(settings) {
+  let pickup,
+    pickupExpiresAt = 0,
+    pickupRequest;
   async function post(path, fields) {
     const base =
       path === "order/track" && settings.mode === "production"
@@ -118,12 +121,36 @@ export function ithinkProvider(settings) {
         name: w.company_name,
         pincode: String(w.pincode),
         status: w.status,
+        address: [w.address ?? w.address1 ?? w.address_1, w.address2 ?? w.address_2]
+          .filter((part) => typeof part === "string" && part.trim())
+          .join(", "),
+        city: w.city,
+        state: w.state,
+        contactName: w.contact_person ?? w.contact_name,
+        phone: w.mobile ?? w.phone,
+        email: w.email,
       }));
     },
+    async getPickupLocation({ cachedOnly = false } = {}) {
+      if (Date.now() < pickupExpiresAt || cachedOnly) return pickup;
+      pickupRequest ??= this.getWarehouses()
+        .then((warehouses) => {
+          pickup = warehouses.find((w) => w.id === settings.pickupId && w.status === "approved");
+          pickupExpiresAt = Date.now() + 15 * 60_000;
+          return pickup;
+        })
+        .catch((error) => {
+          pickupExpiresAt = Date.now() + 60_000;
+          if (pickup) return pickup;
+          throw error;
+        })
+        .finally(() => {
+          pickupRequest = undefined;
+        });
+      return pickupRequest;
+    },
     async getShippingRates({ parcel, pincode, method, mrp }) {
-      const warehouse = (await this.getWarehouses()).find(
-        (w) => w.id === settings.pickupId && w.status === "approved"
-      );
+      const warehouse = await this.getPickupLocation();
       if (!/^[1-9]\d{5}$/.test(warehouse?.pincode))
         throw new ApiError(503, "Configured pickup warehouse is unavailable");
       const body = await post("rate/check", {
@@ -155,10 +182,10 @@ export function ithinkProvider(settings) {
           };
         });
     },
-    async createShipment({ order, parcel, option }) {
+    async createShipment({ order, parcel, option, bookingReference = order.orderNumber }) {
       const cod = order.payment.method === "cod";
       const shipment = {
-        order: order.orderNumber,
+        order: bookingReference,
         order_date: order.createdAt.toISOString().slice(0, 10).split("-").reverse().join("-"),
         total_amount: order.total,
         ...addressFields(order.shippingAddress),
@@ -187,7 +214,7 @@ export function ithinkProvider(settings) {
         s_type: option.service,
       });
       const result = data?.["1"];
-      if (result?.refnum && result.refnum !== order.orderNumber) throw invalid();
+      if (result?.refnum && result.refnum !== bookingReference) throw invalid();
       if (
         String(result?.status).toLowerCase() !== "success" ||
         !/^[a-z\d-]{1,80}$/i.test(String(result?.waybill ?? ""))
@@ -230,16 +257,17 @@ export function ithinkProvider(settings) {
       return { confirmed: false }; // Tracking distinguishes a cancellation request from final carrier cancellation.
     },
     async getDetails(shipment, order) {
-      const day = shipment.createdAt.toISOString().slice(0, 10);
+      const day = (shipment.bookingRequestedAt || shipment.createdAt).toISOString().slice(0, 10);
+      const bookingReference = shipment.bookingReference || order.orderNumber;
       const { data } = await post("order/get_details", {
         awb_number_list: shipment.awb || "",
-        order_no: order.orderNumber,
+        order_no: bookingReference,
         start_date: shipment.awb ? "" : day,
         end_date: shipment.awb ? "" : new Date().toISOString().slice(0, 10),
       });
       const matches = rows(data).filter(
         (row) =>
-          String(row.order) === order.orderNumber &&
+          String(row.order) === bookingReference &&
           (!shipment.awb || String(row.awb_no) === shipment.awb)
       );
       if (matches.length !== 1 || !/^[a-z\d-]{1,80}$/i.test(String(matches[0].awb_no ?? "")))

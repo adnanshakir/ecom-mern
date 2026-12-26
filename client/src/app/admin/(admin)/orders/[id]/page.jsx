@@ -13,7 +13,6 @@ import {
   OrderSection,
   OrderStatus,
   PaymentSummary,
-  PurchasedItem,
   orderDate,
 } from "@/components/orders/OrderSections";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -80,23 +79,20 @@ export default function AdminOrderPage() {
             </div>
             <p className="mt-1 text-sm text-muted-foreground">{orderDate(order.createdAt)}</p>
           </header>
-          <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(280px,0.45fr)]">
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.43fr)]">
             <div className="grid min-w-0 gap-4">
               <ShippingActions key={id} order={order} allowed={allowed} reload={refresh} />
-              <OrderSection title="Ordered products">
-                <ul className="divide-y">
-                  {order.items.map((item, index) => (
-                    <PurchasedItem key={index} item={item} />
-                  ))}
-                </ul>
-              </OrderSection>
             </div>
             <div className="grid min-w-0 gap-4">
               <OrderSection title="Customer">
                 <div className="break-words">
-                  <p className="font-medium">{order.customer?.name || "Customer"}</p>
-                  <p className="text-muted-foreground">{order.customer?.email}</p>
-                  <p className="text-muted-foreground">{order.customer?.phone}</p>
+                  <p className="font-medium">{order.customer?.name || "Name not provided"}</p>
+                  {order.customer?.email && (
+                    <p className="text-muted-foreground">{order.customer.email}</p>
+                  )}
+                  {order.customer?.phone && (
+                    <p className="text-muted-foreground">{order.customer.phone}</p>
+                  )}
                 </div>
               </OrderSection>
               <OrderSection title="Delivery address">

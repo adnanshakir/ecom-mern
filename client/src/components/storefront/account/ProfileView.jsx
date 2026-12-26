@@ -1,114 +1,63 @@
 "use client";
 
 import { useState } from "react";
-import { useSelector, useDispatch } from "react-redux";
-import { useRouter } from "next/navigation";
-import { CheckCircle2, AlertCircle } from "lucide-react";
-
-import { customerSignOut } from "@/redux/slices/customerAuthSlice";
-import { resetWishlist } from "@/redux/slices/wishlistSlice";
-
+import { useSelector } from "react-redux";
+import Link from "next/link";
+import { useCustomerLogout } from "@/hooks/storefront/useCustomerLogout";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { ProfileHeader } from "./ProfileHeader";
-import { ProfileInfoOverview } from "./ProfileInfoOverview";
 import { EditProfileDialog } from "./EditProfileDialog";
-
-// Helper functions to filter out temp generated data
-function isRealEmail(email) {
-  if (!email || typeof email !== "string") return false;
-  const trimmed = email.trim().toLowerCase();
-  return !trimmed.endsWith("@customer.local") && !trimmed.includes("customer.local");
-}
-
-function isRealName(name, phone) {
-  if (!name || typeof name !== "string") return false;
-  const trimmed = name.trim();
-  if (!trimmed) return false;
-  if (phone && trimmed === phone) return false;
-  if (/^\+?91?\d{10}$/.test(trimmed.replace(/\s/g, ""))) return false;
-  return true;
-}
+import { SavedAddresses } from "./SavedAddresses";
 
 export function ProfileView() {
-  const dispatch = useDispatch();
-  const router = useRouter();
-  const { user, status } = useSelector((state) => state.customerAuth);
-  const isAuthenticated = status === "authenticated" || !!user;
-
-  // Single edit profile modal state
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
-  const [toastMessage, setToastMessage] = useState({ type: "", text: "" });
-
-  const phone = user?.phoneNumber || user?.phone || "";
-  const hasName = isRealName(user?.name, phone);
-  const hasEmail = isRealEmail(user?.email);
-  const userAddresses = user?.addresses || [];
-  const defaultAddr = userAddresses.length > 0 ? userAddresses[0] : null;
-  const hasAddress = Boolean(defaultAddr?.line1 && defaultAddr?.city);
-
-  const displayName = hasName ? user.name : "Guest User";
-  const displayEmail = hasEmail ? user.email : null;
-
-  const handleLogout = async () => {
-    await dispatch(customerSignOut());
-    dispatch(resetWishlist());
-    router.push("/");
-  };
-
-  const showSuccessNotification = (msgText) => {
-    setToastMessage({ type: "success", text: msgText });
-    setTimeout(() => setToastMessage({ type: "", text: "" }), 5000);
-  };
+  const logout = useCustomerLogout();
+  const { user, authReady, status } = useSelector((state) => state.customerAuth);
+  const [editing, setEditing] = useState(false);
+  const displayName = user?.name || "My Account";
 
   return (
-    <div className="min-h-[85vh] bg-muted/20 py-8 sm:py-12">
-      <div className="mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 space-y-6">
-        {/* Top Profile Header */}
-        <ProfileHeader
-          displayName={displayName}
-          hasName={hasName}
-          phone={phone}
-          isAuthenticated={isAuthenticated}
-          onLogout={handleLogout}
-        />
-
-        {/* Global Toast Notification */}
-        {toastMessage.text && (
-          <div
-            className={`flex items-center gap-2.5 rounded-xl border p-4 text-xs ${
-              toastMessage.type === "success"
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
-                : "border-destructive/30 bg-destructive/10 text-destructive"
-            }`}
-          >
-            {toastMessage.type === "success" ? (
-              <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
-            ) : (
-              <AlertCircle className="size-4 shrink-0 text-destructive" />
-            )}
-            <span className="font-medium">{toastMessage.text}</span>
-          </div>
-        )}
-
-        {/* Profile Info Overview Grid with Single Edit Profile Button */}
-        <ProfileInfoOverview
-          hasName={hasName}
-          displayName={displayName}
-          phone={phone}
-          hasEmail={hasEmail}
-          displayEmail={displayEmail}
-          hasAddress={hasAddress}
-          defaultAddr={defaultAddr}
-          onEditProfile={() => setEditDialogOpen(true)}
-        />
-
-        {/* Single Edit Profile Dialog */}
-        <EditProfileDialog
-          open={editDialogOpen}
-          onOpenChange={setEditDialogOpen}
-          user={user}
-          onSuccess={showSuccessNotification}
-        />
-      </div>
-    </div>
+    <section className="mx-auto grid max-w-4xl gap-5 px-4 py-8 sm:px-6">
+      {!authReady || ["loading", "signingOut"].includes(status) ? (
+        <>
+          <Skeleton className="h-24" />
+          <Skeleton className="h-44" />
+        </>
+      ) : !user ? (
+        <Button asChild className="w-fit">
+          <Link href="/sign-in?from=/account/profile">Sign in to view your account</Link>
+        </Button>
+      ) : (
+        <>
+          <ProfileHeader displayName={displayName} phone={user.phoneNumber} onLogout={logout} />
+          <section className="rounded-xl border bg-card p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-semibold">Personal information</h2>
+              <Button type="button" variant="outline" onClick={() => setEditing(true)}>
+                Edit profile
+              </Button>
+            </div>
+            <dl className="grid gap-3 text-sm sm:grid-cols-3">
+              {[
+                ["Full name", user.name],
+                ["Mobile number", user.phoneNumber],
+                ["Email address", user.email],
+              ].map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="break-words">{value || "Not added yet"}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+          <section className="rounded-xl border bg-card p-5">
+            <SavedAddresses key={user.id} user={user} />
+          </section>
+          {editing && (
+            <EditProfileDialog key={user.id} user={user} onClose={() => setEditing(false)} />
+          )}
+        </>
+      )}
+    </section>
   );
 }

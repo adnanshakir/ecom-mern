@@ -4,10 +4,12 @@ import CustomerProfile from "../../models/customer/customer.model.js";
 import ApiError from "../../utils/apiError.js";
 import Shipment from "../../models/shipment.model.js";
 import { config } from "../../config/config.js";
-import { shipmentView } from "../../services/shipping.js";
+import { selectedPickup, shipmentView } from "../../services/shipping.js";
 import { withShipment } from "../../services/shipmentLifecycle.js";
 import { withOrderImages } from "../../services/orderImages.js";
 import { canRequestOrderCancellation, cancelOrder } from "../../services/orderCancellation.js";
+
+import { customerView } from "../../services/customerIdentity.js";
 
 const STATUSES = ["placed", "packed", "shipped", "out_for_delivery", "delivered", "cancelled"];
 
@@ -22,13 +24,20 @@ const findCustomerUsersByAuthIds = async (authIds) => {
     .find({
       $or: [{ id: { $in: authIds } }, { _id: { $in: [...authIds, ...objectIds] } }],
     })
-    .project({ id: 1, name: 1, email: 1, phoneNumber: 1 })
+    .project({ id: 1, name: 1, email: 1, phoneNumber: 1, phoneNumberVerified: 1 })
     .toArray();
 };
 
 const customerDetails = async (orders) => {
   const profiles = orders.map((order) => order.customer).filter(Boolean);
-  const authIds = profiles.map((profile) => profile.authUserId).filter(Boolean);
+  const authIds = [
+    ...new Set(
+      profiles
+        .map((profile) => profile.authUserId)
+        .filter(Boolean)
+        .map(String)
+    ),
+  ];
   const users = await findCustomerUsersByAuthIds(authIds);
 
   const byAuthId = new Map();
@@ -44,15 +53,17 @@ const customerDetails = async (orders) => {
   return orders.map((order) => {
     const profile = order.customer;
     const user = byAuthId.get(String(profile?.authUserId || ""));
+    const identity = profile && customerView(user, profile);
     const value = order.toObject ? order.toObject() : order;
     return {
       ...value,
       customer: profile
         ? {
             ...profile.toObject(),
-            name: user?.name || "",
-            email: profile.contactEmail ?? user?.email ?? "",
-            phone: user?.phoneNumber || "",
+            ...(profile.contactEmail && { contactEmail: identity.email }),
+            name: identity.name,
+            email: identity.email,
+            phone: identity.phoneNumber,
           }
         : null,
     };
@@ -64,6 +75,7 @@ const confirmedCodQuery = { codConfirmedAt: { $type: "date" } };
 const placedOrderQuery = { $or: [baseQuery(), confirmedCodQuery] };
 const unbookedOrder = {
   shippingBookingActive: { $ne: true },
+  shippingCancellationRequested: { $ne: true },
   stockRestored: { $ne: true },
   fulfillmentRecoveryNeeded: { $ne: true },
   "payment.refundStatus": { $in: ["none", null] },
@@ -74,6 +86,7 @@ function legacyFulfillmentTargets(order, shipment) {
     shipment ||
     order.payment?.status !== "paid" ||
     order.shippingBookingActive ||
+    order.shippingCancellationRequested ||
     order.stockRestored ||
     order.fulfillmentRecoveryNeeded ||
     !["none", null, undefined].includes(order.payment.refundStatus)
@@ -130,6 +143,7 @@ export const getAdminOrders = async (req, res, next) => {
             },
           },
           { contactEmail: regex },
+          { fullName: regex },
         ],
       }).select("_id");
       filter.$or = [
@@ -200,12 +214,16 @@ export const getAdminOrder = async (req, res, next) => {
       throw new ApiError(400, "Invalid order id");
     const order = await Order.findOne({ _id: req.params.id }).populate("customer");
     if (!order) throw new ApiError(404, "Order not found");
+    const allowed = ["admin", "super_admin"].includes(req.user.role);
     const [customers, existingShipment] = await Promise.all([
       customerDetails([order]),
       Shipment.findById(order._id).lean(),
     ]);
     const shipment = existingShipment?.mode === config.shipping.mode ? existingShipment : null;
-    const [enriched] = await withOrderImages(customers);
+    const [[enriched], pickupLocation] = await Promise.all([
+      withOrderImages(customers),
+      allowed ? selectedPickup(shipment) : null,
+    ]);
     res.json({
       success: true,
       data: {
@@ -213,11 +231,26 @@ export const getAdminOrder = async (req, res, next) => {
         cancellationEligible: canRequestOrderCancellation(order, shipment),
         legacyFulfillmentTargets: legacyFulfillmentTargets(order, existingShipment),
         shipment: shipment
-          ? shipmentView(shipment, false, ["admin", "super_admin"].includes(req.user.role))
+          ? {
+              ...shipmentView(shipment, false, allowed),
+              ...(allowed && {
+                package: shipment.package,
+                bookingReference: shipment.bookingReference || order.orderNumber,
+                previousBookings: shipment.previousBookings?.map((booking) => ({
+                  awb: booking.awb,
+                  courier: booking.courier,
+                  bookedAt: booking.bookedAt,
+                  cancelledAt: booking.cancelledAt,
+                  history: booking.history,
+                })),
+              }),
+            }
           : null,
         shipmentSetup: {
           pickupId: config.shipping.pickupId || "mock-pickup",
+          pickupLocation,
           mode: config.shipping.mode,
+          rebookEnabled: config.shipping.rebookEnabled,
         },
       },
     });
@@ -247,6 +280,7 @@ export const updateAdminOrderStatus = async (req, res, next) => {
         ...placedOrderQuery,
         orderStatus: { $in: ["placed", "packed"] },
         shippingBookingActive: { $ne: true },
+        shippingCancellationRequested: { $ne: true },
         "payment.refundStatus": { $in: ["none", null] },
       },
       { $set: { orderStatus: targetStatus } },

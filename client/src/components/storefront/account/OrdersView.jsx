@@ -15,7 +15,7 @@ import {
   PurchasedItem,
   orderDate,
   orderPaymentMethod,
-  statusLabel,
+  orderPaymentStatus,
 } from "@/components/orders/OrderSections";
 
 const loadOrders = () => getCustomerOrdersRequest().then(({ data }) => data.data);
@@ -23,11 +23,16 @@ const loadOrders = () => getCustomerOrdersRequest().then(({ data }) => data.data
 export function OrdersView() {
   const ready = useSelector((state) => state.customerAuth.authReady);
   const customerId = useSelector((state) => state.customerAuth.user?.id);
+  const epoch = useSelector((state) => state.customerAuth.authEpoch);
+  const signingOut = useSelector((state) => state.customerAuth.status === "signingOut");
   const {
     data: orders,
     error,
     reload,
-  } = useOrderResource(customerId && "customer-orders:" + customerId, loadOrders);
+  } = useOrderResource(
+    !signingOut && customerId && "customer-orders:" + customerId + ":" + epoch,
+    loadOrders
+  );
   return (
     <section className="mx-auto grid w-full max-w-5xl gap-5 px-4 py-8 sm:px-6">
       <h1 className="text-xl font-semibold">Your orders</h1>
@@ -80,7 +85,7 @@ export function OrdersView() {
             <Separator />
             <CardFooter className="flex flex-wrap justify-between gap-3 px-4 text-sm sm:px-6">
               <p className="text-muted-foreground">
-                {orderPaymentMethod(order)} {"\u00b7"} {statusLabel(order.payment?.status)}
+                {orderPaymentMethod(order)} · {orderPaymentStatus(order)}
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-semibold tabular-nums">{formatPrice(order.total)}</span>

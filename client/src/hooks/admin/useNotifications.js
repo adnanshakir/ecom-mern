@@ -934,7 +934,7 @@ export function useNotifications() {
       setSelectedCategory({ _id: "", name: slug, slug });
       setSelectedProduct(null);
       setCustomLink("");
-    } else if (rawLink === "/orders" || rawLink === "/order" || rawLink === "/account/orders") {
+    } else if (["/account/orders", "/orders", "/order"].includes(rawLink)) {
       nextScreen = "orders";
       setOpenScreenState("orders");
       setSelectedProduct(null);

@@ -1,4 +1,4 @@
-import CustomerProfile from "../models/customer/customer.model.js";
+import { customerView, resolveCustomerProfile } from "../services/customerIdentity.js";
 
 export async function enrichCustomerSessionResponse(ctx) {
   const response = ctx.context.returned;
@@ -14,17 +14,12 @@ export async function enrichCustomerSessionResponse(ctx) {
   if (ctx.path === "/list-sessions" && Array.isArray(response)) return response.map(publicSession);
   if (!response.user) return;
 
-  const profile = await CustomerProfile.findOne({ authUserId: response.user.id }).lean();
-  const { emailVerified: _emailVerified, ...user } = response.user;
+  const profile = await resolveCustomerProfile(response.user.id);
   const { token: _token, session, ...data } = response;
 
   return {
     ...data,
     ...(session && { session: publicSession(session) }),
-    user: {
-      ...user,
-      email: profile?.contactEmail ?? user.email,
-      addresses: profile?.addresses ?? [],
-    },
+    user: customerView(response.user, profile),
   };
 }
