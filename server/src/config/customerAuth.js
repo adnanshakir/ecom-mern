@@ -3,15 +3,25 @@ import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { phoneNumber } from "better-auth/plugins/phone-number";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { toNodeHandler } from "better-auth/node";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import mongoose from "mongoose";
 
 import { config } from "./config.js";
 import { normalizePhoneNumber } from "../utils/phoneUtils.js";
-import { createAuthMiddleware } from "better-auth/api";
 import { handleMasterOtp } from "./otpHelper.js";
 import { ensureCustomerProfileIndex } from "../services/customerIdentity.js";
+import { SmsDeliveryError } from "../services/sms/sms.errors.js";
+import { createSmsService } from "../services/sms/sms.service.js";
 import { enrichCustomerSessionResponse } from "../utils/customerSessionResponse.js";
+
+const phoneOtpPaths = ["/phone-number/send-otp", "/phone-number/verify"];
+const emailOtpPaths = [
+  "/email-otp/send-verification-otp",
+  "/sign-in/email-otp",
+  "/email-otp/verify-email",
+  "/email-otp/request-email-change",
+  "/email-otp/change-email",
+];
 
 let customerAuthInstance = null;
 let customerAuthHandler = null;
@@ -40,7 +50,8 @@ export async function createCustomerAuth() {
     throw err;
   }
 
-  await db.collection("customerVerification").createIndexes([
+  const verifications = db.collection("customerVerification");
+  await verifications.createIndexes([
     {
       key: { identifier: 1 },
       name: "unique_phone_otp_identifier",
@@ -55,6 +66,8 @@ export async function createCustomerAuth() {
   const baseURL = config.betterAuth.url;
   const allowedOrigins = config.betterAuth.trustedOrigins;
   const cookieAttributes = config.betterAuth.cookieAttributes;
+  const smsConfig = config.sms;
+  const sms = createSmsService(smsConfig);
 
   customerAuthInstance = betterAuth({
     logger: {
@@ -124,15 +137,8 @@ export async function createCustomerAuth() {
       before: async (ctx) => {
         if (
           config.isProduction &&
-          [
-            "/phone-number/send-otp",
-            "/phone-number/verify",
-            "/email-otp/send-verification-otp",
-            "/sign-in/email-otp",
-            "/email-otp/verify-email",
-            "/email-otp/request-email-change",
-            "/email-otp/change-email",
-          ].includes(ctx.path)
+          (emailOtpPaths.includes(ctx.path) ||
+            (smsConfig.provider !== "msg91" && phoneOtpPaths.includes(ctx.path)))
         ) {
           throw new APIError("SERVICE_UNAVAILABLE", {
             message: "Verification delivery is unavailable",
@@ -159,10 +165,36 @@ export async function createCustomerAuth() {
     plugins: [
       phoneNumber({
         allowedAttempts: 5,
-        // DEVELOPMENT MODE: Logging phone OTP code to terminal during dev phase.
-        // Later on, this will be replaced with an SMS gateway integration (e.g. MSG91 / Twilio).
-        sendOTP: async ({ code }) => {
-          if (config.logDevelopmentOtp) console.info("[Local SMS verification code]", code);
+        sendOTP: async ({ phoneNumber, code }) => {
+          try {
+            await sms.send({
+              to: normalizePhoneNumber(phoneNumber),
+              template: "phone-verification",
+              variables: { code },
+            });
+          } catch (error) {
+            try {
+              // Match the failed code so cleanup leaves a newer challenge in place.
+              await verifications.deleteOne({
+                identifier: `phone-number-otp-${phoneNumber}`,
+                value: new RegExp(`^${code}:\\d+$`),
+              });
+            } catch {
+              console.error("Customer SMS challenge cleanup failed");
+            }
+            const details = error instanceof SmsDeliveryError ? error : { category: "internal" };
+            console.error("Customer SMS delivery failed", {
+              provider: smsConfig.provider,
+              category: details.category,
+              httpStatus: details.httpStatus,
+              providerCode: details.providerCode,
+            });
+            throw new APIError("SERVICE_UNAVAILABLE", {
+              code: "SMS_UNAVAILABLE",
+              message: "Verification delivery is unavailable. Please try again later.",
+            });
+          }
+          if (smsConfig.provider === "msg91") console.info("Customer SMS accepted by MSG91");
         },
         // Indian phone validation: accept supported 10- or 12-digit inputs with optional + prefix
         // (local digits matching ^[6-9]\d{9}$) and normalize to canonical E.164 (+91XXXXXXXXXX).
@@ -197,7 +229,9 @@ export async function createCustomerAuth() {
         // DEVELOPMENT MODE: Logging email OTP code to terminal during dev phase.
         // Later on, this will be replaced with an email provider integration (e.g. Resend / SendGrid).
         sendVerificationOTP: async ({ otp, type }) => {
-          if (config.logDevelopmentOtp) console.info("[Local email verification code]", type, otp);
+          if (smsConfig.provider === "mock" && config.logDevelopmentOtp) {
+            console.info("[Local email verification code]", type, otp);
+          }
         },
       }),
     ],

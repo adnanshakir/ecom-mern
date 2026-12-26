@@ -1,3 +1,7 @@
+export function isCanonicalIndianPhoneNumber(phone) {
+  return typeof phone === "string" && /^\+91[6-9]\d{9}$/.test(phone);
+}
+
 /**
  * Normalizes Indian phone numbers to canonical E.164 (+91XXXXXXXXXX) format.
  * Accepts bare 10-digit numbers, numbers with 91 prefix, or +91 prefix.
