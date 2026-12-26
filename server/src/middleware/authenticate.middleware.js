@@ -2,8 +2,33 @@ import jwt from "jsonwebtoken";
 import { config } from "../config/config.js";
 import ApiError from "../utils/apiError.js";
 import User from "../models/admin/user.model.js";
-import RefreshToken from "../models/admin/refreshToken.model.js";
+import RefreshToken, { REFRESH_GRACE_MS } from "../models/admin/refreshToken.model.js";
 import mongoose from "mongoose";
+
+async function hasActiveSession(user, sessionId) {
+  const now = new Date();
+  const liveToken = { user, expiresAt: { $gt: now } };
+  const newest = await RefreshToken.findOne({
+    ...liveToken,
+    $or: [
+      { revoked: false },
+      { revokedReason: { $in: ["logout", "replaced"] } },
+      {
+        sessionId,
+        revokedReason: "rotated",
+        rotationPending: true,
+        revokedAt: { $gt: new Date(now.getTime() - REFRESH_GRACE_MS) },
+      },
+    ],
+  })
+    .sort({ createdAt: -1, _id: -1 })
+    .select("sessionId revoked revokedReason")
+    .lean();
+  return (
+    String(newest?.sessionId) === sessionId &&
+    (!newest.revoked || newest.revokedReason === "rotated")
+  );
+}
 
 export const authenticate = async (req, res, next) => {
   res.set("Cache-Control", "private, no-store");
@@ -33,12 +58,7 @@ export const authenticate = async (req, res, next) => {
     if (decoded.sid || !config.isTest) {
       const active =
         mongoose.isObjectIdOrHexString(decoded.sid) &&
-        (await RefreshToken.exists({
-          user: user._id,
-          sessionId: decoded.sid,
-          revoked: false,
-          expiresAt: { $gt: new Date() },
-        }));
+        (await hasActiveSession(user._id, decoded.sid));
       if (!active) throw new ApiError(401, "Session ended", "SESSION_INVALID");
     }
 

@@ -34,7 +34,7 @@ const scenarios = {
 };
 const money = (paise) => (paise == null ? "Unavailable" : formatPrice(paise / 100));
 
-function Details({ records, review }) {
+function Details({ records, review, busy }) {
   return (
     <ul className="divide-y">
       {records.map((row) => {
@@ -73,11 +73,12 @@ function Details({ records, review }) {
             )}
             {state.status !== "reconciled" && (
               <form
+                key={row.evidenceVersion}
                 className="flex flex-wrap gap-2"
                 onSubmit={(event) => {
                   event.preventDefault();
                   const field = event.currentTarget.elements.note;
-                  review(row._id, field.value);
+                  review(row._id, row.evidenceVersion ?? null, field.value);
                 }}
               >
                 <Input
@@ -88,7 +89,7 @@ function Details({ records, review }) {
                   minLength={5}
                   maxLength={1000}
                 />
-                <Button variant="outline" size="sm" type="submit">
+                <Button variant="outline" size="sm" type="submit" disabled={busy}>
                   Save review note
                 </Button>
               </form>
@@ -102,7 +103,7 @@ function Details({ records, review }) {
 
 export default function RemittancesPage() {
   const [date, setDate] = useState(() =>
-    new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
+    new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10),
   );
   const [tab, setTab] = useState("details");
   const [search, setSearch] = useState("");
@@ -115,25 +116,32 @@ export default function RemittancesPage() {
   const allowed = ["admin", "super_admin"].includes(role);
   const loadSummaries = useCallback(
     async () =>
-      (await api.get("/shipping/remittances", { params: { date, page: summaryPage } })).data,
-    [date, summaryPage]
+      (
+        await api.get("/shipping/remittances", {
+          params: { date, page: summaryPage },
+        })
+      ).data,
+    [date, summaryPage],
   );
   const loadDetails = useCallback(
     async () =>
       (
         await api.get("/shipping/remittances/" + tab, {
-          params: { page, ...(tab === "details" && { date, ...(search && { search }) }) },
+          params: {
+            page,
+            ...(tab === "details" && { date, ...(search && { search }) }),
+          },
         })
       ).data.data,
-    [tab, page, date, search]
+    [tab, page, date, search],
   );
   const summaries = useOrderResource(
     allowed && date && "cod-summary:" + date + ":" + summaryPage,
-    loadSummaries
+    loadSummaries,
   );
   const details = useOrderResource(
     allowed && date && `cod-${tab}:${date}:${page}:${search}`,
-    loadDetails
+    loadDetails,
   );
   const mock = summaries.data?.mode === "mock";
   if (!allowed) return <p>Admin permission is required.</p>;
@@ -146,18 +154,19 @@ export default function RemittancesPage() {
       if (action === "mock") await api.patch("/shipping/mock/remittances", { date, scenario });
       const response = await api.post(
         "/shipping/remittances/" + (action === "review" ? "review" : "sync"),
-        body || { date }
+        body || { date },
       );
       setMessage(
         action === "review"
           ? "Review note saved."
           : response.data.data.detailsEnabled
             ? "Remittance date synchronized."
-            : "Summaries synchronized. Staging remittance details require a verified endpoint."
+            : "Summaries synchronized. Staging remittance details require a verified endpoint.",
       );
       summaries.reload();
       details.reload();
     } catch (error) {
+      if (action === "review" && error.response?.status === 409) details.reload();
       setMessage(error.response?.data?.message || "Remittance operation unavailable.");
     } finally {
       setBusy(false);
@@ -283,7 +292,8 @@ export default function RemittancesPage() {
         ) : tab === "details" ? (
           <Details
             records={details.data.records}
-            review={(id, note) => run("review", { id, note })}
+            busy={busy}
+            review={(id, evidenceVersion, note) => run("review", { id, evidenceVersion, note })}
           />
         ) : (
           <ul className="divide-y">

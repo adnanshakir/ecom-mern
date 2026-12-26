@@ -1,5 +1,7 @@
+import mongoose from "mongoose";
+import { objectId } from "../../validations/shared.js";
 import ApiError from "../../utils/apiError.js";
-import { customerDisplayName, customerView } from "../../services/customerIdentity.js";
+import { customerDisplayName, customerView, writeCustomerName } from "../../services/customerIdentity.js";
 import {
   deliveryAddressSchema,
   profileUpdateSchema,
@@ -73,6 +75,7 @@ export const updateCustomerProfile = async (req, res, next) => {
     if (addressVersion !== undefined && addressVersion !== (profile.__v ?? 0))
       throw new ApiError(409, "Your profile changed. Reload before saving.", "PROFILE_CHANGED");
 
+    let sharedName = name;
     if (name !== undefined) profile.fullName = name;
     if (email !== undefined) profile.contactEmail = email;
     if (addresses !== undefined || address) {
@@ -88,9 +91,12 @@ export const updateCustomerProfile = async (req, res, next) => {
             isDefault: false,
           })),
       ];
-      const updated = entries.map((entry, index) =>
-        prepareAddress(entry, address && index === 0 ? primary : current.get(entry._id))
-      );
+      const updated = entries.map((entry, index) => {
+        const input = entry._id === undefined
+          ? entry
+          : { ...entry, _id: parsed(objectId, entry._id).toLowerCase() };
+        return prepareAddress(input, address && index === 0 ? primary : current.get(input._id));
+      });
       const ids = updated
         .map((entry) => entry._id)
         .filter(Boolean)
@@ -100,16 +106,25 @@ export const updateCustomerProfile = async (req, res, next) => {
         throw new ApiError(400, "Select one default address");
       if (updated.length && !updated.some((entry) => entry.isDefault)) updated[0].isDefault = true;
       const firstNewAddress = updated.find((entry) => !entry._id);
-      if (firstNewAddress && !customerDisplayName(req.customer, profile))
-        profile.fullName = firstNewAddress.fullName;
+      if (firstNewAddress && !customerDisplayName(req.customer, profile)) {
+        sharedName = firstNewAddress.fullName;
+        profile.fullName = sharedName;
+      }
       profile.addresses = updated;
     }
-    if (profile.isModified()) await profile.save();
+    if (sharedName !== undefined) {
+      await mongoose.connection.transaction(async (session) => {
+        await writeCustomerName(req.customer.id, sharedName, session);
+        if (profile.isModified()) await profile.save({ session });
+      });
+    } else if (profile.isModified()) {
+      await profile.save();
+    }
 
     res.json({
       success: true,
       message: "Customer profile updated successfully",
-      data: customerView(req.customer, profile),
+      data: customerView({ ...req.customer, name: sharedName ?? req.customer.name }, profile),
     });
   } catch (error) {
     next(error);

@@ -13,13 +13,14 @@ export function cleanOptionTypes(optionTypes) {
   }));
 }
 
-export function cleanVariantPayload(variant) {
+export function cleanVariantPayload(variant, { preserveClears = false } = {}) {
   const cleanOptions = variant.options?.filter((o) => o.name && o.value);
   return {
     ...variant,
     salePrice: variant.salePrice || undefined,
     costPrice: variant.costPrice || undefined,
     barcode: variant.barcode || undefined,
+    dimensionsCm: preserveClears ? variant.dimensionsCm : (variant.dimensionsCm ?? undefined),
     weight: variant.weight?.value
       ? { value: variant.weight.value, unit: variant.weight.unit || "g" }
       : undefined,

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import Ndr from "../models/ndr.model.js";
 import Shipment from "../models/shipment.model.js";
@@ -10,16 +11,24 @@ import { provider } from "./shippingQuotes.js";
 import { notifyShippingCustomer } from "./shippingNotifications.js";
 
 const conflict = (message) => new ApiError(409, message);
-const scope = { mode: config.shipping.mode, provider: config.shipping.provider };
+const scope = {
+  mode: config.shipping.mode,
+  provider: config.shipping.provider,
+};
 const pageSize = 25;
+const pendingStatuses = ["reattempt_requested", "rto_requested", "uncertain"];
+const settlingMs = Math.max(config.shipping.timeoutMs * 2, 60_000);
 const needsReview = () => ({
   $or: [
-    { cancellationConflict: { $type: "string" }, status: { $ne: "return_received" } },
+    {
+      cancellationConflict: { $type: "string" },
+      status: { $ne: "return_received" },
+    },
     { cancellationPending: true },
     { resolutionStatus: { $in: ["action_failed", "uncertain"] } },
     {
       resolutionStatus: { $in: ["reattempt_requested", "rto_requested"] },
-      resolutionRequestedAt: { $lte: new Date(Date.now() - config.shipping.timeoutMs - 30000) },
+      resolutionRequestedAt: { $lte: new Date(Date.now() - settlingMs) },
     },
   ],
 });
@@ -32,6 +41,7 @@ export async function shippingAlerts() {
     Remittance.countDocuments({
       ...scope,
       type: "detail",
+      superseded: { $ne: true },
       "reconciliation.status": { $in: ["disputed", "partially_reconciled"] },
       "reconciliation.review": null,
     }),
@@ -83,39 +93,61 @@ export async function listNdr({ page, status }) {
     reattempt_requested: ["reattempt_requested", "reattempt_accepted"],
     rto_requested: ["rto_requested", "rto_accepted"],
   };
-  const filter = { ...scope, ...(status && { status: { $in: actionStates[status] || [status] } }) };
+  const filter = {
+    ...scope,
+    ...(status && { status: { $in: actionStates[status] || [status] } }),
+  };
   const records = await Ndr.find(filter)
     .sort({ failedAt: -1, _id: -1 })
     .skip((page - 1) * pageSize)
     .limit(pageSize + 1)
     .select("order awb status failedAt attempt reason")
     .lean();
-  return { records: records.slice(0, pageSize), hasMore: records.length > pageSize };
+  return {
+    records: records.slice(0, pageSize),
+    hasMore: records.length > pageSize,
+  };
 }
 
-export async function requestNdrAction(orderId, kind, input, admin) {
-  const { shipment, ndr } = await mongoose.connection.transaction(async (session) => {
-    const shipment = await Shipment.findOne({ ...scope, _id: orderId }).session(session);
-    if (
-      shipment?.status !== "delivery_failed" ||
-      !shipment.awb ||
-      !shipment.activeNdr ||
-      shipment.cancellationPending
-    )
-      throw conflict("An active unsuccessful delivery is required");
-    const ndr = await Ndr.findOne({
+async function activeAttempt(orderId, attemptId, session) {
+  const shipment = await Shipment.findOne({
+    ...scope,
+    _id: orderId,
+    activeNdr: attemptId,
+    status: "delivery_failed",
+    cancellationPending: { $ne: true },
+  }).session(session);
+  const ndr =
+    shipment?.awb &&
+    (await Ndr.findOne({
       ...scope,
-      _id: shipment.activeNdr,
+      _id: attemptId,
+      order: orderId,
       awb: shipment.awb,
-      bookingReference: shipment.bookingReference,
-    }).session(session);
+      bookingReference: shipment.bookingReference ?? null,
+    }).session(session));
+  if (!ndr) throw conflict("Delivery attempt changed. Review the current attempt.");
+  return { shipment, ndr };
+}
+
+export async function requestNdrAction(orderId, kind, { attemptId, ...input }, admin) {
+  const claimId = randomUUID();
+  const { shipment, ndr } = await mongoose.connection.transaction(async (session) => {
+    const { shipment, ndr } = await activeAttempt(orderId, attemptId, session);
     const fallback =
       kind === "rto" && ndr?.status === "action_failed" && ndr.action.kind === "reattempt";
     if (ndr?.status !== "open" && !fallback)
       throw conflict("A resolution has already been requested for this attempt");
-    if (fallback) ndr.previousAction = ndr.action.toObject();
+    if (ndr.action.kind) ndr.priorActions.push(ndr.action.toObject());
     ndr.status = kind + "_requested";
-    ndr.action = { kind, admin, input, requestedAt: new Date(), outcome: "pending" };
+    ndr.action = {
+      claimId,
+      kind,
+      admin,
+      input,
+      requestedAt: new Date(),
+      outcome: "pending",
+    };
     shipment.resolutionStatus = ndr.status;
     shipment.resolutionRequestedAt = ndr.action.requestedAt;
     await ndr.save({ session });
@@ -135,40 +167,99 @@ export async function requestNdrAction(orderId, kind, input, admin) {
     acknowledgement = result.acknowledgement;
   } catch (error) {
     providerError = error;
-    outcome = error.code === "MOCK_REJECTED" ? "action_failed" : "uncertain";
+    outcome = ["MOCK_REJECTED", "NDR_REJECTED"].includes(error.code)
+      ? "action_failed"
+      : "uncertain";
   }
 
   const status = outcome === "accepted" ? kind + "_accepted" : outcome;
   const currentAction = await mongoose.connection.transaction(async (session) => {
-    const current = await Ndr.findById(ndr._id).session(session);
-    if (!current || current.action.kind !== kind) return current;
-    current.action.set({ completedAt: new Date(), outcome, acknowledgement });
+    const current = await Ndr.findOne({
+      _id: ndr._id,
+      "action.claimId": claimId,
+      "action.outcome": "pending",
+    }).session(session);
+    if (!current) return null;
+    current.set({
+      "action.completedAt": new Date(),
+      "action.outcome": outcome,
+      "action.acknowledgement": acknowledgement,
+    });
     if (current.status !== "resolved") current.status = status;
     await current.save({ session });
     if (current.status !== "resolved") {
       await Shipment.updateOne(
-        { ...scope, _id: orderId, activeNdr: ndr._id, status: "delivery_failed" },
+        {
+          ...scope,
+          _id: orderId,
+          activeNdr: ndr._id,
+          status: "delivery_failed",
+        },
         {
           $set: {
             resolutionStatus: status,
-            ...(status === "reattempt_accepted" && { reattemptDate: input.reattemptDate }),
+            ...(status === "reattempt_accepted" && {
+              reattemptDate: input.reattemptDate,
+            }),
           },
           $inc: { __v: 1 },
         },
-        { session }
+        { session },
       );
     }
     return current;
   });
   if (providerError) throw providerError;
+  if (!currentAction) throw conflict("Carrier action claim changed. Review the current attempt.");
   if (status === "reattempt_accepted" && currentAction.status !== "resolved")
     notifyShippingCustomer(await Order.findById(orderId), "reattempt_confirmed");
   return currentAction;
 }
 
+export async function reconcileNdrAction(
+  orderId,
+  { attemptId, claimId, requestedAt, outcome, note },
+  admin,
+) {
+  const result = await mongoose.connection.transaction(async (session) => {
+    const { shipment, ndr } = await activeAttempt(orderId, attemptId, session);
+    const action = ndr.action;
+    if (
+      !pendingStatuses.includes(ndr.status) ||
+      !["pending", "uncertain"].includes(action.outcome) ||
+      (action.claimId ?? null) !== claimId ||
+      action.requestedAt?.toISOString() !== requestedAt ||
+      Date.now() - action.requestedAt.getTime() < settlingMs
+    )
+      throw conflict(
+        "No settled carrier request matches this action. Refresh and verify with the carrier.",
+      );
+    const accepted = outcome === "accepted";
+    ndr.set({
+      "action.outcome": outcome,
+      "action.completedAt": new Date(),
+      "action.verification": { admin, note, at: new Date() },
+    });
+    ndr.status = accepted ? action.kind + "_accepted" : "open";
+    shipment.resolutionStatus = accepted ? ndr.status : undefined;
+    shipment.resolutionRequestedAt = accepted ? action.requestedAt : undefined;
+    shipment.reattemptDate =
+      accepted && action.kind === "reattempt" ? action.input?.reattemptDate : undefined;
+    await ndr.save({ session });
+    await shipment.save({ session });
+    return ndr;
+  });
+  if (result.status === "reattempt_accepted")
+    notifyShippingCustomer(await Order.findById(orderId), "reattempt_confirmed");
+  return result;
+}
+
 export async function receiveReturn(orderId, { items, notes }, admin) {
   const { shipment, order, received } = await mongoose.connection.transaction(async (session) => {
-    const shipment = await Shipment.findOne({ ...scope, _id: orderId }).session(session);
+    const shipment = await Shipment.findOne({
+      ...scope,
+      _id: orderId,
+    }).session(session);
     if (shipment?.status === "return_received" && shipment.returnReceipt) return { shipment };
     if (shipment?.status !== "rto_delivered")
       throw conflict("Carrier return delivery must be confirmed first");
@@ -189,7 +280,7 @@ export async function receiveReturn(orderId, { items, notes }, admin) {
       )
         throw new ApiError(
           400,
-          "Received and missing units must match the shipment quantity for every item"
+          "Received and missing units must match the shipment quantity for every item",
         );
       return { ...item, variantId: original.variantId, name: original.name };
     });

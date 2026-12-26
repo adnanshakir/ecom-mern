@@ -63,7 +63,7 @@ const statusMap = new Map(
     "rto out for delivery": "rto_in_transit",
     "rto undelivered": "rto_in_transit",
     "rto delivered": "rto_delivered",
-  })
+  }),
 );
 const normalize = (value) => statusMap.get(String(value).toLowerCase()) ?? "unknown";
 
@@ -107,8 +107,14 @@ export function ithinkProvider(settings) {
       shipments: [{ awb_numbers: awb, ...fields }],
     });
     const row = data?.[awb];
-    if (String(row?.status).toLowerCase() !== "success") throw invalid();
-    return { accepted: true, acknowledgement: "Carrier acknowledged the action" };
+    const status = typeof row?.status === "string" && row.status.toLowerCase();
+    if (["failed", "failure", "rejected"].includes(status))
+      throw new ApiError(502, "Carrier rejected the NDR instruction", "NDR_REJECTED");
+    if (status !== "success") throw invalid();
+    return {
+      accepted: true,
+      acknowledgement: "Carrier acknowledged the action",
+    };
   }
   function pdfLink(file) {
     if (typeof file !== "string" || !URL.canParse(file))
@@ -267,8 +273,9 @@ export function ithinkProvider(settings) {
       if (lastScan && normalize(lastScan.status) === "delivery_failed") {
         const at = carrierTimestamp(lastScan.status_date_time);
         const matched = history.find((s) => s.status === "delivery_failed" && s.at === at);
+        const reason = lastScan.reason?.trim?.() || lastScan.remark?.trim?.();
         const fields = {
-          reason: String(lastScan.reason || lastScan.remark || "").slice(0, 500),
+          ...(reason && { reason: reason.slice(0, 500) }),
           ...(Number.isSafeInteger(attempt) && attempt > 0 && { attempt }),
         };
         if (matched) Object.assign(matched, fields);
@@ -278,6 +285,7 @@ export function ithinkProvider(settings) {
             providerStatus: lastScan.status,
             at,
             location: lastScan.scan_location || "",
+            reason: "Carrier reported an unsuccessful delivery",
             ...fields,
           });
       }
@@ -314,7 +322,7 @@ export function ithinkProvider(settings) {
       const { data } = await post(
         "remittance/get_details",
         { remittance_date: date },
-        settings.remittanceDetailsUrl
+        settings.remittanceDetailsUrl,
       );
       return remittanceRows(data, remittanceDetail);
     },
@@ -340,7 +348,7 @@ export function ithinkProvider(settings) {
       const matches = rows(data).filter(
         (row) =>
           String(row.order) === bookingReference &&
-          (!shipment.awb || String(row.awb_no) === shipment.awb)
+          (!shipment.awb || String(row.awb_no) === shipment.awb),
       );
       if (matches.length !== 1 || !/^[a-z\d-]{1,80}$/i.test(String(matches[0].awb_no ?? "")))
         throw new ApiError(409, "A unique carrier booking could not be confirmed");

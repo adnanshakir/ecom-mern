@@ -10,12 +10,17 @@ export const alerts = async (_req, res) => send(res, await ndr.shippingAlerts())
 export const history = async (req, res) => send(res, await ndr.ndrHistory(req.params.orderId));
 export const action = (kind) => async (req, res) =>
   send(res, await ndr.requestNdrAction(req.params.orderId, kind, req.body, req.user.id));
+export const reconcile = async (req, res) =>
+  send(res, await ndr.reconcileNdrAction(req.params.orderId, req.body, req.user.id));
 export const receive = async (req, res) =>
   send(res, await ndr.receiveReturn(req.params.orderId, req.body, req.user.id));
 export const refund = async (req, res) =>
   send(res, await approveReturnRefund(req.params.orderId, req.user.id));
 export const summaries = async (req, res) =>
-  send(res, { ...(await remittance.listRemittances(req.shippingQuery, "summary")), mockControls });
+  send(res, {
+    ...(await remittance.listRemittances(req.shippingQuery, "summary")),
+    mockControls,
+  });
 export const details = async (req, res) =>
   send(res, await remittance.listRemittances(req.shippingQuery, "detail"));
 export const pending = async (req, res) =>
@@ -27,4 +32,12 @@ export const mockScenario = async (req, res) =>
 export const collection = async (req, res) =>
   send(res, await remittance.confirmCodCollection(req.params.orderId, req.user.id));
 export const review = async (req, res) =>
-  send(res, await remittance.reviewRemittance(req.body.id, req.body.note, req.user.id));
+  send(
+    res,
+    await remittance.reviewRemittance(
+      req.body.id,
+      req.body.evidenceVersion,
+      req.body.note,
+      req.user.id,
+    ),
+  );

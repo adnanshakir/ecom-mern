@@ -25,6 +25,65 @@ const profileReferences = [
 const validId = (id) =>
   (typeof id === "string" && Boolean(id.trim())) || id?._bsontype === "ObjectId";
 
+async function authAliasIndex(db) {
+  const aliases = new Map();
+  const ambiguous = new Set();
+  for await (const user of db.collection("customerUser").find({}, { projection: { id: 1 } })) {
+    const id = String(user._id);
+    const owner = {
+      key: (user._id?._bsontype ?? typeof user._id) + ":" + id,
+      canonical: validId(user.id) ? String(user.id) : id,
+    };
+    for (const alias of new Set([id, owner.canonical])) {
+      if (aliases.has(alias) && aliases.get(alias).key !== owner.key) ambiguous.add(alias);
+      aliases.set(alias, owner);
+    }
+  }
+  return { aliases, ambiguous };
+}
+
+export async function normalizeCustomerProfileKeys(db, client) {
+  const { aliases, ambiguous } = await authAliasIndex(db);
+  if (ambiguous.size) throw new Error("Resolve ambiguous customer authentication aliases first.");
+  const collection = db.collection("customerprofiles");
+  const matched = new Map();
+  for await (const profile of collection.find({}, { projection: { authUserId: 1 } })) {
+    const owner = validId(profile.authUserId) && aliases.get(String(profile.authUserId));
+    if (!owner) continue;
+    if (matched.has(owner.key)) throw new Error("Resolve duplicate customer profiles before normalizing keys.");
+    matched.set(owner.key, { profile, owner });
+  }
+
+  let normalized = 0;
+  for (const { profile, owner } of matched.values()) {
+    const raw = profile.authUserId;
+    if (raw === owner.canonical) continue;
+    await client.withSession((session) => session.withTransaction(async () => {
+      const result = await collection.updateOne(
+        { _id: profile._id, authUserId: raw },
+        { $set: { authUserId: owner.canonical } },
+        { session }
+      );
+      if (!result.modifiedCount) throw new Error("A customer profile changed during normalization.");
+      const alias = String(raw);
+      if (alias !== owner.canonical) {
+        await db.collection("reviews").updateMany(
+          { customer: profile._id, customerAuthUserId: alias },
+          { $set: { customerAuthUserId: owner.canonical } },
+          { session }
+        );
+        await db.collection("reviewimages").updateMany(
+          { owner: alias },
+          { $set: { owner: owner.canonical } },
+          { session }
+        );
+      }
+    }));
+    normalized++;
+  }
+  return { mode: "normalize-profile-keys", normalizedProfiles: normalized };
+}
+
 export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
   const present = new Set(
     (await db.listCollections({}, { nameOnly: true }).toArray()).map(({ name }) => name)
@@ -35,14 +94,7 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
   );
   const redact = (value) =>
     createHmac("sha256", auditSalt).update(String(value)).digest("hex").slice(0, 12);
-  const users = new Map();
-  const ambiguousAuthIds = new Set();
-  for await (const user of db.collection("customerUser").find({}, { projection: { id: 1 } })) {
-    for (const id of new Set([user._id, user.id].filter(validId).map(String))) {
-      if (users.has(id) && users.get(id) !== String(user._id)) ambiguousAuthIds.add(id);
-      users.set(id, String(user._id));
-    }
-  }
+  const { aliases: users, ambiguous: ambiguousAuthIds } = await authAliasIndex(db);
 
   const profiles = new Map();
   const byAuthId = new Map();
@@ -62,11 +114,13 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
       missingAuthRefs.push(id);
       continue;
     }
-    const matches = byAuthId.get(auth) ?? [];
+    const matchedUser = !ambiguousAuthIds.has(auth) && users.get(auth)?.key;
+    const key = matchedUser ? "user:" + matchedUser : "reference:" + auth;
+    const matches = byAuthId.get(key) ?? [];
     matches.push(id);
-    byAuthId.set(auth, matches);
+    byAuthId.set(key, matches);
     if (!users.has(auth)) orphanProfiles.push(id);
-    else if (!ambiguousAuthIds.has(auth)) matchedUsers.add(users.get(auth));
+    else if (matchedUser) matchedUsers.add(matchedUser);
   }
 
   const brokenReferences = {};
@@ -124,8 +178,9 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (process.argv.length !== 3 || process.argv[2] !== "--dry-run") {
-    console.error("Usage: node --env-file=.env src/scripts/auditCustomerIdentity.js --dry-run");
+  const mode = process.argv[2];
+  if (process.argv.length !== 3 || !["--dry-run", "--normalize-profile-keys"].includes(mode)) {
+    console.error("Usage: node --env-file=.env src/scripts/auditCustomerIdentity.js --dry-run | --normalize-profile-keys");
     process.exitCode = 1;
   } else {
     const uri = process.env.CUSTOMER_AUDIT_MONGO_URI || process.env.MONGO_URI;
@@ -134,9 +189,12 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       if (!uri) throw new Error("Missing database connection");
       client = new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
       await client.connect();
-      console.log(JSON.stringify(await auditCustomerIdentity(client.db()), null, 2));
+      const result = mode === "--dry-run"
+        ? await auditCustomerIdentity(client.db())
+        : await normalizeCustomerProfileKeys(client.db(), client);
+      console.log(JSON.stringify(result, null, 2));
     } catch (error) {
-      console.error("Read-only customer identity audit failed", {
+      console.error("Customer identity command failed", {
         type: error.name,
         code: error.code,
       });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
+import Link from "next/link";
 import { ClipboardList, FileText, RefreshCw, Tag } from "lucide-react";
 import api from "@/services/admin/axios";
 import { downloadDocument } from "@/services/shippingDocuments";
@@ -47,7 +48,10 @@ export function ShippingActions({ order, allowed, reload }) {
   const { shipment, payment } = order;
   const bookingStage = ["placed", "packed"].includes(order.orderStatus);
   const beforePickup = ["created", "pickup_scheduled"].includes(shipment?.status);
-  const awaitingBooking = !shipment || ["failed", "cancelled"].includes(shipment.status);
+  const awaitingBooking =
+    !shipment ||
+    shipment.status === "failed" ||
+    (shipment.status === "cancelled" && order.shipmentSetup?.rebookEnabled);
   const canBook =
     allowed &&
     awaitingBooking &&
@@ -58,7 +62,9 @@ export function ShippingActions({ order, allowed, reload }) {
     !order.stockRestored &&
     !order.fulfillmentRecoveryNeeded &&
     (!payment.refundStatus || payment.refundStatus === "none") &&
-    (!order.shippingMode || order.shippingMode === order.shipmentSetup?.mode) &&
+    (order.shippingMode
+      ? order.shippingMode === order.shipmentSetup?.mode
+      : order.shipmentSetup?.mode !== "production") &&
     (payment.method === "cod"
       ? order.codConfirmedAt && payment.status === "pending"
       : payment.status === "paid" &&
@@ -68,6 +74,7 @@ export function ShippingActions({ order, allowed, reload }) {
   const canCancelOrder = allowed && order.cancellationEligible;
   const canCancelShipment = allowed && beforePickup && !shipment.cancellationPending;
   const canRecoverAwb = allowed && shipment?.status === "processing" && !shipment.awb;
+  const legacyTargets = allowed ? (order.legacyFulfillmentTargets ?? []) : [];
   const hasDocuments = allowed && hasShipmentDocuments(shipment);
   const canSync =
     allowed &&
@@ -78,7 +85,7 @@ export function ShippingActions({ order, allowed, reload }) {
   const busy = Object.values(operations).includes("update");
   const base = "/shipping/" + order._id;
 
-  async function run(action, isDocument = false) {
+  async function run(action, isDocument = false, targetStatus) {
     const key = isDocument ? action : "update";
     if (inProgress.current.has(key)) return;
     inProgress.current.add(key);
@@ -88,9 +95,14 @@ export function ShippingActions({ order, allowed, reload }) {
       if (isDocument) await downloadDocument(api, order._id, action);
       else if (action === "create") await api.post("/shipping/create", { orderId: order._id });
       else if (action === "cancelOrder") await api.post("/orders/" + order._id + "/cancel");
-      else if (action === "pack")
-        await api.patch("/orders/" + order._id + "/status", { orderStatus: "packed" });
-      else if (action === "awb") await api.get(base + "/awb");
+      else if (action === "pack" || action === "legacyStatus")
+        await api.patch("/orders/" + order._id + "/status", {
+          orderStatus: action === "pack" ? "packed" : targetStatus,
+        });
+      else if (action === "awb") {
+        const { data } = await api.get(base + "/awb");
+        if (data.data.awb) setMessage("Carrier booking recovered.");
+      }
       else {
         const { data } = await api.post(base + "/" + action);
         if (data.data.stale)
@@ -116,7 +128,7 @@ export function ShippingActions({ order, allowed, reload }) {
       <OrderSection
         title="Order fulfilment"
         actions={
-          (hasDocuments || canSync) && (
+          (hasDocuments || canSync || payment.status === "paid") && (
             <div className="flex flex-wrap gap-1.5" aria-label="Shipment actions" role="group">
               {hasDocuments &&
                 documents.map(([action, label, Icon]) => (
@@ -129,6 +141,11 @@ export function ShippingActions({ order, allowed, reload }) {
                     onClick={() => run(action, true)}
                   />
                 ))}
+              {payment.status === "paid" && (
+                <Button asChild variant="outline" size="sm">
+                  <Link href={"/admin/orders/" + order._id + "/invoice"}>Order invoice</Link>
+                </Button>
+              )}
               {hasDocuments && <CopyAwb key={shipment.awb} awb={shipment.awb} />}
               {canSync && (
                 <ShipmentIconButton
@@ -204,7 +221,13 @@ export function ShippingActions({ order, allowed, reload }) {
             ))}
           </ul>
         </section>
-        {(canBook || canCancelShipment || canCancelOrder || canRecoverAwb) && (
+        {allowed && shipment?.cancellationPending && shipment.cancellationRequestedAt && (
+          <p className="text-sm text-muted-foreground">
+            Cancellation requested at{" "}
+            <time dateTime={shipment.cancellationRequestedAt}>{shipment.cancellationRequestedAt}</time>
+          </p>
+        )}
+        {(canBook || canCancelShipment || canCancelOrder || canRecoverAwb || legacyTargets.length > 0) && (
           <div className="flex flex-wrap gap-2 border-t pt-3">
             {canBook && (
               <Button disabled={busy} onClick={() => run("create")}>
@@ -215,6 +238,14 @@ export function ShippingActions({ order, allowed, reload }) {
               <Button variant="outline" disabled={busy} onClick={() => run("pack")}>
                 Mark packed
               </Button>
+            )}
+            {legacyTargets.includes("shipped") && (
+              <ConfirmOrderAction title="Mark shipped" description="Mark this paid order as shipped without a carrier booking."
+                disabled={busy} onConfirm={() => run("legacyStatus", false, "shipped")} />
+            )}
+            {legacyTargets.includes("delivered") && (
+              <ConfirmOrderAction title="Mark delivered" description="Mark this paid order as delivered without a carrier booking."
+                disabled={busy} onConfirm={() => run("legacyStatus", false, "delivered")} />
             )}
             {canRecoverAwb && (
               <Button disabled={busy} onClick={() => run("awb")}>

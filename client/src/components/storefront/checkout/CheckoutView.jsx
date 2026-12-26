@@ -128,11 +128,15 @@ function Checkout() {
   const addressVersion = addressFingerprint(selectedAddress);
   const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${addressVersion}:${paymentMethod}:${quoteAttempt}`;
   const quote = quoteResult?.key === quoteKey ? quoteResult.data : null;
-  const quoteError = quoteResult?.key === quoteKey ? quoteResult.error : null;
+  const quoteError = quoteResult?.key === quoteKey ? (quoteResult.error ?? quote?.deliveryError) : null;
   const eligibility = quote?.eligibility;
   const canPlaceOrder = Boolean(
-    quote?.delivery && quote.pricing.canCheckout && eligibility?.[paymentMethod]
+    quote?.delivery?.options?.length && quote.pricing.canCheckout && eligibility?.[paymentMethod] !== false
   );
+  // Older servers can return a priced delivery without explicit method eligibility.
+  const canTryMethod = (method) =>
+    eligibility?.[method] ??
+    Boolean(selectedAddressId && (quote?.delivery || quoteError?.status === 422));
 
   useEffect(() => {
     if (
@@ -155,6 +159,7 @@ function Checkout() {
             key: quoteKey,
             error: {
               message: error.response?.data?.message || "Unable to load current checkout prices.",
+              status: error.response?.status,
               retryable:
                 !error.response || error.response.status >= 500 || error.response.status === 429,
             },
@@ -179,6 +184,12 @@ function Checkout() {
       paymentMethod,
       quote?.pricing.quoteId,
     ]);
+  const clearCheckoutAttempt = () => {
+    idempotencyKeyRef.current = "";
+    sessionStorage.removeItem(checkoutKey);
+    sessionStorage.removeItem(checkoutKey + ":order");
+  };
+
   const applyPaymentOutcome = ({
     outcomeStatus,
     orderId,
@@ -189,18 +200,16 @@ function Checkout() {
     notifyPending = true,
   }) => {
     if (outcomeStatus === "paid") {
-      idempotencyKeyRef.current = "";
+      clearCheckoutAttempt();
       persistPendingReconciliation(null);
       if (!directCheckoutItem) dispatch(refreshCustomerCart());
       sessionStorage.removeItem("fibio:buy-now");
-      sessionStorage.removeItem(checkoutKey);
-      sessionStorage.removeItem(checkoutKey + ":order");
       toast.success("Payment successful");
       router.replace(`/account/orders/${orderId}`);
       return true;
     }
     if (outcomeStatus === "refunded") {
-      idempotencyKeyRef.current = "";
+      clearCheckoutAttempt();
       persistPendingReconciliation(null);
       toast.error(
         message || "An item went out of stock after checkout began. Your payment has been refunded."
@@ -341,8 +350,7 @@ function Checkout() {
           );
       const order = orderResponse.data;
       if (previousOrderId && order.status) {
-        sessionStorage.removeItem(checkoutKey);
-        sessionStorage.removeItem(checkoutKey + ":order");
+        if (order.status === "paid" || order.status === "refunded") clearCheckoutAttempt();
         if (!directCheckoutItem) dispatch(refreshCustomerCart());
         router.replace("/account/orders/" + previousOrderId);
         return;
@@ -363,7 +371,7 @@ function Checkout() {
         name: "Fibio Wholesale",
         description: `${checkoutCount} item${checkoutCount === 1 ? "" : "s"}`,
         order_id: order.razorpayOrderId,
-        prefill: { name: selectedAddress?.fullName || user?.name || "" },
+        prefill: { name: quote.shippingAddress?.fullName || selectedAddress?.fullName || user?.name || "" },
         theme: { color: "#033936" },
         handler: async (payment) => {
           reconcilingRef.current = true;
@@ -455,7 +463,13 @@ function Checkout() {
       });
       razorpay.open();
     } catch (error) {
-      if (error.response?.data?.code === "QUOTE_CHANGED") {
+      const code = error.response?.data?.code;
+      if (code === "PAYMENT_ATTEMPT_CLOSED") {
+        clearCheckoutAttempt();
+        setQuoteAttempt((attempt) => attempt + 1);
+        if (!directCheckoutItem) dispatch(refreshCustomerCart());
+      }
+      if (code === "QUOTE_CHANGED") {
         idempotencyKeyRef.current = "";
         setQuoteAttempt((attempt) => attempt + 1);
         dispatch(refreshCustomerCart());
@@ -515,7 +529,13 @@ function Checkout() {
       </div>
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="rounded-lg border bg-card p-6">
-          <SavedAddresses user={user} selectedId={selectedAddressId} checkout disabled={isPaying} />
+          <SavedAddresses
+            user={user}
+            selectedId={selectedAddressId}
+            quotedAddress={quote?.shippingAddress}
+            checkout
+            disabled={isPaying}
+          />
         </div>
 
         <div className="h-fit rounded-lg border bg-card p-6">
@@ -523,7 +543,7 @@ function Checkout() {
           <fieldset className="mt-5 space-y-2">
             <legend className="font-semibold">Payment method</legend>
             {["prepaid", "cod"].map((value) => {
-              const disabled = !eligibility?.[value] || isPaying;
+              const disabled = !canTryMethod(value) || isPaying;
               return (
                 <label
                   key={value}
@@ -532,8 +552,8 @@ function Checkout() {
                   <input
                     type="radio"
                     name="paymentMethod"
-                    checked={Boolean(eligibility?.[value] && paymentMethod === value)}
-                    disabled={disabled || isPaying}
+                    checked={paymentMethod === value}
+                    disabled={disabled}
                     onChange={() => setPaymentMethod(value)}
                   />
                   {value === "cod" ? "Cash on Delivery" : "Pay online with Razorpay"}

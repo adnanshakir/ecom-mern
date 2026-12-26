@@ -55,7 +55,7 @@ export function WishlistView() {
     });
     if (result?.payload?.message) {
       toast.warning(result.payload.message);
-    } else if (!result?.error) {
+    } else if (!result?.error && !result.payload?.cancelled) {
       toast.success(`${product.name} added to cart`);
     }
   };

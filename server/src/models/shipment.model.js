@@ -24,7 +24,15 @@ const shipmentSchema = new mongoose.Schema(
     pickupId: String,
     pickupLocation: mongoose.Schema.Types.Mixed,
     returnId: String,
-    history: [{ _id: false, status: String, providerStatus: String, at: String, location: String }],
+    history: [
+      {
+        _id: false,
+        status: String,
+        providerStatus: String,
+        at: String,
+        location: String,
+      },
+    ],
     lastCarrierEventAt: Date,
     activeNdr: { type: mongoose.Schema.Types.ObjectId, ref: "Ndr" },
     resolutionStatus: String,
@@ -43,15 +51,17 @@ const shipmentSchema = new mongoose.Schema(
     cancellationPending: Boolean,
     cancellationIntent: String,
     cancellationConflict: String,
+    cancellationRequestedAt: Date,
+    cancellationAcceptedAt: Date,
     mockFault: String,
     mockNdrFault: String,
     mockCancelOutcome: String,
   },
-  { timestamps: true, optimisticConcurrency: true }
+  { timestamps: true, optimisticConcurrency: true },
 );
 shipmentSchema.index(
   { mode: 1, awb: 1 },
-  { unique: true, partialFilterExpression: { awb: { $type: "string" } } }
+  { unique: true, partialFilterExpression: { awb: { $type: "string" } } },
 );
 
 shipmentSchema.index({ mode: 1, nextPollAt: 1 });

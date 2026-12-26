@@ -85,7 +85,11 @@ export function useProductVariants(productId) {
   };
 
   const update = async (values) => {
-    await updateVariant(productId, editingVariant._id, cleanVariantPayload(values));
+    await updateVariant(
+      productId,
+      editingVariant._id,
+      cleanVariantPayload(values, { preserveClears: true })
+    );
   };
 
   const submit = async (values) => {

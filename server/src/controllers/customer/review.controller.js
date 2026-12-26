@@ -3,6 +3,7 @@ import Review from "../../models/customer/review.model.js";
 import Product from "../../models/admin/product.model.js";
 import ApiError from "../../utils/apiError.js";
 import { config } from "../../config/config.js";
+import { scheduleReviewImageCleanup, withReviewImages } from "../../services/reviewImages.js";
 
 const publicName = (name) => (!name || /^[+\d\s().-]{10,}$/.test(name) ? "Customer" : name);
 const publicImages = (images = []) => images.map(({ url }) => ({ url }));
@@ -22,7 +23,7 @@ function validateReviewImages(images) {
     })
   )
     throw new ApiError(400, "Review images must be uploaded to this store");
-  return publicImages(images);
+  return [...new Set(images.map(({ url }) => url))].map((url) => ({ url }));
 }
 
 // ─────────────────────── PUBLIC ───────────────────────
@@ -204,7 +205,7 @@ export const createReview = async (req, res, next) => {
 
     const { rating, title, body, images } = req.body;
 
-    const review = await Review.create({
+    const review = new Review({
       product: productId,
       customer: req.customerProfile._id,
       customerAuthUserId: req.customer.id,
@@ -212,7 +213,10 @@ export const createReview = async (req, res, next) => {
       rating,
       title,
       body,
-      images: validateReviewImages(images),
+    });
+    await withReviewImages(review, validateReviewImages(images), (approvedImages) => {
+      review.images = approvedImages;
+      return review.save();
     });
 
     res.status(201).json({
@@ -289,42 +293,31 @@ export const updateReview = async (req, res, next) => {
       hasChanges = true;
     }
 
+    let replacementImages;
+    let removedUrls = [];
     if (images !== undefined) {
       const approvedImages = validateReviewImages(images);
-      const oldUrls = (review.images || [])
-        .map((img) => img.url)
-        .sort()
-        .join(",");
-      const newUrls = approvedImages
-        .map((img) => img.url)
-        .sort()
-        .join(",");
-
-      if (oldUrls !== newUrls) {
-        review.images = approvedImages;
+      const oldUrls = review.images.map(({ url }) => url);
+      const newUrls = new Set(approvedImages.map(({ url }) => url));
+      removedUrls = oldUrls.filter((url) => !newUrls.has(url));
+      if (removedUrls.length || oldUrls.length !== newUrls.size) {
+        replacementImages = approvedImages;
         hasChanges = true;
       }
     }
 
-    if (!hasChanges) {
-      // Nothing actually changed — return current state without saving
-      return res.status(200).json({
-        success: true,
-        data: {
-          _id: review._id,
-          rating: review.rating,
-          title: review.title,
-          body: review.body,
-          images: publicImages(review.images),
-          customerName: publicName(review.customerName),
-          isEdited: review.isEdited,
-          createdAt: review.createdAt,
-        },
-      });
+    if (hasChanges) {
+      review.isEdited = true;
+      if (replacementImages) {
+        await withReviewImages(review, replacementImages, (approvedImages) => {
+          review.images = approvedImages;
+          return review.save();
+        });
+        await scheduleReviewImageCleanup(review, removedUrls);
+      } else {
+        await review.save();
+      }
     }
-
-    review.isEdited = true;
-    await review.save();
 
     res.status(200).json({
       success: true,
@@ -367,7 +360,12 @@ export const deleteReview = async (req, res, next) => {
       throw new ApiError(403, "You can only delete your own reviews");
     }
 
-    await review.deleteOne();
+    const deleted = await Review.deleteOne({ _id: review._id, __v: review.__v });
+    if (!deleted.deletedCount) throw new ApiError(409, "The review changed. Please try again.");
+    await scheduleReviewImageCleanup(
+      review,
+      review.images.map(({ url }) => url)
+    );
 
     res.status(200).json({ success: true, message: "Review deleted successfully" });
   } catch (err) {

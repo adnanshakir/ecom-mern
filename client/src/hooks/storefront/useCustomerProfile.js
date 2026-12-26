@@ -12,14 +12,27 @@ export function useCustomerProfile() {
   const dispatch = useDispatch();
   const store = useStore();
 
-  async function update(payload) {
+  async function reload() {
     const { user, authEpoch } = store.getState().customerAuth;
     if (!user) return null;
-    const stillCurrent = () => store.getState().customerAuth.authEpoch === authEpoch;
+    const { data } = await getCustomerProfileRequest();
+    const current = store.getState().customerAuth;
+    if (current.user?.id !== user.id || current.authEpoch !== authEpoch) return null;
+    dispatch(setCustomerAuthSession(data.data));
+    return data.data;
+  }
+
+  async function update(payload, expectedVersion) {
+    const { user, authEpoch } = store.getState().customerAuth;
+    if (!user) return null;
+    const stillCurrent = () => {
+      const current = store.getState().customerAuth;
+      return current.user?.id === user.id && current.authEpoch === authEpoch;
+    };
     try {
       const { data } = await updateCustomerProfileRequest({
         ...payload,
-        addressVersion: user.addressVersion,
+        addressVersion: expectedVersion ?? user.addressVersion,
       });
       if (!stillCurrent()) return null;
       dispatch(setCustomerAuthSession(data.data));
@@ -41,5 +54,5 @@ export function useCustomerProfile() {
     dispatch(selectDeliveryAddress(id));
   }
 
-  return { update, selectAddress };
+  return { update, reload, selectAddress };
 }

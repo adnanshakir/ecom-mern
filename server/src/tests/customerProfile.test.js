@@ -5,7 +5,7 @@ import app from "../app.js";
 import { connectTestDB, closeTestDB, clearTestDB, getTestPhoneOtp } from "./setup.js";
 import { createCustomerAuth } from "../config/customerAuth.js";
 import CustomerProfile from "../models/customer/customer.model.js";
-import { auditCustomerIdentity } from "../scripts/auditCustomerIdentity.js";
+import { auditCustomerIdentity, normalizeCustomerProfileKeys } from "../scripts/auditCustomerIdentity.js";
 import DeviceToken from "../models/customer/deviceToken.model.js";
 beforeAll(async () => {
   await connectTestDB();
@@ -199,7 +199,7 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
       phoneNumber: "+919876543210",
     });
     expect(authUser.email).toMatch(/@customer\.local$/);
-    expect(authUser.name).toBe("+919876543210");
+    expect(authUser.name).toBe("Adnan Shakir");
   });
 
   it("rejects an existing session on customer routes after the profile is deactivated", async () => {
@@ -364,7 +364,11 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
       phone: "+918765432100",
     });
 
-    expect((await update(second.cookies, { addresses: result.addresses })).status).toBe(400);
+    const uppercase = { ...result.addresses[0], _id: result.addresses[0]._id.toUpperCase() };
+    expect((await update(second.cookies, { addresses: [uppercase] })).status).toBe(400);
+    const own = await update(first.cookies, { addresses: [uppercase], addressVersion: result.addressVersion });
+    expect(own.status).toBe(200);
+    expect(own.body.data.addresses[0]._id).toBe(result.addresses[0]._id);
     expect((await update(first.cookies, { addresses: [], addressVersion: 0 })).status).toBe(409);
     for (const [field, value] of [
       ["phone", "98765432100"],
@@ -383,6 +387,25 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
       expect(response.status).toBe(400);
       expect(response.body.fields).toHaveProperty(field);
     }
+  });
+
+  it("normalizes unambiguous profile keys in place and refuses profiles with duplicate auth aliases", async () => {
+    const db = mongoose.connection.db;
+    const userId = new mongoose.Types.ObjectId();
+    const profileId = new mongoose.Types.ObjectId();
+    const canonical = "customer-alias-fixture";
+    await db.collection("customerUser").insertOne({ _id: userId, id: canonical });
+    await CustomerProfile.collection.insertOne({ _id: profileId, authUserId: userId, addresses: [] });
+    const duplicate = await CustomerProfile.collection.insertOne({ authUserId: canonical });
+    expect((await auditCustomerIdentity(db)).duplicateProfileGroups).toBe(1);
+    const client = mongoose.connection.getClient();
+    await expect(normalizeCustomerProfileKeys(db, client)).rejects.toThrow("duplicate");
+    await CustomerProfile.collection.deleteOne({ _id: duplicate.insertedId });
+    await db.collection("reviews").insertOne({ customer: profileId, customerAuthUserId: String(userId) });
+    await expect(normalizeCustomerProfileKeys(db, client)).resolves.toMatchObject({ normalizedProfiles: 1 });
+    expect(await CustomerProfile.collection.findOne({ _id: profileId })).toMatchObject({ authUserId: canonical });
+    expect(await db.collection("reviews").findOne({ customer: profileId })).toMatchObject({ customerAuthUserId: canonical });
+    await expect(normalizeCustomerProfileKeys(db, client)).resolves.toMatchObject({ normalizedProfiles: 0 });
   });
 
   it("reuses a profile with a BSON ObjectId authentication reference and reports ambiguous profiles", async () => {

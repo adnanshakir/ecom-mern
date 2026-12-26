@@ -97,10 +97,17 @@ export const updateVariant = async (req, res, next) => {
     delete updates.product; // enforced at the validation layer too, but double-guarded here
     delete updates.stock; // stock is ledger-only — use POST /inventory/movements instead
 
-    const variant = await ProductVariant.findByIdAndUpdate(req.params.id, updates, {
-      returnDocument: "after",
-      runValidators: true,
-    });
+    const clearDimensions = updates.dimensionsCm === null;
+    if (clearDimensions) delete updates.dimensionsCm;
+
+    const variant = await ProductVariant.findByIdAndUpdate(
+      req.params.id,
+      {
+        $set: updates,
+        ...(clearDimensions && { $unset: { dimensionsCm: 1 } }),
+      },
+      { returnDocument: "after", runValidators: true }
+    );
     if (!variant) throw new ApiError(404, "Variant not found");
 
     const newPrice = getEffectiveVariantPrice(variant);

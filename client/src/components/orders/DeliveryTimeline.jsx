@@ -120,17 +120,15 @@ export function DeliveryTimeline({ order, shipment }) {
         ))}
       </ol>
       {issue && <p className="text-sm text-muted-foreground">{issue}</p>}
-      {status &&
-        !shipment?.status?.startsWith("rto_") &&
-        shipment?.status !== "return_received" && (
-          <p className="text-sm text-muted-foreground">
-            {status === "Delivery unsuccessful"
-              ? "Delivery could not be completed."
-              : status === "Delivery reattempt requested"
-                ? "Another delivery attempt has been requested."
-                : status}
-          </p>
-        )}
+      {status && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {status === "Delivery unsuccessful"
+            ? "Delivery could not be completed."
+            : status === "Delivery reattempt requested"
+              ? "Another delivery attempt has been requested."
+              : status}
+        </p>
+      )}
       {shipment?.reattemptDate && (
         <p className="text-sm text-muted-foreground">
           Requested delivery date {shipment.reattemptDate}

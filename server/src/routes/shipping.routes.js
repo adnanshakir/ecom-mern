@@ -17,7 +17,7 @@ router.use(
     limit: 60,
     skip: () => config.isTest,
     message: { success: false, message: "Too many shipping requests" },
-  })
+  }),
 );
 router.param("orderId", schema.orderParam);
 router.post("/serviceability", validate(schema.pincode), shipping.serviceability);
@@ -30,13 +30,13 @@ router.get(
   "/remittances",
   ...admin,
   validateQuery(operations.remittanceFilters),
-  operation.summaries
+  operation.summaries,
 );
 router.get(
   "/remittances/details",
   ...admin,
   validateQuery(operations.remittanceFilters),
-  operation.details
+  operation.details,
 );
 router.get("/remittances/pending", ...admin, validateQuery(operations.pageOnly), operation.pending);
 router.post("/remittances/sync", ...admin, validate(operations.dateBody), operation.sync);
@@ -46,13 +46,19 @@ router.post(
   "/:orderId/ndr/reattempt",
   ...admin,
   validate(operations.reattempt),
-  operation.action("reattempt")
+  operation.action("reattempt"),
 );
 router.post(
   "/:orderId/ndr/rto",
   ...admin,
   validate(operations.returnRequest),
-  operation.action("rto")
+  operation.action("rto"),
+);
+router.post(
+  "/:orderId/ndr/reconcile",
+  ...admin,
+  validate(operations.ndrReconciliation),
+  operation.reconcile,
 );
 router.post("/:orderId/rto/receive", ...admin, validate(operations.receipt), operation.receive);
 router.post("/:orderId/rto/refund", ...admin, validate(operations.confirm), operation.refund);
@@ -60,7 +66,7 @@ router.post(
   "/:orderId/cod/confirm-collection",
   ...admin,
   validate(operations.confirm),
-  operation.collection
+  operation.collection,
 );
 router.get("/:orderId/track", shipmentReader, shipping.track);
 router.get("/:orderId/invoice", shipmentReader, shipping.document("invoice"));
@@ -76,7 +82,7 @@ if (schema.mockControls) {
     "/mock/remittances",
     ...admin,
     validate(operations.mockRemittance),
-    operation.mockScenario
+    operation.mockScenario,
   );
 }
 export default router;

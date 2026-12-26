@@ -22,11 +22,14 @@ const descriptions = {
   reattempt:
     "The courier will confirm the next delivery attempt through tracking. Enter the date and time in India Standard Time.",
   rto: "The carrier will be asked to send this shipment back. Stock becomes available after warehouse inspection.",
+  reconcile:
+    "Verify the instruction with the carrier, then record the result and a case reference or other evidence.",
   receive: "Account for every unit. Only the restockable quantity will be added to sellable stock.",
 };
 const titles = {
   reattempt: "Request reattempt",
   rto: "Request return to origin",
+  reconcile: "Record carrier outcome",
   receive: "Confirm warehouse receipt",
 };
 
@@ -59,6 +62,8 @@ function OperationForm({ kind, order, submit, busy }) {
       });
     } else if (kind === "rto") {
       submit({ confirmed: true, reason: data.get("reason") });
+    } else if (kind === "reconcile") {
+      submit({ outcome: data.get("outcome"), note: data.get("note") });
     } else {
       const items = order.items.map((item, index) => {
         const restockable = Number(data.get("restockable-" + index));
@@ -119,6 +124,22 @@ function OperationForm({ kind, order, submit, busy }) {
           <Textarea name="reason" minLength={5} maxLength={500} required />
         </Field>
       )}
+      {kind === "reconcile" && (
+        <>
+          <Field label="Verified outcome">
+            <select className={selectClass} name="outcome" defaultValue="" required>
+              <option value="" disabled>
+                Select an outcome
+              </option>
+              <option value="accepted">Carrier accepted the instruction</option>
+              <option value="not_applied">Carrier confirmed no instruction took effect</option>
+            </select>
+          </Field>
+          <Field label="Carrier reference or evidence">
+            <Textarea name="note" minLength={5} maxLength={1000} required />
+          </Field>
+        </>
+      )}
       {kind === "receive" && (
         <>
           {order.items.map((item, index) => (
@@ -161,7 +182,9 @@ function OperationForm({ kind, order, submit, busy }) {
           ? "Confirm return to origin"
           : kind === "receive"
             ? "Save inspection"
-            : "Submit reattempt"}
+            : kind === "reconcile"
+              ? "Save carrier outcome"
+              : "Submit reattempt"}
       </Button>
     </form>
   );
@@ -185,14 +208,15 @@ export function DeliveryOperations({ order, reload }) {
       "rto_delivered",
     ].includes(shipment.status);
   const history = useOrderResource(shouldLoad && "ndr:" + order._id + ":" + shipment.status, load);
-  const current = history.data?.find(
-    (row) => row.awb === shipment?.awb && row.status !== "resolved"
-  );
+  const current = history.data?.find((row) => row._id === shipment?.activeNdr);
   if (!shouldLoad && !shipment?.cancellationConflict) return null;
   const canReattempt = shipment.status === "delivery_failed" && current?.status === "open";
   const canReturn =
     shipment.status === "delivery_failed" &&
     (canReattempt || (current?.status === "action_failed" && current.action.kind === "reattempt"));
+  const canReconcile =
+    shipment.status === "delivery_failed" &&
+    ["uncertain", "reattempt_requested", "rto_requested"].includes(current?.status);
   const canRefund =
     shipment.status === "return_received" &&
     order.payment.method === "razorpay" &&
@@ -212,6 +236,7 @@ export function DeliveryOperations({ order, reload }) {
       setActive(null);
       setMessage("Update saved.");
     } catch (error) {
+      if (error.response?.status === 409) setActive(null);
       setMessage(error.response?.data?.message || "Shipping operation unavailable");
     } finally {
       await reload();
@@ -223,9 +248,19 @@ export function DeliveryOperations({ order, reload }) {
   function dialog(kind, path) {
     return (
       <Dialog
-        open={active === kind}
+        open={active?.kind === kind}
         onOpenChange={(open) => {
-          setActive(open ? kind : null);
+          setActive(
+            open
+              ? {
+                  kind,
+                  ...(kind !== "receive" && {
+                    attempt: current,
+                    claim: current?.action,
+                  }),
+                }
+              : null,
+          );
           setMessage("");
         }}
       >
@@ -241,7 +276,28 @@ export function DeliveryOperations({ order, reload }) {
             <DialogTitle>{titles[kind]}</DialogTitle>
             <DialogDescription>{descriptions[kind]}</DialogDescription>
           </DialogHeader>
-          <OperationForm order={order} kind={kind} busy={busy} submit={(body) => run(path, body)} />
+          {active?.attempt && (
+            <p className="break-words text-sm">
+              AWB {active.attempt.awb} ? {orderDate(active.attempt.failedAt)} ?{" "}
+              {active.attempt.reason}
+              {kind === "reconcile" && " ? " + statusLabel(active.claim.kind)}
+            </p>
+          )}
+          <OperationForm
+            order={order}
+            kind={kind}
+            busy={busy}
+            submit={(body) =>
+              run(path, {
+                ...body,
+                ...(active?.attempt && { attemptId: active.attempt._id }),
+                ...(kind === "reconcile" && {
+                  claimId: active.claim.claimId ?? null,
+                  requestedAt: active.claim.requestedAt,
+                }),
+              })
+            }
+          />
           {message && (
             <p role="status" className="text-muted-foreground">
               {message}
@@ -287,6 +343,7 @@ export function DeliveryOperations({ order, reload }) {
       <div className="flex flex-wrap gap-2">
         {canReattempt && dialog("reattempt", "/ndr/reattempt")}
         {canReturn && dialog("rto", "/ndr/rto")}
+        {canReconcile && dialog("reconcile", "/ndr/reconcile")}
         {shipment.status === "rto_delivered" && dialog("receive", "/rto/receive")}
         {canRefund && (
           <ConfirmOrderAction
@@ -319,12 +376,13 @@ export function DeliveryOperations({ order, reload }) {
                 <p className="break-all text-muted-foreground">
                   {orderDate(row.failedAt)} · {row.awb}
                 </p>
-                {[row.previousAction, row.action]
+                {[row.previousAction, ...(row.priorActions ?? []), row.action]
                   .filter((action) => action?.kind)
                   .map((action) => (
                     <p key={action.requestedAt} className="text-muted-foreground">
                       {statusLabel(action.kind)} · {statusLabel(action.outcome)} ·{" "}
                       {orderDate(action.requestedAt)}
+                      {action.verification?.note && " ? " + action.verification.note}
                     </p>
                   ))}
               </li>

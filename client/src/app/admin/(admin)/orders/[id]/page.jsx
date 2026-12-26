@@ -34,9 +34,12 @@ export default function AdminOrderPage() {
   const seen = useRef(null);
 
   useEffect(() => {
-    if (!allowed || !order || order.adminSeen || seen.current === order._id) return;
-    seen.current = order._id;
-    void markAdminOrderSeen(order._id).catch(() => {});
+    if (!allowed || !order || order.adminSeen || seen.current?.orderId === order._id) return;
+    const attempt = { orderId: order._id };
+    seen.current = attempt;
+    void markAdminOrderSeen(attempt.orderId).catch(() => {
+      if (seen.current === attempt) seen.current = null;
+    });
   }, [allowed, order]);
 
   async function refresh() {
