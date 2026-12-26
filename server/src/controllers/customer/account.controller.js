@@ -93,7 +93,7 @@ export const deleteMyAccount = async (req, res, next) => {
       await session.endSession();
     }
 
-    const { maxAge: _maxAge, ...cookieOptions } = config.cookieOptions;
+    const cookieOptions = config.betterAuth.cookieAttributes;
     res.clearCookie("better-auth.session_token", cookieOptions);
     res.clearCookie("__Secure-better-auth.session_token", cookieOptions);
     res.clearCookie("better-auth.session_data", cookieOptions);

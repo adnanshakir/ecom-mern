@@ -104,6 +104,14 @@ export function loadConfig(env = process.env) {
       get trustedOrigins() {
         return allowedOrigins();
       },
+      get cookieAttributes() {
+        return {
+          sameSite: production() ? "lax" : "none",
+          secure: true,
+          httpOnly: true,
+          path: "/",
+        };
+      },
     },
     jwtSecret: {
       secret: required("JWT_SECRET"),

@@ -54,6 +54,7 @@ export async function createCustomerAuth() {
 
   const baseURL = config.betterAuth.url;
   const allowedOrigins = config.betterAuth.trustedOrigins;
+  const cookieAttributes = config.betterAuth.cookieAttributes;
 
   customerAuthInstance = betterAuth({
     logger: {
@@ -115,12 +116,9 @@ export async function createCustomerAuth() {
       modelName: "customerVerification",
     },
     advanced: {
-      useSecureCookies: config.isProduction,
+      useSecureCookies: cookieAttributes.secure,
       ipAddress: { ipAddressHeaders: ["x-storefront-client-ip"] },
-      defaultCookieAttributes: {
-        sameSite: config.isProduction ? "none" : "lax",
-        secure: config.isProduction,
-      },
+      defaultCookieAttributes: cookieAttributes,
     },
     hooks: {
       before: async (ctx) => {
