@@ -84,10 +84,7 @@ export function ProductCard({ product, showCartOnHover = false }) {
         },
       },
     });
-    if (result?.error) {
-      toast.error(result.payload || "Unable to add this product to your cart.");
-      return;
-    }
+    if (result?.error || result.payload?.cancelled) return;
     toast.success(`${product.name} added to cart`);
   };
 

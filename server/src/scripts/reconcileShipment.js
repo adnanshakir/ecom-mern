@@ -2,23 +2,36 @@ import mongoose from "mongoose";
 import { config } from "../config/config.js";
 import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
-import { synchronizeShipment } from "../services/shipmentLifecycle.js";
-import { provider } from "../services/shippingQuotes.js";
+import { reconcileShipmentCancellation, recoverShipmentTracking } from "../services/shipping.js";
 
-// Run after checking the current booking reference with iThink. This command never books a parcel.
-const [orderId, action, awb] = process.argv.slice(2);
+// Confirm the order or cancellation status with the carrier before using this command.
+const [orderId, action, awb, requestedAt] = process.argv.slice(2);
 class ReconciliationError extends Error {}
 
 async function reconcile() {
   if (
     !mongoose.isObjectIdOrHexString(orderId) ||
-    !["--confirmed-absent", "--attach-awb"].includes(action) ||
-    (action === "--attach-awb" && !/^[a-z\d-]{1,80}$/i.test(awb || ""))
+    ![
+      "--confirmed-absent",
+      "--attach-awb",
+      "--confirm-cancel-not-submitted",
+      "--confirm-cancel-rejected",
+    ].includes(action) ||
+    (action !== "--confirmed-absent" && !/^[a-z\d-]{1,80}$/i.test(awb || "")) ||
+    (action === "--confirm-cancel-rejected" &&
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(requestedAt || ""))
   )
     throw new ReconciliationError(
-      "Usage: node src/scripts/reconcileShipment.js ORDER_ID --confirmed-absent | --attach-awb AWB"
+      "Usage: node src/scripts/reconcileShipment.js ORDER_ID --confirmed-absent [BOOKING_REFERENCE] | --attach-awb AWB | --confirm-cancel-not-submitted AWB | --confirm-cancel-rejected AWB REQUESTED_AT"
     );
   await mongoose.connect(config.mongodbUri);
+  if (["--confirm-cancel-not-submitted", "--confirm-cancel-rejected"].includes(action)) {
+    await reconcileShipmentCancellation(orderId, awb, {
+      rejectedAt: action === "--confirm-cancel-rejected" ? requestedAt : null,
+    });
+    console.info("Cancellation claim cleared. Shipment cancellation can be requested again.");
+    return;
+  }
   const shipment = await Shipment.findOne({
     _id: orderId,
     mode: config.shipping.mode,
@@ -35,34 +48,13 @@ async function reconcile() {
   if (action === "--attach-awb") {
     if (config.shipping.mode === "mock")
       throw new ReconciliationError("Mock timeouts occur before booking; confirm absence instead");
-    if (shipment.previousBookings.some((booking) => booking.awb === awb))
-      throw new ReconciliationError("AWB belongs to a previous booking");
-    const bookingReference = shipment.bookingReference || order.orderNumber;
-    const result = await provider.trackShipment({ awb });
-    if (String(result.orderReference) !== bookingReference)
-      throw new ReconciliationError("AWB did not verify against the current booking reference");
-    const recovered = await synchronizeShipment(orderId, (current) => {
-      if (
-        current.status !== "processing" ||
-        current.awb ||
-        current.bookingReference !== shipment.bookingReference
-      )
-        throw new ReconciliationError("Booking has already been reconciled");
-      return {
-        awb,
-        providerReference: bookingReference,
-        courier: result.courier,
-        status: result.status === "unknown" ? "created" : result.status,
-        providerStatus: result.providerStatus,
-        history: result.history,
-        lastSyncAt: new Date(),
-        estimatedDelivery: result.estimatedDelivery,
-        failureReason: null,
-      };
-    });
+    const recovered = await recoverShipmentTracking(shipment, order, { awb });
     console.info("Shipping reconciliation completed", { status: recovered.status });
     return;
   }
+  const bookingReference = shipment.bookingReference || order.orderNumber;
+  if ((bookingReference !== order.orderNumber || awb) && awb !== bookingReference)
+    throw new ReconciliationError("Supply the exact current carrier booking reference");
   shipment.status = "failed";
   shipment.failureReason = "Operator confirmed the current booking is absent";
   await mongoose.connection.transaction(async (session) => {
@@ -75,7 +67,9 @@ try {
   await reconcile();
 } catch (error) {
   console.error(
-    error instanceof ReconciliationError ? error.message : "Shipping reconciliation failed"
+    error instanceof ReconciliationError || error?.statusCode === 409
+      ? error.message
+      : "Shipping reconciliation failed"
   );
   process.exitCode = 1;
 } finally {

@@ -44,7 +44,11 @@ export async function approveReturnRefund(orderId, admin) {
       "payment.refundStatus": { $ne: "processed" },
       $or: [
         { "payment.refundClaimedAt": null },
-        { "payment.refundClaimedAt": { $lte: new Date(now.getTime() - REFUND_CLAIM_LEASE_MS) } },
+        {
+          "payment.refundClaimedAt": {
+            $lte: new Date(now.getTime() - REFUND_CLAIM_LEASE_MS),
+          },
+        },
       ],
     },
     [
@@ -60,7 +64,7 @@ export async function approveReturnRefund(orderId, admin) {
         },
       },
     ],
-    { returnDocument: "before", updatePipeline: true }
+    { returnDocument: "before", updatePipeline: true },
   );
   if (!order) {
     const existing = await Order.findById(orderId).select("payment");
@@ -77,7 +81,7 @@ export async function approveReturnRefund(orderId, admin) {
       order,
       claim,
       "return_received",
-      Boolean(order.returnRefundApprovedAt)
+      Boolean(order.returnRefundApprovedAt),
     );
     const processed = refund.status === "processed";
     const result = await Order.updateOne(claim, {
@@ -90,7 +94,12 @@ export async function approveReturnRefund(orderId, admin) {
         "payment.refundError": refund.status === "failed" ? REFUND_FAILED_MESSAGE : "",
       },
     });
-    if (processed && result.modifiedCount) notifyShippingCustomer(order, "refund_completed");
+    if (!result.matchedCount) {
+      const latest = await Order.findById(orderId).select("payment.refundStatus").lean();
+      if (latest?.payment.refundStatus === "processed") return { status: "processed" };
+      throw new ApiError(409, "Refund claim changed during reconciliation");
+    }
+    if (processed) notifyShippingCustomer(order, "refund_completed");
     return { status: refund.status };
   } catch (error) {
     await Order.updateOne(claim, {
@@ -121,7 +130,10 @@ export async function resolveOrderRefund(order, claimFilter, reason, reconcile =
       // Persist the replacement identity before calling the gateway. A timeout can then retry it.
       const reserved = await Order.updateOne(
         { ...claimFilter, "payment.refundId": existing.id },
-        { $set: { "payment.refundAttempt": attempt }, $unset: { "payment.refundId": 1 } }
+        {
+          $set: { "payment.refundAttempt": attempt },
+          $unset: { "payment.refundId": 1 },
+        },
       );
       if (!reserved.matchedCount)
         throw new ApiError(409, "Refund is being reconciled by another request");
@@ -150,7 +162,7 @@ export async function resolveOrderRefund(order, claimFilter, reason, reconcile =
       orderNumber: order.orderNumber,
       reason,
     },
-    attempt
+    attempt,
   );
 }
 
@@ -190,7 +202,7 @@ export const recoverRefundForOrder = async (order) => {
         "payment.refundClaimedAt": claimedAt,
       },
     },
-    { returnDocument: "after" }
+    { returnDocument: "after" },
   );
   if (!claimed) {
     return (await Order.findById(order._id)) || order;
@@ -207,7 +219,7 @@ export const recoverRefundForOrder = async (order) => {
       claimed,
       claimFilter,
       "insufficient_stock_after_payment",
-      Boolean(claimed.payment.refundError || claimed.payment.refundAttempt)
+      Boolean(claimed.payment.refundError || claimed.payment.refundAttempt),
     );
     const processed = refund.status === "processed";
     const updated = await Order.findOneAndUpdate(
@@ -224,7 +236,7 @@ export const recoverRefundForOrder = async (order) => {
           fulfillmentRecoveryNeeded: !processed,
         },
       },
-      { returnDocument: "after" }
+      { returnDocument: "after" },
     );
     return updated || (await Order.findById(claimed._id)) || claimed;
   } catch (refundError) {
@@ -238,7 +250,7 @@ export const recoverRefundForOrder = async (order) => {
           fulfillmentRecoveryNeeded: true,
         },
       },
-      { returnDocument: "after" }
+      { returnDocument: "after" },
     );
     return updated || (await Order.findById(claimed._id)) || claimed;
   }

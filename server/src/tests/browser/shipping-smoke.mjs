@@ -1,4 +1,6 @@
-// Run alongside a local Next server using the loopback URLs below.
+// From client/ in PowerShell, set $env:NEXT_PUBLIC_API_URL='/api' and $env:SERVER_API_URL='http://localhost:5137'.
+// Run pnpm dev --hostname localhost --port 3137 so browser API calls use the storefront origin.
+// From the repository root, run: node server/src/tests/browser/shipping-smoke.mjs
 // All API records live in a disposable MongoDB replica set.
 import { connectTestDB, closeTestDB, getTestPhoneOtp } from "../../tests/setup.js";
 import { spawn } from "node:child_process";
@@ -11,7 +13,7 @@ const storefront = "http://localhost:3137",
   backend = "http://localhost:5137";
 const screenshotDirectory = new URL(
   "../../../../docs/testing/advanced-shipping-screenshots/",
-  import.meta.url
+  import.meta.url,
 );
 Object.assign(process.env, {
   FRONTEND_URL: storefront,
@@ -33,7 +35,7 @@ const [Category, Brand, Product, Variant, Customer, Cart, Order] = await Promise
     "customer/customer",
     "customer/cart",
     "customer/order",
-  ].map(model)
+  ].map(model),
 );
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let apiServer, browser, socket;
@@ -104,7 +106,7 @@ try {
         ],
       },
     },
-    { upsert: true, returnDocument: "after" }
+    { upsert: true, returnDocument: "after" },
   );
   await Cart.create({ customer: customer._id, items: [{ variant: variant._id, quantity: 1 }] });
   const profile = await mkdtemp(path.join(os.tmpdir(), "shipping-browser-"));
@@ -123,19 +125,19 @@ try {
       "--user-data-dir=" + profile,
       "about:blank",
     ],
-    { windowsHide: true, stdio: "ignore" }
+    { windowsHide: true, stdio: "ignore" },
   );
   const port = await waitFor(
     async () => (await readFile(path.join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0],
     "browser debugging port",
-    20000
+    20000,
   );
   const tab = await waitFor(
     async () =>
       (await (await fetch("http://127.0.0.1:" + port + "/json/list")).json()).find(
-        (t) => t.type === "page" && t.url === "about:blank"
+        (t) => t.type === "page" && t.url === "about:blank",
       ),
-    "test tab"
+    "test tab",
   );
   socket = new WebSocket(tab.webSocketDebuggerUrl);
   await new Promise((resolve) => socket.addEventListener("open", resolve, { once: true }));
@@ -171,7 +173,7 @@ try {
         new Promise((_, reject) => {
           timeout = setTimeout(
             () => reject(new Error("Browser did not respond to " + method)),
-            45000
+            method === "Page.navigate" ? 90000 : 45000,
           );
         }),
       ]);
@@ -200,9 +202,9 @@ try {
     waitFor(
       () =>
         evalPage(
-          "performance.getEntriesByType('resource').some(r=>r.name.includes('/get-session'))"
+          "performance.getEntriesByType('resource').some(r=>r.name.includes('/get-session'))",
         ),
-      "hydrated storefront session"
+      "hydrated storefront session",
     );
   const resize = (width) =>
     send("Emulation.setDeviceMetricsOverride", {
@@ -216,7 +218,7 @@ try {
   const screenshot = async (name, selector) => {
     if (selector)
       await evalPage(
-        `document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block: 'center'})`
+        `document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block: 'center'})`,
       );
     await mkdir(screenshotDirectory, { recursive: true });
     const { data } = await send("Page.captureScreenshot", {
@@ -242,12 +244,12 @@ try {
     await waitFor(
       () =>
         evalPage(
-          "[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.trim()==='Maharashtra')"
+          "[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.trim()==='Maharashtra')",
         ),
-      "matching state"
+      "matching state",
     );
     await evalPage(
-      "[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.trim()==='Maharashtra').click()"
+      "[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.trim()==='Maharashtra').click()",
     );
   };
   try {
@@ -273,7 +275,7 @@ try {
     await visible("Delivery unavailable");
     assert.equal(
       network.some(({ request }) => request.url.endsWith("/banner-1.webp")),
-      false
+      false,
     );
     console.log("Guest pincode serviceability passed");
     for (const entry of auth.headers.getSetCookie()) {
@@ -288,7 +290,7 @@ try {
             path: "/",
           })
         ).success,
-        true
+        true,
       );
     }
     await Customer.updateOne({ _id: customer._id }, { $set: { addresses: [] } });
@@ -298,7 +300,7 @@ try {
     await click("Add address");
     assert.equal(
       await evalPage("document.querySelector('input[name=phone]').value"),
-      phoneNumber.slice(3)
+      phoneNumber.slice(3),
     );
     await fill("input[name=fullName]", "Name 123");
     await fill("input[name=phone]", "1234567890");
@@ -314,17 +316,17 @@ try {
       if (width > 390)
         assert.equal(
           await evalPage(
-            "Math.abs(document.querySelector('input[name=phone]').getBoundingClientRect().top - document.querySelector('input[name=fullName]').getBoundingClientRect().top) < 1"
+            "Math.abs(document.querySelector('input[name=phone]').getBoundingClientRect().top - document.querySelector('input[name=fullName]').getBoundingClientRect().top) < 1",
           ),
-          true
+          true,
         );
       await screenshot("address-errors-" + width, "form:has(input[name=fullName])");
     }
     assert.equal(
       await evalPage(
-        "[...document.querySelectorAll('[role=radio]')].filter(e=>['Home','Work'].includes(e.getAttribute('aria-label'))).every(e=>!e.textContent.trim())"
+        "[...document.querySelectorAll('[role=radio]')].filter(e=>['Home','Work'].includes(e.getAttribute('aria-label'))).every(e=>!e.textContent.trim())",
       ),
-      true
+      true,
     );
     await evalPage(byLabel("Home") + ".focus()");
     await send("Input.dispatchKeyEvent", {
@@ -335,7 +337,7 @@ try {
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowRight", code: "ArrowRight" });
     await waitFor(
       () => evalPage(byLabel("Work") + ".getAttribute('aria-checked') === 'true'"),
-      "keyboard-selectable Work icon"
+      "keyboard-selectable Work icon",
     );
     const paste = (name, value) =>
       evalPage(`(() => {
@@ -368,11 +370,11 @@ try {
     await click("Add address");
     assert.equal(
       await evalPage("document.querySelector('input[name=fullName]').value"),
-      "Test Recipient"
+      "Test Recipient",
     );
     assert.equal(
       await evalPage("document.querySelector('input[name=phone]').value"),
-      phoneNumber.slice(3)
+      phoneNumber.slice(3),
     );
     for (const [name, value] of [
       ["fullName", "Alternate Recipient"],
@@ -389,30 +391,30 @@ try {
       await waitFor(
         () =>
           evalPage(
-            `!!document.querySelector('input[name=deliveryAddress][aria-label$="${pincode}"]')`
+            `!!document.querySelector('input[name=deliveryAddress][aria-label$="${pincode}"]')`,
           ),
-        "saved pincode"
+        "saved pincode",
       );
       await evalPage(
-        `document.querySelector('input[name=deliveryAddress][aria-label$="${pincode}"]').click()`
+        `document.querySelector('input[name=deliveryAddress][aria-label$="${pincode}"]').click()`,
       );
     };
     await selectAddress("888888");
     await visible("Cash on Delivery is unavailable");
     assert.equal(
       await evalPage("document.querySelectorAll('input[name=paymentMethod]')[1].disabled"),
-      true
+      true,
     );
     assert.equal(
       await evalPage("document.querySelectorAll('input[name=paymentMethod]')[0].disabled"),
-      false
+      false,
     );
     await evalPage(
-      "[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Edit').at(-1).click()"
+      "[...document.querySelectorAll('button')].filter(b=>b.textContent.trim()==='Edit').at(-1).click()",
     );
     assert.equal(
       await evalPage("document.querySelector('input[name=fullName]').value"),
-      "Alternate Recipient"
+      "Alternate Recipient",
     );
     await fill("input[name=postalCode]", "999999");
     await click("Save address");
@@ -421,15 +423,15 @@ try {
     assert.equal(await evalPage("location.pathname"), "/checkout");
     assert.equal(
       await evalPage(
-        "[...document.querySelectorAll('input[name=paymentMethod]')].every(radio=>radio.disabled)"
+        "[...document.querySelectorAll('input[name=paymentMethod]')].every(radio=>radio.disabled)",
       ),
-      true
+      true,
     );
     assert.equal(
       await evalPage(
-        "[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='Pay securely').disabled"
+        "[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='Pay securely').disabled",
       ),
-      true
+      true,
     );
     await selectAddress("400001");
     await visible("Delivery available");
@@ -439,14 +441,14 @@ try {
     await evalPage(`document.querySelector('[aria-label="Change delivery address"]').click()`);
     await waitFor(
       () => evalPage("!!document.querySelector('[role=option][aria-selected=true]')"),
-      "selected delivery option"
+      "selected delivery option",
     );
     await evalPage("document.querySelector('[role=option][aria-selected=true]').click()");
     await delay(500);
     assert.equal(
       network.slice(rateStart).filter((request) => request.request.url.endsWith("/shipping/rates"))
         .length,
-      0
+      0,
     );
     console.log("Missing address, address entry and automatic quote passed");
     for (const width of [1366, 768, 390]) {
@@ -464,9 +466,9 @@ try {
       await waitFor(
         () =>
           evalPage(
-            "!!document.querySelectorAll('input[name=paymentMethod]')[1] && !document.querySelectorAll('input[name=paymentMethod]')[1].disabled"
+            "!!document.querySelectorAll('input[name=paymentMethod]')[1] && !document.querySelectorAll('input[name=paymentMethod]')[1].disabled",
           ),
-        "eligible COD"
+        "eligible COD",
       );
       await evalPage("document.querySelectorAll('input[name=paymentMethod]')[1].click()");
       await visible("Place order");
@@ -517,7 +519,7 @@ try {
     await click("Book shipment");
     await waitFor(
       () => evalPage("Boolean(" + byLabel("Download manifest") + ")"),
-      "document icons"
+      "document icons",
     );
     await visible("Processing");
     await visible("MOCK");
@@ -542,25 +544,25 @@ try {
     assert.equal(await evalPage("navigator.clipboard.readText()"), activeShipment.awb);
     const beforeDownloads = network.length;
     await evalPage(
-      `${byLabel("Download manifest")}.click();${byLabel("Download manifest")}.click()`
+      `${byLabel("Download manifest")}.click();${byLabel("Download manifest")}.click()`,
     );
     await waitFor(
       () =>
         network
           .slice(beforeDownloads)
           .some(({ request }) => request.url.includes("/manifest?download=1")),
-      "authenticated manifest download"
+      "authenticated manifest download",
     );
     await delay(300);
     assert.equal(
       network
         .slice(beforeDownloads)
         .filter(({ request }) => request.url.includes("/manifest?download=1")).length,
-      1
+      1,
     );
     const manifest = await waitFor(
       () => readFile(path.join(downloadPath, "manifest-" + order._id + ".txt"), "utf8"),
-      "downloaded manifest file"
+      "downloaded manifest file",
     );
     assert.match(manifest, /MOCK SAMPLE MANIFEST/);
     assert.equal(await evalPage("document.body.innerText.includes('Shipment created')"), false);
@@ -574,7 +576,7 @@ try {
     await evalPage("document.querySelector('[title=\"Switch to light mode\"]').click()");
     await waitFor(
       () => evalPage("document.documentElement.classList.contains('light')"),
-      "admin light theme"
+      "admin light theme",
     );
     await evalPage("document.activeElement.blur()");
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1100, y: 105 });
@@ -613,18 +615,18 @@ try {
     await mockControl(order._id, { status: "out_for_delivery" });
     const beforeFocus = network.length;
     await evalPage(
-      "(() => { const now = Date.now; Date.now = () => now() + 61000; window.dispatchEvent(new Event('focus')); Date.now = now; })()"
+      "(() => { const now = Date.now; Date.now = () => now() + 61000; window.dispatchEvent(new Event('focus')); Date.now = now; })()",
     );
     await waitFor(
       () =>
         evalPage(
-          "document.querySelector('[aria-current=step]')?.textContent.includes('Out for delivery')"
+          "document.querySelector('[aria-current=step]')?.textContent.includes('Out for delivery')",
         ),
-      "persisted tracking refresh on focus"
+      "persisted tracking refresh on focus",
     );
     assert.equal(
       network.slice(beforeFocus).some(({ request }) => request.url.endsWith("/track")),
-      false
+      false,
     );
     await navigate("/admin/orders/" + order._id);
     await click("Simulate unsuccessful delivery");
@@ -658,25 +660,25 @@ try {
     await visible("Collection confirmation pending");
     assert.equal(
       await evalPage(
-        "document.body.innerText.includes('Payable on delivery') || document.body.innerText.includes('Estimated delivery') || document.body.innerText.includes('Refresh tracking')"
+        "document.body.innerText.includes('Payable on delivery') || document.body.innerText.includes('Estimated delivery') || document.body.innerText.includes('Refresh tracking')",
       ),
-      false
+      false,
     );
     assert.equal(
       await evalPage(
-        `document.querySelector('[aria-label="Delivery milestones"] li:last-child time').dateTime === "${delivered.deliveredAt.toISOString()}"`
+        `document.querySelector('[aria-label="Delivery milestones"] li:last-child time').dateTime === "${delivered.deliveredAt.toISOString()}"`,
       ),
-      true
+      true,
     );
     assert.equal(
       await evalPage(
-        "Boolean(document.querySelector('[aria-label=\"Delivery milestones\"] li:last-child [aria-label=Completed]'))"
+        "Boolean(document.querySelector('[aria-label=\"Delivery milestones\"] li:last-child [aria-label=Completed]'))",
       ),
-      true
+      true,
     );
     assert.equal(
       network.slice(trackingStart).some(({ request }) => request.url.endsWith("/track")),
-      false
+      false,
     );
     for (const width of [390, 768, 1366]) {
       await resize(width);
@@ -703,7 +705,7 @@ try {
       network
         .slice(refreshStart)
         .filter((event) => event.request.url.endsWith("/payments/orders/" + order._id)).length,
-      1
+      1,
     );
     console.log("Canonical routes, legacy 404s, request counts, thumbnails and lifecycle passed");
     await send("Network.setBlockedURLs", {
@@ -737,7 +739,7 @@ try {
     await evalPage("document.querySelector('[title=\"Switch to light mode\"]').click()");
     await waitFor(
       () => evalPage("document.documentElement.classList.contains('light')"),
-      "remittance light theme"
+      "remittance light theme",
     );
     await delay(300);
     await screenshot("admin-remittances-light-1366");
@@ -747,16 +749,16 @@ try {
       await Cart.updateOne(
         { customer: customer._id },
         { $set: { items: [{ variant: variant._id, quantity: 1 }] } },
-        { upsert: true }
+        { upsert: true },
       );
       await navigate("/checkout");
       await visible("Delivery available");
       await waitFor(
         () =>
           evalPage(
-            "!!document.querySelectorAll('input[name=paymentMethod]')[1] && !document.querySelectorAll('input[name=paymentMethod]')[1].disabled"
+            "!!document.querySelectorAll('input[name=paymentMethod]')[1] && !document.querySelectorAll('input[name=paymentMethod]')[1].disabled",
           ),
-        "eligible COD"
+        "eligible COD",
       );
       await evalPage("document.querySelectorAll('input[name=paymentMethod]')[1].click()");
       await click("Place order");
@@ -802,9 +804,9 @@ try {
       await visible("Returned to sender");
       assert.equal(
         await evalPage(
-          `Array.from(document.querySelectorAll('[aria-label="Delivery milestones"] li')).some((node) => node.textContent.trim() === 'Delivered')`
+          `Array.from(document.querySelectorAll('[aria-label="Delivery milestones"] li')).some((node) => node.textContent.trim() === 'Delivered')`,
         ),
-        false
+        false,
       );
       for (const width of [390, 768, 1366]) {
         await resize(width);
@@ -831,7 +833,7 @@ try {
     const Shipment = await model("shipment");
     await waitFor(
       async () => (await Shipment.findById(pendingCancellation)).mockCancelOutcome === "pending",
-      "pending cancellation configured"
+      "pending cancellation configured",
     );
     await click("Cancel order");
     await click("Confirm cancel order");
@@ -850,7 +852,7 @@ try {
     await visible("Order cancelled");
     assert.equal((await Order.findById(pendingCancellation)).stockRestored, true);
     console.log(
-      "COD reattempt, rebooking, return receipt, remittance and delayed cancellation passed"
+      "COD reattempt, rebooking, return receipt, remittance and delayed cancellation passed",
     );
     // Use a test double on both sides of the checkout. No request can reach Razorpay.
     const nativeFetch = globalThis.fetch;
@@ -888,7 +890,7 @@ try {
     await Cart.updateOne(
       { customer: customer._id },
       { $set: { items: [{ variant: variant._id, quantity: 1 }] } },
-      { upsert: true }
+      { upsert: true },
     );
     await navigate("/checkout");
     await visible("Pay securely");
@@ -901,7 +903,7 @@ try {
         .digest("hex"),
     };
     await evalPage(
-      "window.Razorpay=class {constructor(o){this.o=o} on(){} open(){window.lastCheckout=this.o;this.o.modal.ondismiss()}}"
+      "window.Razorpay=class {constructor(o){this.o=o} on(){} open(){window.lastCheckout=this.o;this.o.modal.ondismiss()}}",
     );
     await click("Pay securely");
     await waitFor(() => evalPage("window.lastCheckout?.amount===60000"), "dismissed test gateway");
@@ -909,14 +911,37 @@ try {
     await evalPage(
       "window.Razorpay=class{constructor(o){this.o=o} on(){} open(){this.o.handler(" +
         JSON.stringify(payment) +
-        ")}}"
+        ")}}",
     );
     await click("Pay securely");
     await visible("Amount paid");
     assert.equal(gatewayCreates, 1);
     assert.equal(attemptChecks, 1);
     assert.equal((await Variant.findById(variant._id)).stock, 6);
-    const prepaid = await Order.findOne({ "payment.razorpayPaymentId": "pay_fixture" });
+    const paidOrder = await Order.findOne({ "payment.razorpayOrderId": "order_fixture" });
+    await navigate("/admin/orders/" + paidOrder.id + "/invoice");
+    await visible("Print order invoice");
+    await visible(paidOrder.orderNumber);
+    await visible("Shipping test shirt");
+    await Shipment.create({
+      _id: paidOrder._id,
+      mode: "mock",
+      status: "cancelled",
+      awb: "QA-CANCELLED",
+    });
+    await navigate("/admin/orders/" + paidOrder.id + "/invoice");
+    await visible("Print order invoice");
+    assert.equal(
+      await evalPage("document.body.innerText.includes('Download carrier invoice')"),
+      false,
+    );
+    await Shipment.deleteOne({ _id: paidOrder._id, awb: "QA-CANCELLED" });
+    console.log(
+      "Paid order invoices are available without a booking and after carrier cancellation",
+    );
+    const prepaid = await Order.findOne({
+      "payment.razorpayPaymentId": "pay_fixture",
+    });
     await enterDelivery(prepaid.id);
     await receiveReturn(prepaid.id, "prepaid");
     assert.equal(refundCreates, 0);
@@ -934,7 +959,7 @@ try {
     await navigate("/account/orders/" + prepaid.id);
     await visible("Refund processed");
     console.log(
-      "Prepaid modal dismissal, reconciled retry, capture and stock passed with a gateway test double"
+      "Prepaid modal dismissal, reconciled retry, capture and stock passed with a gateway test double",
     );
     await navigate("/account/profile");
     await visible("Test Recipient");
@@ -943,14 +968,14 @@ try {
     await waitFor(
       () =>
         evalPage("Boolean(document.querySelector('img[src=\"/banner-1.webp\"]')?.naturalWidth)"),
-      "homepage banner loaded"
+      "homepage banner loaded",
     );
     for (const asset of ["banner-1", "banner-2", "banner-3", "99", "149", "199", "499"]) {
       assert.equal((await fetch(storefront + "/" + asset + ".webp")).status, 200);
     }
     assert.equal(
       await evalPage("Object.keys(sessionStorage).some(k=>k.startsWith('delivery-address:'))"),
-      false
+      false,
     );
     await navigate("/product/shipping-test-shirt");
     await waitForSession();
@@ -980,12 +1005,12 @@ try {
     const secondProfile = await Customer.findOne({ _id: { $ne: customer._id } });
     assert.equal((await Cart.findOne({ customer: secondProfile._id })).items[0].quantity, 1);
     console.log(
-      "Logout, second OTP login and guest cart merge passed without address or order leakage"
+      "Logout, second OTP login and guest cart merge passed without address or order leakage",
     );
   } catch (e) {
     console.error(
       "View at failure:",
-      await evalPage("location.pathname+' '+(document.body?.innerText || '').slice(0,1800)")
+      await evalPage("location.pathname+' '+(document.body?.innerText || '').slice(0,1800)"),
     );
     console.error("Recent API responses:", responses.slice(-12));
     console.error("Browser exceptions:", exceptions.slice(-3));

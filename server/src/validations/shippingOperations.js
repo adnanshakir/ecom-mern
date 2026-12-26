@@ -8,6 +8,7 @@ const confirmed = z.literal(true, { error: "Confirmation is required" });
 const quantity = z.number().int().nonnegative();
 export const reattempt = z
   .strictObject({
+    attemptId: objectId,
     reattemptDate: calendarDate,
     reattemptTime: z
       .string()
@@ -34,8 +35,17 @@ export const reattempt = z
   }, "Choose a future delivery date or time in India Standard Time");
 
 export const returnRequest = z.strictObject({
+  attemptId: objectId,
   reason: z.string().trim().min(5).max(500),
   confirmed,
+});
+
+export const ndrReconciliation = z.strictObject({
+  attemptId: objectId,
+  claimId: z.uuid().nullable(),
+  requestedAt: z.iso.datetime(),
+  outcome: z.enum(["accepted", "not_applied"]),
+  note: z.string().trim().min(5).max(1000),
 });
 
 export const confirm = z.strictObject({ confirmed });
@@ -50,7 +60,7 @@ export const receipt = z.strictObject({
         restockable: quantity,
         damaged: quantity,
         missing: quantity,
-      })
+      }),
     )
     .min(1)
     .max(250),
@@ -81,6 +91,7 @@ export const remittanceFilters = z.strictObject({
 });
 export const review = z.strictObject({
   id: objectId,
+  evidenceVersion: z.uuid().nullable(),
   note: z.string().trim().min(5).max(1000),
 });
 export const mockRemittance = z.strictObject({

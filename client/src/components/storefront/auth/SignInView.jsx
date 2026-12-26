@@ -9,6 +9,7 @@ import { REGEXP_ONLY_DIGITS } from "input-otp";
 import { authClient } from "@/lib/authClient";
 import { restoreCustomerSession } from "@/redux/slices/customerAuthSlice";
 import { fetchCart } from "@/redux/slices/cartSlice";
+import { getGuestCart } from "@/lib/guestStorage";
 import { fetchWishlist } from "@/redux/slices/wishlistSlice";
 import { getSafeRedirectUrl } from "@/lib/redirect";
 import { Button } from "@/components/ui/button";
@@ -154,8 +155,10 @@ export function SignInView() {
 
       const result = await dispatch(restoreCustomerSession());
       if (restoreCustomerSession.fulfilled.match(result) && result.payload) {
-        dispatch(fetchCart());
+        const hasGuestItems = getGuestCart().length > 0;
+        const cart = dispatch(fetchCart());
         dispatch(fetchWishlist());
+        if (hasGuestItems) await cart;
         router.push(getSafeRedirectUrl(searchParams.get("from")));
       } else {
         setError("Signed in but failed to restore session. Please try again.");

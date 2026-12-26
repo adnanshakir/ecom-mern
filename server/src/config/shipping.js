@@ -45,6 +45,7 @@ export function shippingConfig(env) {
     if (!Number.isSafeInteger(settings[key]) || settings[key] < 0)
       throw new Error("Invalid " + name);
   }
+  settings.rebookEnabled = mode === "mock" || env.SHIPPING_REBOOK_ENABLED === "true";
   settings.syncEnabled = env.SHIPPING_SYNC_ENABLED === "true";
   settings.cancellationReconciliationEnabled = env.CANCELLATION_RECONCILIATION_ENABLED === "true";
   settings.remittanceSyncEnabled = env.REMITTANCE_SYNC_ENABLED === "true";

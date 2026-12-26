@@ -6,42 +6,51 @@ import { remittanceSummary, remittanceDetail } from "./remittance.js";
 async function fixture(date) {
   const day = await RemittanceDay.findById("mock:" + date);
   const scenario = day?.mockScenario || "matching";
-  const shipments = await Shipment.find({
+  const start = new Date(date + "T00:00:00+05:30");
+  const end = new Date(start.getTime() + 86400_000);
+  const filter = {
     mode: "mock",
     provider: "mock",
     status: "delivered",
     "codCollection.status": "collected",
-  })
-    .sort({ _id: 1 })
-    .limit(50)
-    .lean();
-  const orders = await Order.find({
-    _id: { $in: shipments.map((row) => row._id) },
-    "payment.method": "cod",
-  }).lean();
-  const byId = new Map(orders.map((order) => [String(order._id), order]));
-  const entries = shipments.flatMap((shipment) => {
-    const order = byId.get(String(shipment._id));
-    if (
-      !order ||
-      (shipment.codCollection.remittanceDate && shipment.codCollection.remittanceDate !== date)
-    )
-      return [];
-    if (
-      !shipment.codCollection.remittanceDate &&
-      shipment.codCollection.at?.toISOString().slice(0, 10) !== date
-    )
-      return [];
-    const amount = order.totalPaise ?? Math.round(order.total * 100);
-    return [
+    $or: [
+      { "codCollection.remittanceDate": date },
       {
+        "codCollection.remittanceDate": { $in: [null, ""] },
+        "codCollection.at": { $gte: start, $lt: end },
+      },
+    ],
+  };
+  const entries = [];
+  const pageSize = 50;
+  let after;
+  while (true) {
+    const shipments = await Shipment.find({
+      ...filter,
+      ...(after && { _id: { $gt: after } }),
+    })
+      .sort({ _id: 1 })
+      .limit(pageSize)
+      .lean();
+    const orders = await Order.find({
+      _id: { $in: shipments.map((row) => row._id) },
+      "payment.method": "cod",
+    }).lean();
+    const byId = new Map(orders.map((order) => [String(order._id), order]));
+    for (const shipment of shipments) {
+      const order = byId.get(String(shipment._id));
+      if (!order) continue;
+      const amount = order.totalPaise ?? Math.round(order.total * 100);
+      entries.push({
         airway_bill_no: shipment.awb,
         order_no: shipment.bookingReference || order.orderNumber,
         price: rupees(amount),
         delivered_date: shipment.deliveredAt?.toISOString(),
-      },
-    ];
-  });
+      });
+    }
+    if (shipments.length < pageSize) break;
+    after = shipments.at(-1)._id;
+  }
   return { scenario, entries };
 }
 
@@ -82,7 +91,7 @@ export async function mockRemittanceDetails(date) {
         airway_bill_no: "MOCKUNKNOWN",
         order_no: "UNKNOWN",
         price: "50.00",
-      })
+      }),
     );
   if (rows.length && scenario === "duplicate") rows.push({ ...rows[0] });
   if (rows.length && scenario === "mismatch") rows[0].amountPaise += 100;

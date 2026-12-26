@@ -16,14 +16,17 @@ export const variantSchema = z
     costPrice: z.coerce.number().min(0).optional().or(z.literal("")),
     barcode: z.string().optional(),
     dimensionsCm: z.preprocess(
-      (v) => (v && Object.values(v).some(Boolean) ? v : undefined),
+      (value) => {
+        if (!value || typeof value !== "object") return value;
+        return Object.values(value).every((field) => field == null || field === "") ? null : value;
+      },
       z
         .object({
           length: z.coerce.number().positive(),
           width: z.coerce.number().positive(),
           height: z.coerce.number().positive(),
         })
-        .optional()
+        .nullish()
     ),
     weight: z
       .object({

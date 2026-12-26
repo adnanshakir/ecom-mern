@@ -7,24 +7,36 @@ const schema = new mongoose.Schema(
     date: String,
     type: { type: String, enum: ["summary", "detail"] },
     key: String,
+    superseded: Boolean,
+    evidenceVersion: String,
     reported: mongoose.Schema.Types.Mixed,
     reconciliation: mongoose.Schema.Types.Mixed,
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 schema.index({ mode: 1, provider: 1, date: 1, type: 1, key: 1 }, { unique: true });
 schema.index({ mode: 1, provider: 1, type: 1, key: 1, date: -1 });
-schema.index({ mode: 1, provider: 1, date: 1, type: 1, "reconciliation.status": 1 });
+schema.index({
+  mode: 1,
+  provider: 1,
+  date: 1,
+  type: 1,
+  "reconciliation.status": 1,
+});
 
 const auditSchema = new mongoose.Schema(
   {
-    record: { type: mongoose.Schema.Types.ObjectId, ref: "Remittance", index: true },
+    record: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Remittance",
+      index: true,
+    },
     mode: String,
     previous: mongoose.Schema.Types.Mixed,
     snapshot: mongoose.Schema.Types.Mixed,
     actor: mongoose.Schema.Types.ObjectId,
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 
 const daySchema = new mongoose.Schema(
@@ -39,7 +51,7 @@ const daySchema = new mongoose.Schema(
     lastSyncedAt: Date,
     mockScenario: String,
   },
-  { timestamps: true }
+  { timestamps: true },
 );
 daySchema.index({ mode: 1, nextSyncAt: 1 });
 

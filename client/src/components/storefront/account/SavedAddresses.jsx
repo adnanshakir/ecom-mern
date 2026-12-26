@@ -8,13 +8,13 @@ import { useCustomerProfile } from "@/hooks/storefront/useCustomerProfile";
 import { DeliveryAddress } from "@/components/orders/OrderSections";
 import { AddressForm } from "./AddressForm";
 
-export function SavedAddresses({ user, selectedId, disabled, checkout = false }) {
-  const { update, selectAddress } = useCustomerProfile();
+export function SavedAddresses({ user, selectedId, disabled, checkout = false, quotedAddress }) {
+  const { update, reload, selectAddress } = useCustomerProfile();
   const [editing, setEditing] = useState(null);
+  const [conflict, setConflict] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const saved = user.addresses ?? [];
-  const editedAddress = editing?._id ? saved.find((address) => address._id === editing._id) : null;
   const primary = saved.find((address) => address.isDefault) ?? saved[0];
 
   async function apply(addresses, afterSave) {
@@ -30,15 +30,54 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false })
     }
   }
 
-  async function save(address) {
-    const updated = await update({
-      addresses: address._id
-        ? saved.map((entry) => (entry._id === address._id ? address : entry))
-        : [...saved, { ...address, isDefault: saved.length === 0 }],
+  function openEditor(address, profile = user) {
+    setConflict("");
+    setEditing({
+      address,
+      addresses: profile.addresses ?? [],
+      version: profile.addressVersion,
     });
-    if (!updated) return;
-    if (checkout) selectAddress(address._id || updated.addresses.at(-1)?._id);
-    setEditing(null);
+  }
+
+  async function reloadEditor() {
+    setBusy(true);
+    try {
+      const latest = await reload();
+      if (!latest) return;
+      const address = editing.address;
+      const refreshed = latest.addresses?.find((entry) => entry._id === address?._id);
+      if (address?._id && !refreshed) {
+        setEditing(null);
+        setConflict("");
+        setMessage("This address was removed. Add a new address to save it again.");
+      } else {
+        openEditor(refreshed, latest);
+      }
+    } catch {
+      setConflict("The saved addresses could not be reloaded. Your draft is still open.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(address) {
+    const original = editing.addresses;
+    try {
+      const updated = await update(
+        {
+          addresses: address._id
+            ? original.map((entry) => (entry._id === address._id ? address : entry))
+            : [...original, { ...address, isDefault: original.length === 0 }],
+        },
+        editing.version
+      );
+      if (!updated) return;
+      if (checkout) selectAddress(address._id || updated.addresses.at(-1)?._id);
+      setEditing(null);
+    } catch (error) {
+      if (error.response?.status !== 409) throw error;
+      setConflict("Your saved addresses changed. Reload them when you are ready to replace this draft.");
+    }
   }
 
   const locked = disabled || busy;
@@ -52,7 +91,7 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false })
           type="button"
           variant="ghost"
           disabled={locked || saved.length >= 20}
-          onClick={() => setEditing({})}
+          onClick={() => openEditor()}
         >
           <Plus className="size-4" /> Add address
         </Button>
@@ -86,7 +125,9 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false })
                     <span className="ml-2 text-xs font-normal text-muted-foreground">Primary</span>
                   )}
                 </p>
-                <DeliveryAddress address={address} />
+                <DeliveryAddress
+                  address={selectedId === address._id ? (quotedAddress ?? address) : address}
+                />
               </div>
             </div>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -95,7 +136,7 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false })
                 variant="ghost"
                 size="sm"
                 disabled={locked}
-                onClick={() => setEditing(address)}
+                onClick={() => openEditor(address)}
               >
                 Edit
               </Button>
@@ -136,13 +177,25 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false })
           </div>
         ))}
       </div>
-      {editing && (!editing._id || editedAddress) && (
+      {editing && conflict && (
+        <div className="grid gap-2 text-sm" role="alert">
+          <p>{conflict}</p>
+          <Button className="w-fit" variant="outline" disabled={locked} onClick={reloadEditor}>
+            Reload saved addresses
+          </Button>
+        </div>
+      )}
+      {editing && (
         <AddressForm
-          key={(editing._id ?? "new") + ":" + user.addressVersion}
+          key={(editing.address?._id ?? "new") + ":" + editing.version}
           user={user}
-          address={editedAddress ?? undefined}
+          address={editing.address}
+          saveBlocked={Boolean(conflict)}
           onSave={save}
-          onCancel={() => setEditing(null)}
+          onCancel={() => {
+            setConflict("");
+            setEditing(null);
+          }}
         />
       )}
       {message && (

@@ -26,8 +26,8 @@ export function deliveryStatus(order, shipment = order.shipment) {
   const status = shipment?.status || order.shipmentStatus;
   const resolution = shipment?.resolutionStatus || order.deliveryResolution;
   if (order.orderStatus === "cancelled") return "Order cancelled";
-  if (["rto_delivered", "return_received"].includes(status)) return "Returned to sender";
-  if (["rto_initiated", "rto_in_transit"].includes(status)) return "Returning to sender";
+  const returnNotice = returnShipmentNotice(status);
+  if (returnNotice) return returnNotice;
   if (order.cancellationNeedsReview) return "Cancellation under review";
   if (order.shippingCancellationRequested) return "Cancellation pending";
   if (status === "delivery_failed") {
@@ -37,6 +37,13 @@ export function deliveryStatus(order, shipment = order.shipment) {
   }
   return null;
 }
+
+export const returnShipmentNotice = (status) =>
+  ["rto_initiated", "rto_in_transit"].includes(status)
+    ? "Shipment returning to sender"
+    : ["rto_delivered", "return_received"].includes(status)
+      ? "Shipment returned to sender"
+      : null;
 
 export const terminalShipment = (status) =>
   ["cancelled", "delivered", "rto_delivered", "return_received"].includes(status);
@@ -77,7 +84,12 @@ export function deliveryMilestones(order, shipment, events = trackingEvents(ship
   const status = shipment?.status || order.shipmentStatus;
   if (status === "delivery_failed")
     return [
-      { key: "placed", label: "Order placed", complete: true, at: order.createdAt },
+      {
+        key: "placed",
+        label: "Order placed",
+        complete: true,
+        at: order.createdAt,
+      },
       {
         key: "shipped",
         label: "Shipped",
@@ -94,7 +106,12 @@ export function deliveryMilestones(order, shipment, events = trackingEvents(ship
   if (["rto_initiated", "rto_in_transit", "rto_delivered", "return_received"].includes(status)) {
     const returned = ["rto_delivered", "return_received"].includes(status);
     return [
-      { key: "placed", label: "Order placed", complete: true, at: order.createdAt },
+      {
+        key: "placed",
+        label: "Order placed",
+        complete: true,
+        at: order.createdAt,
+      },
       {
         key: "shipped",
         label: "Shipped",
@@ -123,7 +140,7 @@ export function deliveryMilestones(order, shipment, events = trackingEvents(ship
     cancelled || paymentPending ? -1 : stages.findIndex(([key]) => key === order.orderStatus);
   return stages.map(([key, label, statuses], index) => {
     const scanTime = events.find(
-      (event) => statuses.includes(event.status) && Number.isFinite(Date.parse(event.at))
+      (event) => statuses.includes(event.status) && Number.isFinite(Date.parse(event.at)),
     )?.at;
     const complete =
       index < active || (key === "delivered" && index === active) || (index === 0 && active === -1);

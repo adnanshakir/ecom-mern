@@ -63,16 +63,28 @@ export async function resolveCustomerProfile(id) {
   }
 }
 
+export async function writeCustomerName(authUserId, name, session) {
+  const variants = identityVariants(authUserId);
+  const users = mongoose.connection.db.collection("customerUser");
+  const matched = await users
+    .find({ $or: [{ _id: { $in: variants } }, { id: { $in: variants } }] }, { session })
+    .project({ _id: 1 })
+    .limit(2)
+    .toArray();
+  if (matched.length !== 1)
+    throw new ApiError(409, "Customer name needs identity reconciliation", "CUSTOMER_IDENTITY_CONFLICT");
+  await users.updateOne({ _id: matched[0]._id }, { $set: { name, updatedAt: new Date() } }, { session });
+}
+
 const realName = (value) => (typeof value === "string" && /\p{L}/u.test(value) ? value.trim() : "");
 const publicEmail = (value) =>
   typeof value === "string" && !/@customer\.local$/i.test(value.trim()) ? value.trim() : "";
 
 export const customerDisplayName = (user, profile) =>
-  realName(profile?.fullName) ||
   (/^(?:guest(?: user)?|anonymous|my account)$/i.test(user?.name?.trim() ?? "") ||
   (/^customer$/i.test(user?.name?.trim() ?? "") && /@customer\.local$/i.test(user?.email ?? ""))
     ? ""
-    : realName(user?.name));
+    : realName(user?.name)) || realName(profile?.fullName);
 
 export function customerView(user, profile) {
   const phoneNumberVerified = user?.phoneNumberVerified === true;

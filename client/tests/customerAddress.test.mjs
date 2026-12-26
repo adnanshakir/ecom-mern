@@ -9,6 +9,13 @@ import {
 import { addressStates } from "../../server/src/utils/indianStates.js";
 import { detailSeparator, formatDiscount, formatPrice } from "../src/lib/formatCurrency.js";
 
+test("normalizes legacy domestic country aliases in editable drafts", () => {
+  assert.equal(addressDraft({}, { country: " india " }).country, "India");
+  assert.equal(addressDraft({}, { country: "IN" }).country, "IN");
+  assert.equal(addressDraft({}, { country: "India" }).country, "India");
+  assert.equal(addressDraft({}, { country: "__proto__" }).country, "__proto__");
+});
+
 test("prefills verified account details only for a new recipient", () => {
   const user = { name: "Account Holder", phoneNumber: "+919876543210" };
   assert.equal(addressDraft(user).phone, "9876543210");
