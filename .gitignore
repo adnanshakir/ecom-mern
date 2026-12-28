@@ -4,3 +4,16 @@ node_modules/
 .env
 .prettierrc
 docs/
+
+# Sensitive database backups and private audit data
+.private-backups/
+*.ejson.gz
+*.ejson.gz.sha256
+
+# Local verification logs
+server/*.log
+client/*.log
+
+/*.log
+environments
+artifacts

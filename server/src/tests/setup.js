@@ -5,6 +5,13 @@ import { normalizePhoneNumber } from "../utils/phoneUtils.js";
 Object.assign(process.env, {
   NODE_ENV: "test",
   SHIPPING_MODE: "mock",
+  SHIPPING_SYNC_ENABLED: "false",
+  CANCELLATION_RECONCILIATION_ENABLED: "false",
+  REMITTANCE_SYNC_ENABLED: "false",
+  DISABLE_SCHEDULER: "true",
+  ITHINK_ACCESS_TOKEN: "",
+  ITHINK_SECRET_KEY: "",
+  RAZORPAY_WEBHOOK_SECRET: "",
   SHIPPING_MOCK_COD_FEE_PAISE: "3000",
   SHIPPING_MOCK_EXTRA_KG_PAISE: "2500",
   SHIPPING_MOCK_EXPRESS_PREMIUM_PAISE: "5000",
@@ -28,9 +35,16 @@ Object.assign(process.env, {
   MSG91_OTP_TEMPLATE_ID: "",
   MSG91_TIMEOUT_MS: "10000",
   LOG_DEVELOPMENT_OTP: "false",
+  RAZORPAY_MODE: "test",
   RAZORPAY_KEY_ID: "",
   RAZORPAY_KEY_SECRET: "",
 });
+
+// Default-deny HTTP in Jest. Tests may explicitly replace this with a stub transport.
+if (process.env.JEST_WORKER_ID)
+  globalThis.fetch = async () => {
+    throw new Error("Automated tests require an explicitly mocked HTTP transport");
+  };
 
 let mongoServer;
 

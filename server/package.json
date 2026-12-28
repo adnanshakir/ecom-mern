@@ -12,7 +12,10 @@
     "lint:fix": "eslint . --fix",
     "lint:files": "eslint --fix",
     "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand",
-    "test:notifications": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand src/tests/notifications"
+    "test:notifications": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand src/tests/notifications",
+    "db:storefront:audit": "node src/scripts/storefrontDatabase.js --audit",
+    "db:storefront:reset": "node src/scripts/storefrontDatabase.js",
+    "test:auth:browser": "node src/tests/browser/msg91-auth-smoke.mjs"
   },
   "keywords": [],
   "dependencies": {

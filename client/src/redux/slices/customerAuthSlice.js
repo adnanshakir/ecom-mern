@@ -44,7 +44,8 @@ export const restoreCustomerSession = createAsyncThunk(
     } catch (err) {
       return rejectWithValue(err.message || "Failed to restore session");
     }
-  }
+  },
+  { condition: (_, { getState }) => !getState().customerAuth.restorationRequest }
 );
 
 export const customerSignOut = createAsyncThunk(

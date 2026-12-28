@@ -1,6 +1,8 @@
 import { customerView, resolveCustomerProfile } from "../services/customerIdentity.js";
 
 export async function enrichCustomerSessionResponse(ctx) {
+  // Internal API consumers resolve the profile themselves; enrich only public HTTP responses.
+  if (!ctx.request) return;
   const response = ctx.context.returned;
   if (!response?.user && !Array.isArray(response)) {
     return;

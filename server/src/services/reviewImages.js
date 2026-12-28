@@ -1,3 +1,4 @@
+import { logger } from "../config/logger.js";
 import Review from "../models/customer/review.model.js";
 import ReviewImage from "../models/customer/reviewImage.model.js";
 import ApiError from "../utils/apiError.js";
@@ -12,21 +13,16 @@ export const recordReviewUploads = (owner, uploads) =>
       fileId,
       owner,
       cleanupAfter: new Date(Date.now() + DAY_MS),
-    })),
+    }))
   );
 
 async function releaseReviewImages(owner, review, urls) {
-  await ReviewImage.updateMany(
-    { _id: { $in: urls }, owner, review },
-    { $unset: { review: 1 } },
-  );
+  await ReviewImage.updateMany({ _id: { $in: urls }, owner, review }, { $unset: { review: 1 } });
 }
 
 export async function withReviewImages(review, images, write) {
   const owner = review.customerAuthUserId;
-  const current = new Set(
-    review.isNew ? [] : review.images.map(({ url }) => url),
-  );
+  const current = new Set(review.isNew ? [] : review.images.map(({ url }) => url));
   const added = [];
   try {
     for (const { url } of images) {
@@ -39,10 +35,9 @@ export async function withReviewImages(review, images, write) {
           cleanupLeaseUntil: null,
           cleanupAfter: { $gt: new Date() },
         },
-        { $set: { review: review._id } },
+        { $set: { review: review._id } }
       );
-      if (!result.modifiedCount)
-        throw new ApiError(400, "Use images uploaded for this review");
+      if (!result.modifiedCount) throw new ApiError(400, "Use images uploaded for this review");
       added.push(url);
     }
     return await write(images);
@@ -60,10 +55,10 @@ export async function scheduleReviewImageCleanup(review, removedUrls) {
         owner: review.customerAuthUserId,
         review: review._id,
       },
-      { $set: { cleanupAfter: new Date() } },
+      { $set: { cleanupAfter: new Date() } }
     );
   } catch {
-    console.error("Unable to expedite review image cleanup");
+    logger.error("Unable to expedite review image cleanup");
   }
 }
 
@@ -73,13 +68,10 @@ async function cleanReviewImages() {
     const image = await ReviewImage.findOneAndUpdate(
       {
         cleanupAfter: { $lte: now },
-        $or: [
-          { cleanupLeaseUntil: null },
-          { cleanupLeaseUntil: { $lte: now } },
-        ],
+        $or: [{ cleanupLeaseUntil: null }, { cleanupLeaseUntil: { $lte: now } }],
       },
       { $set: { cleanupLeaseUntil: new Date(now.getTime() + DAY_MS) } },
-      { sort: { cleanupAfter: 1 }, returnDocument: "before" },
+      { sort: { cleanupAfter: 1 }, returnDocument: "before" }
     );
     if (!image) return;
     if (await Review.exists({ "images.url": image._id })) {
@@ -88,7 +80,7 @@ async function cleanReviewImages() {
         {
           $set: { cleanupAfter: new Date(now.getTime() + DAY_MS) },
           $unset: { cleanupLeaseUntil: 1 },
-        },
+        }
       );
       continue;
     }
@@ -96,7 +88,7 @@ async function cleanReviewImages() {
       await imagekit.deleteFile(image.fileId);
     } catch (error) {
       if (error.statusCode !== 404 && error.status !== 404) {
-        console.error("Review image cleanup failed", { code: error.code });
+        logger.error("Review image cleanup failed", { code: error.code });
         continue;
       }
     }
@@ -106,8 +98,6 @@ async function cleanReviewImages() {
 
 export function startReviewImageCleanup() {
   setInterval(() => {
-    cleanReviewImages().catch(() =>
-      console.error("Review image cleanup could not run"),
-    );
+    cleanReviewImages().catch(() => logger.error("Review image cleanup could not run"));
   }, 60_000).unref();
 }

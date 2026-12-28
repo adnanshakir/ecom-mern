@@ -1,3 +1,4 @@
+import { logger } from "../config/logger.js";
 import Shipment from "../models/shipment.model.js";
 import Order from "../models/customer/order.model.js";
 import { config } from "../config/config.js";
@@ -24,7 +25,7 @@ export async function syncDueShipments({ cancellationOnly = false } = {}) {
       { sort: { nextPollAt: 1, _id: 1 } }
     );
     if (!shipment) break;
-    await trackShipment(shipment._id).catch(() => console.warn("Shipment tracking unavailable"));
+    await trackShipment(shipment._id).catch(() => logger.warn("Shipment tracking unavailable"));
   }
 }
 
@@ -56,7 +57,7 @@ export async function syncDueCancellations() {
     );
     if (!order) break;
     await resumeOrderCancellation(order._id).catch(() =>
-      console.warn("Order cancellation requires reconciliation")
+      logger.warn("Order cancellation requires reconciliation")
     );
   }
 }
@@ -74,7 +75,7 @@ export function startShippingScheduler() {
       if (cancellationReconciliationEnabled) await syncDueCancellations();
       if (remittanceSyncEnabled) await syncDueRemittances();
     } catch {
-      console.warn("Shipment polling interrupted");
+      logger.warn("Shipment polling interrupted");
     } finally {
       running = false;
     }

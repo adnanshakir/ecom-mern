@@ -14,7 +14,7 @@ import {
   resolveOrderRefund,
 } from "./orderRefund.js";
 
-const REFUND_CLAIM_LEASE_MS = Number(process.env.REFUND_CLAIM_LEASE_MS) || 120_000;
+const REFUND_CLAIM_LEASE_MS = config.refundClaimLeaseMs;
 
 const refundClaimFilter = (orderId, claimedAt) => ({
   _id: orderId,

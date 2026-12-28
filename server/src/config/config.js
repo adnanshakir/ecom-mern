@@ -1,28 +1,21 @@
 ﻿import { shippingConfig } from "./shipping.js";
-import dotenv from "dotenv";
-import { fileURLToPath } from "node:url";
+import { runtimeEnv, environment, booleanSetting, integerSetting, profiles } from "./env.js";
 import { loadSmsConfig } from "../services/sms/sms.config.js";
 
-// Development loads server/.env. Tests inject isolated values and production uses deployment secrets.
-if (!["test", "production"].includes(process.env.NODE_ENV)) {
-  dotenv.config({ path: fileURLToPath(new URL("../../.env", import.meta.url)), quiet: true });
-}
-
-export function loadConfig(env = process.env) {
+export function loadConfig(env = runtimeEnv) {
+  const selected = environment(env);
+  // Deployed configuration is a startup snapshot. Test fixtures can still vary injected settings.
+  if (!selected.runner) env = { ...env };
   const value = (key, fallback = "") => String(env[key] ?? "").trim() || fallback;
   const required = (key) => {
     const result = value(key);
     if (!result) throw new Error(`Missing required environment variable: ${key}`);
     return result;
   };
-  const production = () => value("NODE_ENV", "development") === "production";
-  const integer = (key, fallback, min, max) => {
-    const result = value(key, String(fallback));
-    if (!/^\d+$/.test(result) || Number(result) < min || Number(result) > max) {
-      throw new Error(`${key} must be an integer between ${min} and ${max}`);
-    }
-    return Number(result);
-  };
+  const profile = () => environment(env).profile;
+  const production = () => environment(env).appEnv !== "development";
+  const integer = (key, fallback, min, max) => integerSetting(env, key, fallback, min, max);
+  const flag = (key, fallback = false) => booleanSetting(env, key, fallback);
   const origin = (key, raw) => {
     let url;
     try {
@@ -67,15 +60,24 @@ export function loadConfig(env = process.env) {
 
   const config = {
     port,
+    get appEnv() {
+      return environment(env).appEnv;
+    },
+    get behaviour() {
+      return environment(env).runner ? profiles.testing : profile();
+    },
+    get logLevel() {
+      return value("LOG_LEVEL", profile().logLevel);
+    },
     mongodbUri: required("MONGO_URI"),
     get nodeEnv() {
-      return value("NODE_ENV", "development");
+      return environment(env).nodeEnv;
     },
     get isProduction() {
       return production();
     },
     get isTest() {
-      return this.nodeEnv === "test";
+      return environment(env).runner;
     },
     get frontendUrl() {
       return frontendOrigins()[0];
@@ -89,9 +91,23 @@ export function loadConfig(env = process.env) {
 
     // Use a proxy hop count only if the API cannot be reached around that proxy.
     trustedProxyHops: integer("TRUST_PROXY_HOPS", 0, 0, 5),
-    shipping: shippingConfig(env),
-    shippingFeePaise: integer("SHIPPING_FEE_PAISE", 10000, 0, 100_000_000),
-    lowStockThreshold: integer("LOW_STOCK_THRESHOLD", 10, 0, 1_000_000),
+    shipping: shippingConfig({
+      ...env,
+      APP_ENV: selected.appEnv,
+      SHIPPING_MODE: value("SHIPPING_MODE", selected.profile.shippingMode),
+    }),
+    shippingFeePaise: integer(
+      "SHIPPING_FEE_PAISE",
+      selected.profile.shippingFeePaise,
+      0,
+      100_000_000
+    ),
+    lowStockThreshold: integer(
+      "LOW_STOCK_THRESHOLD",
+      selected.profile.lowStockThreshold,
+      0,
+      1_000_000
+    ),
     csvImageOrigins: origins("CSV_IMAGE_IMPORT_ORIGINS", value("CSV_IMAGE_IMPORT_ORIGINS")),
 
     betterAuth: {
@@ -107,8 +123,8 @@ export function loadConfig(env = process.env) {
       },
       get cookieAttributes() {
         return {
-          sameSite: production() ? "lax" : "none",
-          secure: true,
+          sameSite: value("COOKIE_SAME_SITE", profile().cookieSameSite),
+          secure: profile().secureCookies || new URL(this.url).protocol === "https:",
           httpOnly: true,
           path: "/",
         };
@@ -120,12 +136,45 @@ export function loadConfig(env = process.env) {
       refreshExpiry: "7d",
     },
     get sms() {
-      return loadSmsConfig(env, this.nodeEnv);
+      const sms = loadSmsConfig(
+        { ...env, SMS_PROVIDER: value("SMS_PROVIDER", profile().smsProvider) },
+        this.appEnv
+      );
+      if (
+        sms.logMockOtp &&
+        ![this.betterAuth.url, ...this.allowedOrigins].every((url) =>
+          /^(localhost|127\.0\.0\.1|\[::1\])$/.test(new URL(url).hostname)
+        )
+      ) {
+        throw new Error("Mock OTP inspection requires explicitly local development origins");
+      }
+      return sms;
     },
     get logDevelopmentOtp() {
-      return this.nodeEnv === "development" && value("LOG_DEVELOPMENT_OTP") === "true";
+      return (
+        this.appEnv === "development" && this.sms.provider === "mock" && flag("LOG_DEVELOPMENT_OTP")
+      );
     },
 
+    get notifications() {
+      return {
+        serviceAccount: value("FIREBASE_SERVICE_ACCOUNT_B64"),
+        pushStub: !production() && flag("ENABLE_PUSH_STUB"),
+        allowlist: value("PUSH_ALLOWLIST_CUSTOMER_IDS")
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean),
+      };
+    },
+    get schedulerDisabled() {
+      return flag("DISABLE_SCHEDULER");
+    },
+    refundClaimLeaseMs: integer("REFUND_CLAIM_LEASE_MS", 120000, 1000, 3600000),
+    bootstrapAdmin: {
+      name: value("BOOTSTRAP_ADMIN_NAME", "Super Admin"),
+      email: value("BOOTSTRAP_ADMIN_EMAIL").toLowerCase(),
+      password: value("BOOTSTRAP_ADMIN_PASSWORD"),
+    },
     imagekit: {
       publicKey: required("IMAGEKIT_PUBLIC_KEY"),
       privateKey: required("IMAGEKIT_PRIVATE_KEY"),
@@ -143,15 +192,15 @@ export function loadConfig(env = process.env) {
       get webhookSecret() {
         return value("RAZORPAY_WEBHOOK_SECRET");
       },
-      mode: value("RAZORPAY_MODE", "test"),
+      mode: value("RAZORPAY_MODE", selected.profile.paymentMode),
       timeoutMs: integer("RAZORPAY_TIMEOUT_MS", 10000, 100, 120000),
     },
 
     get cookieOptions() {
       return {
         httpOnly: true,
-        secure: production(),
-        sameSite: production() ? "none" : "lax",
+        secure: this.betterAuth.cookieAttributes.secure,
+        sameSite: this.betterAuth.cookieAttributes.sameSite,
         path: "/",
         maxAge: 7 * 24 * 60 * 60 * 1000,
       };
@@ -164,33 +213,54 @@ export function loadConfig(env = process.env) {
   void config.allowedOrigins;
   void config.betterAuth.url;
   const { keyId, keySecret, webhookSecret, mode } = config.razorpay;
-  if (!["test", "live"].includes(mode)) throw new Error("RAZORPAY_MODE must be test or live");
-  if (Boolean(keyId) !== Boolean(keySecret) || (keyId && !keyId.startsWith(`rzp_${mode}_`))) {
+  if (!["mock", "test", "live"].includes(mode))
+    throw new Error("RAZORPAY_MODE must be mock, test or live");
+  if (
+    Boolean(keyId) !== Boolean(keySecret) ||
+    (mode !== "mock" && keyId && !keyId.startsWith(`rzp_${mode}_`))
+  ) {
     throw new Error("Configure matching Razorpay keys for RAZORPAY_MODE");
   }
-  if (mode === "live" && (!production() || !keyId || !webhookSecret)) {
+  if (mode === "live" && (config.appEnv !== "production" || !keyId || !webhookSecret)) {
     throw new Error("Live Razorpay requires production, live credentials and a webhook secret");
   }
 
+  if (!["debug", "info", "warn", "error", "silent"].includes(config.logLevel))
+    throw new Error("Invalid LOG_LEVEL");
+  if (!["lax", "strict", "none"].includes(config.betterAuth.cookieAttributes.sameSite))
+    throw new Error("Invalid COOKIE_SAME_SITE");
+  if (
+    config.betterAuth.cookieAttributes.sameSite === "none" &&
+    !config.betterAuth.cookieAttributes.secure
+  )
+    throw new Error("SameSite=None requires HTTPS");
+  flag("DISABLE_SCHEDULER");
+  flag("ENABLE_PUSH_STUB");
+  flag("LOG_DEVELOPMENT_OTP");
+  if (value("ALLOW_MASTER_OTP") === "true") throw new Error("Master OTP bypass is forbidden");
   if (production()) {
     const secrets = [config.jwtSecret.secret, config.betterAuth.secret];
     if (
       new Set(secrets).size !== secrets.length ||
       secrets.some(
-        (secret) => secret.length < 32 || /^(change.me|replace|example|test[-_])/i.test(secret)
+        (secret) => secret.length < 32 || /^(change.me|replace|example|test[-_]|<)/i.test(secret)
       )
     ) {
       throw new Error(
         "JWT_SECRET and BETTER_AUTH_SECRET must be distinct production secrets of at least 32 characters"
       );
     }
-    if (value("ALLOW_MASTER_OTP") === "true" || value("LOG_DEVELOPMENT_OTP") === "true") {
-      throw new Error("Development OTP options must be disabled in production");
+    if (flag("LOG_DEVELOPMENT_OTP") || flag("SMS_MOCK_LOG_OTP") || flag("ENABLE_PUSH_STUB")) {
+      throw new Error("Development options must be disabled in testing and production");
     }
   }
 
+  if (!/^mongodb(?:\+srv)?:\/\/[^\s]+$/.test(config.mongodbUri))
+    throw new Error("MONGO_URI must be a MongoDB connection URI");
   void config.sms;
   return Object.freeze(config);
 }
 
 export const config = loadConfig();
+// Library conventions follow APP_ENV, without ever inventing NODE_ENV=testing.
+if (!runtimeEnv.NODE_ENV) runtimeEnv.NODE_ENV = config.nodeEnv;

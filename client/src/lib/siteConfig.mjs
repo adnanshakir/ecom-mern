@@ -1,10 +1,12 @@
-const fallbackOrigin = "https://ecom-mern-blue.vercel.app";
-const configuredOrigin = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-const vercelOrigin = process.env.VERCEL_PROJECT_PRODUCTION_URL;
-
-export const canIndex = process.env.VERCEL_ENV
-  ? process.env.VERCEL_ENV === "production"
-  : process.env.NODE_ENV === "production" && process.env.SEO_INDEXING_ENABLED === "true";
+import { serverEnvironment as env } from "./serverEnvironment.mjs";
+const fallbackOrigin = "https://fibio.in";
+const configuredOrigin = env.siteUrl;
+const vercelOrigin = env.vercelOrigin;
+export const canIndex =
+  env.appEnv !== "testing" &&
+  (env.vercelEnv
+    ? env.vercelEnv === "production"
+    : env.nodeEnv === "production" && env.indexingEnabled);
 
 const site = new URL(
   configuredOrigin || (vercelOrigin ? `https://${vercelOrigin}` : fallbackOrigin)

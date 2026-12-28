@@ -50,7 +50,11 @@ it("validates MSG91 configuration at process startup while mock needs no MSG91 c
 it("sends the documented SendOTP request with a leading-zero code and returns acceptance", async () => {
   const network = jest.fn(async () => success());
   const provider = createMsg91SmsProvider(config, network);
-  await expect(provider.send(delivery)).resolves.toEqual({ status: "accepted", requestId });
+  await expect(provider.send(delivery)).resolves.toEqual({
+    status: "accepted",
+    requestId,
+    httpStatus: 200,
+  });
   expect(network).toHaveBeenCalledTimes(1);
   const [url, options] = network.mock.calls[0];
   expect(`${url.origin}${url.pathname}`).toBe("https://control.msg91.com/api/v5/otp");

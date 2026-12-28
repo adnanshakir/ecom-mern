@@ -1,3 +1,4 @@
+import { logger } from "../config/logger.js";
 import mongoose from "mongoose";
 import User from "../models/admin/user.model.js";
 import { config } from "../config/config.js";
@@ -6,9 +7,9 @@ import { registerSchema } from "../validations/admin/auth.validation.js";
 const seedSuperAdmin = async () => {
   try {
     const input = registerSchema.safeParse({
-      name: process.env.BOOTSTRAP_ADMIN_NAME?.trim() || "Super Admin",
-      email: process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase(),
-      password: process.env.BOOTSTRAP_ADMIN_PASSWORD,
+      name: config.bootstrapAdmin.name,
+      email: config.bootstrapAdmin.email,
+      password: config.bootstrapAdmin.password,
     });
     if (
       !input.success ||
@@ -30,14 +31,14 @@ const seedSuperAdmin = async () => {
       return;
     }
 
-    const admin = await User.create({
+    await User.create({
       ...input.data,
       role: "super_admin",
     });
 
-    console.log("Super admin created", admin.email);
+    logger.info("admin.seed_created");
   } catch (err) {
-    console.error("Super admin seeding failed", err.message);
+    logger.error("admin.seed_failed", { error: err });
     process.exitCode = 1;
   } finally {
     await mongoose.disconnect();

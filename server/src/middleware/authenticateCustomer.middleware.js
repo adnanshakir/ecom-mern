@@ -18,7 +18,8 @@ export const authenticateCustomerSession = async (req, res, next) => {
     const customerProfile = await resolveCustomerProfile(session.user.id);
     req.customer = customerView(session.user, customerProfile);
     req.customerProfile = customerProfile;
-    req.session = session.session;
+    const { id, createdAt, updatedAt, expiresAt } = session.session;
+    req.session = { id, createdAt, updatedAt, expiresAt };
     next();
   } catch (err) {
     next(err);

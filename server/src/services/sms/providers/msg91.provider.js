@@ -88,7 +88,7 @@ export function createMsg91SmsProvider(config, fetchImpl = globalThis.fetch) {
       ) {
         throw responseError(response.status, body);
       }
-      return { status: "accepted", requestId };
+      return { status: "accepted", requestId, httpStatus: response.status };
     },
   };
 }

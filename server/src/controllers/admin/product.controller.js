@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import Product from "../../models/admin/product.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
 import Category from "../../models/admin/category.model.js";
@@ -70,7 +71,7 @@ export const createProduct = async (req, res, next) => {
 
   const totalStock = finalVariants.reduce((sum, v) => sum + (v.stock || 0), 0);
   if (totalStock > 0) {
-    notifyRestock(product).catch(console.error);
+    notifyRestock(product).catch((error) => logger.error("operation.failed", { error }));
   }
 
   res.status(201).json({

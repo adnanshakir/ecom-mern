@@ -3,7 +3,7 @@ import { config } from "../config/config.js";
 
 const getRazorpayAuthHeader = () => {
   const { keyId, keySecret: secret } = config.razorpay;
-  if (!keyId || !secret) {
+  if (config.razorpay.mode === "mock" || !keyId || !secret) {
     throw new ApiError(503, "Payment gateway is not configured");
   }
   return `Basic ${Buffer.from(`${keyId}:${secret}`).toString("base64")}`;

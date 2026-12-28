@@ -5,12 +5,28 @@
  */
 export function getSafeRedirectUrl(fromParam) {
   if (!fromParam || typeof fromParam !== "string") return "/";
-  const trimmed = fromParam.trim();
-  // Safe relative paths must start with a single "/" and NOT "//" or "http:" / "https:"
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes(":")) {
-    return trimmed;
+  const value = fromParam.trim();
+  try {
+    const decoded = decodeURIComponent(value);
+    if (
+      ![value, decoded].every(
+        (path) => path.startsWith("/") && !path.startsWith("//") && !/[\\\x00-\x20]/.test(path)
+      )
+    )
+      return "/";
+    const parsed = new URL(value, "https://fibio.invalid");
+    if (
+      parsed.origin !== "https://fibio.invalid" ||
+      [parsed.pathname, decodeURIComponent(parsed.pathname)].some(
+        (path) => path.startsWith("//") || /[\\\x00-\x20]/.test(path)
+      ) ||
+      /^\/(?:sign-in|sign-up|admin)(?:\/|$)/.test(decodeURIComponent(parsed.pathname))
+    )
+      return "/";
+    return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return "/";
   }
-  return "/";
 }
 
 /**

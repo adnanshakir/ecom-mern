@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import mongoose from "mongoose";
 import Product from "../../models/admin/product.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
@@ -315,11 +316,14 @@ export const confirmCsvImport = async (req, res, next) => {
       const totalStock = variants.reduce((sum, v) => sum + (v.stock || 0), 0);
       if (totalStock > 0) {
         const product = await Product.findById(productId);
-        if (product) notifyRestock(product).catch(console.error);
+        if (product)
+          notifyRestock(product).catch((error) => logger.error("operation.failed", { error }));
       }
     }
   } catch (notifyErr) {
-    console.error("CSV import restock notification error:", notifyErr);
+    logger.error("operation.error", {
+      details: ["CSV import restock notification error:", notifyErr],
+    });
   }
 
   const importJob = await ImportJob.create({

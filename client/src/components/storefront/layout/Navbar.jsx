@@ -283,7 +283,7 @@ function UserMenu({ user, authReady, isAuthenticated, onLogout }) {
     return (
       <div className="flex items-center gap-1.5 ml-1">
         <Button size="sm" asChild>
-          <Link href="/sign-up">Sign Up</Link>
+          <Link href="/sign-in">Sign In</Link>
         </Button>
       </div>
     );

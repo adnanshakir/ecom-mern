@@ -1,10 +1,16 @@
 /** @type {import('next').NextConfig} */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadBuildEnvironment } from "./src/lib/buildEnvironment.mjs";
+import { validatePublicApiUrl } from "./src/lib/publicEnvironment.mjs";
 import { canIndex, privatePaths } from "./src/lib/siteConfig.mjs";
 
-const publicApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
-const apiOrigin = process.env.SERVER_API_URL?.trim().replace(/\/+$/, "");
+const buildEnvironment = loadBuildEnvironment(process.env);
+const publicApiUrl = validatePublicApiUrl(
+  process.env.NEXT_PUBLIC_API_URL,
+  process.env.NODE_ENV === "production"
+);
+const apiOrigin = buildEnvironment.serverApiUrl;
 
 const nextConfig = {
   agentRules: false,

@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import mongoose from "mongoose";
 import Notification from "../../models/admin/notification.model.js";
 import NotificationTemplate from "../../models/admin/notificationTemplate.model.js";
@@ -192,7 +193,9 @@ export const createNotification = async (req, res) => {
 
     if (sendNow) {
       if (isSegment && preResolvedPeople && preResolvedPeople.length > 2000) {
-        dispatch(n, preResolvedPeople).catch(console.error);
+        dispatch(n, preResolvedPeople).catch((error) =>
+          logger.error("operation.failed", { error })
+        );
         return res.status(201).json({ notification: n });
       }
       n = await dispatch(n, preResolvedPeople);

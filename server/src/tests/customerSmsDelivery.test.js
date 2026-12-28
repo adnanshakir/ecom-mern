@@ -40,7 +40,7 @@ afterEach(async () => {
 afterAll(closeTestDB);
 
 it.each([
-  ["development", "None"],
+  ["development", "Lax"],
   ["production", "Lax"],
 ])(
   "uses MSG91 for phone sign-in in %s and keeps existing cookie flags",
@@ -55,7 +55,7 @@ it.each([
         Response.json({ type: "success", request_id: "34676b6d426b303131363537" })
       );
     const log = jest.spyOn(console, "info").mockImplementation(() => {});
-    const auth = await createCustomerAuth();
+    const auth = await createCustomerAuth({ smsFetch: network });
 
     const sent = await postAuth(auth, "phone-number/send-otp", { phoneNumber });
     expect(sent.status).toBe(200);
@@ -66,12 +66,10 @@ it.each([
     const code = url.searchParams.get("otp");
     expect(code).toMatch(/^\d{6}$/);
     expect(await getTestPhoneOtp(phoneNumber)).toBe(code);
-    expect(log.mock.calls).toEqual([
-      [
-        "Customer SMS accepted",
-        { provider: "msg91", requestId: "34676b6d426b303131363537" },
-      ],
-    ]);
+    const output = JSON.stringify(log.mock.calls);
+    expect(output).not.toContain(code);
+    expect(output).not.toContain(phoneNumber);
+    expect(output).not.toContain(msg91Env.MSG91_AUTH_KEY);
 
     const verified = await postAuth(auth, "phone-number/verify", { phoneNumber, code });
     expect(verified.status).toBe(200);
@@ -91,7 +89,7 @@ it("reports an MSG91 failure without logging request data or leaving an undelive
   });
   const log = jest.spyOn(console, "info").mockImplementation(() => {});
   const errorLog = jest.spyOn(console, "error").mockImplementation(() => {});
-  const auth = await createCustomerAuth();
+  const auth = await createCustomerAuth({ smsFetch: network });
 
   const response = await postAuth(auth, "phone-number/send-otp", { phoneNumber });
   expect(response.status).toBe(503);
@@ -99,12 +97,8 @@ it("reports an MSG91 failure without logging request data or leaving an undelive
   expect(network).toHaveBeenCalledTimes(1);
   expect(await getTestPhoneOtp(phoneNumber)).toBeUndefined();
   expect(log).not.toHaveBeenCalled();
-  expect(errorLog.mock.calls).toEqual([
-    [
-      "Customer SMS delivery failed",
-      expect.objectContaining({ provider: "msg91", category: "network" }),
-    ],
-  ]);
+  expect(errorLog).toHaveBeenCalledWith(expect.stringContaining('"event":"sms.provider_rejected"'));
+  expect(JSON.stringify(errorLog.mock.calls)).not.toContain(msg91Env.MSG91_AUTH_KEY);
 });
 
 it("refuses production mock SMS and keeps email sign-in disabled", async () => {
@@ -113,7 +107,7 @@ it("refuses production mock SMS and keeps email sign-in disabled", async () => {
   await expect(createCustomerAuth()).rejects.toThrow(/mock is forbidden in production/);
 
   process.env.SMS_PROVIDER = "msg91";
-  const auth = await createCustomerAuth();
+  const auth = await createCustomerAuth({ smsFetch: network });
 
   const email = await postAuth(auth, "email-otp/send-verification-otp", {
     email: "customer@example.com",
