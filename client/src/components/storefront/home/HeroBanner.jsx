@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { usePublicBanners } from "@/hooks/storefront/usePublicBanners";
+import { StorefrontImage } from "@/components/storefront/layout/StorefrontImage";
 
 export function HeroBanner() {
   const { banners } = usePublicBanners();
@@ -57,15 +58,19 @@ export function HeroBanner() {
       {/* Banner Slide Container with rounded corners & shadow */}
       <div className="relative w-full overflow-hidden rounded-2xl sm:rounded-3xl shadow-lg sm:shadow-xl border border-border/40 bg-muted/20 aspect-[2.2/1] sm:aspect-[2.7/1] md:aspect-[3/1] lg:aspect-[3.2/1] max-h-[480px] sm:max-h-[540px] flex items-center justify-center">
         <Link href={href} className="block w-full h-full relative group/link">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
+          <StorefrontImage
             key={imageUrl}
             src={imageUrl}
-            alt={currentSlide.title || "Hero Banner"}
-            decoding="async"
+            alt={currentSlide.title || "Browse Fibio Wholesale products"}
+            fill
+            sizes="(max-width: 639px) calc(100vw - 32px), (max-width: 1599px) calc(100vw - 64px), 1536px"
+            loading="eager"
+            fetchPriority={currentIndex === 0 ? "high" : "auto"}
             onError={({ currentTarget }) => {
-              if (currentTarget.getAttribute("src") !== "/banner-1.webp")
+              if (currentTarget.getAttribute("src") !== "/banner-1.webp") {
+                currentTarget.removeAttribute("srcset");
                 currentTarget.src = "/banner-1.webp";
+              }
             }}
             className="w-full h-full object-cover object-center transition-all duration-700 ease-in-out group-hover/link:scale-[1.01]"
           />

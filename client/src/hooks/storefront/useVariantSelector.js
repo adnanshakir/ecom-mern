@@ -1,60 +1,44 @@
 "use client";
 
-import { useState, useMemo, useEffect } from "react";
+import { useState } from "react";
 
-export function useVariantSelector(product) {
-  const variants = product?.variants || [];
-
-  // Dynamically derive optionTypes if product.optionTypes is empty/missing
-  const optionTypes = useMemo(() => {
-    if (product?.optionTypes?.length > 0) return product.optionTypes;
-
-    const map = new Map();
-    (variants || []).forEach((v) => {
-      (v.options || []).forEach((o) => {
-        if (o.name && o.value) {
-          if (!map.has(o.name)) map.set(o.name, new Set());
-          map.get(o.name).add(o.value);
-        }
-      });
-    });
-
-    return Array.from(map.entries()).map(([name, valuesSet]) => ({
-      name,
-      values: Array.from(valuesSet),
-    }));
-  }, [product?.optionTypes, variants]);
-
-  const [selectedOptions, setSelectedOptions] = useState({});
-
-  // Default to the first variant's exact combination once the product loads.
-  useEffect(() => {
-    if (variants.length > 0 && Object.keys(selectedOptions).length === 0) {
-      const initial = {};
-      (variants[0].options || []).forEach((o) => {
-        initial[o.name] = o.value;
-      });
-      setSelectedOptions(initial);
+function deriveOptionTypes(variants) {
+  const options = new Map();
+  for (const variant of variants) {
+    for (const { name, value } of variant.options || []) {
+      if (!name || !value) continue;
+      if (!options.has(name)) options.set(name, new Set());
+      options.get(name).add(value);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [variants.length]);
+  }
+  return Array.from(options, ([name, values]) => ({ name, values: [...values] }));
+}
 
-  const selectedVariant = useMemo(() => {
-    if (!variants.length) return null;
-    if (optionTypes.length === 0) return variants[0];
-
-    return (
-      variants.find((v) =>
-        optionTypes.every((ot) => {
-          const match = v.options?.find((o) => o.name === ot.name);
-          return match?.value === selectedOptions[ot.name];
-        })
-      ) || variants[0]
-    );
-  }, [variants, optionTypes, selectedOptions]);
+export function useVariantSelector(product, initialVariantId) {
+  const variants = product.variants || [];
+  const optionTypes = product.optionTypes?.length
+    ? product.optionTypes
+    : deriveOptionTypes(variants);
+  const initialVariant =
+    variants.find(({ _id }) => _id === initialVariantId) || variants[0] || null;
+  const initialOptions = Object.fromEntries(
+    (initialVariant?.options || []).map(({ name, value }) => [name, value])
+  );
+  const [userOptions, setUserOptions] = useState(null);
+  const selectedOptions = userOptions || initialOptions;
+  const selectedVariant =
+    (userOptions &&
+      optionTypes.length &&
+      variants.find((variant) =>
+        optionTypes.every(
+          ({ name }) =>
+            variant.options?.find((option) => option.name === name)?.value === selectedOptions[name]
+        )
+      )) ||
+    initialVariant;
 
   const setOption = (name, value) => {
-    setSelectedOptions((prev) => ({ ...prev, [name]: value }));
+    setUserOptions((previous) => ({ ...(previous || initialOptions), [name]: value }));
   };
 
   return { optionTypes, selectedOptions, setOption, selectedVariant };

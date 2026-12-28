@@ -3,11 +3,12 @@
 import { useState, useEffect } from "react";
 import { getPublicCategories } from "@/services/storefront/publicCatalog";
 
-export function usePublicCategories(params) {
+export function usePublicCategories(params, initialData = null) {
   const [result, setResult] = useState(null);
   const key = params ? JSON.stringify(params) : "";
 
   useEffect(() => {
+    if (initialData) return;
     let active = true;
     getPublicCategories(key ? JSON.parse(key) : undefined).then(
       ({ data }) => {
@@ -21,11 +22,11 @@ export function usePublicCategories(params) {
     return () => {
       active = false;
     };
-  }, [key]);
+  }, [key, initialData]);
 
   return {
-    categories: result?.categories || [],
-    loading: result?.key !== key,
-    error: result?.key === key ? (result.error ?? null) : null,
+    categories: initialData || result?.categories || [],
+    loading: !initialData && result?.key !== key,
+    error: !initialData && result?.key === key ? (result.error ?? null) : null,
   };
 }

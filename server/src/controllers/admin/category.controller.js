@@ -69,10 +69,6 @@ export const updateCategory = async (req, res, next) => {
       if (!parentExists) throw new ApiError(400, "Parent category not found");
     }
 
-    if (updates.name) {
-      updates.slug = await generateUniqueSlug(Category, updates.name);
-    }
-
     const category = await Category.findByIdAndUpdate(req.params.id, updates, {
       returnDocument: "after",
       runValidators: true,

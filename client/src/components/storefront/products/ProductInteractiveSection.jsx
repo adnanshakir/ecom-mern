@@ -14,17 +14,13 @@ import {
   CheckCircle2,
   Copy,
   Check,
-  Plus,
-  Minus,
   Share2,
 } from "lucide-react";
 import { useSelector } from "react-redux";
 import { toast } from "sonner";
-import { useVariantSelector } from "@/hooks/storefront/useVariantSelector";
 import { useCart } from "@/hooks/storefront/useCart";
 import { useWishlist } from "@/hooks/storefront/useWishlist";
 import { formatPrice } from "@/lib/formatCurrency";
-import DOMPurify from "isomorphic-dompurify";
 import { VariantSelector } from "@/components/storefront/products/VariantSelector";
 import { QuantitySelector } from "@/components/storefront/products/QuantitySelector";
 import { Button } from "@/components/ui/button";
@@ -119,20 +115,14 @@ function TruckIcon() {
   );
 }
 
-export function ProductInteractiveSection({ product, variantSelectorProps }) {
+export function ProductInteractiveSection({ product, variantSelectorProps, children }) {
   const router = useRouter();
   const [quantity, setQuantity] = useState(1);
   const [buyNowPending, setBuyNowPending] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0); // 0 = Delivery timeline (appears first), 1 = Trust badges
   const [copiedSku, setCopiedSku] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
-  const [isDescriptionOpen, setIsDescriptionOpen] = useState(false);
-  const [isKeyFeaturesOpen, setIsKeyFeaturesOpen] = useState(false);
-  const [isDimensionsOpen, setIsDimensionsOpen] = useState(false);
-
-  const internalVariantSelector = useVariantSelector(product);
-  const { optionTypes, selectedOptions, setOption, selectedVariant } =
-    variantSelectorProps || internalVariantSelector;
+  const { optionTypes, selectedOptions, setOption, selectedVariant } = variantSelectorProps;
   const isCustomerAuthed = useSelector((state) => state.customerAuth.status === "authenticated");
 
   const { addItem, isPending: isCartPending } = useCart();
@@ -518,75 +508,7 @@ export function ProductInteractiveSection({ product, variantSelectorProps }) {
         </div>
       </div>
 
-      {/* Collapsible Product Description Section (Borderless + Text with Plus/Minus Toggle) */}
-      {product.description && (
-        <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800/80 mt-1">
-          <button
-            type="button"
-            onClick={() => setIsDescriptionOpen((prev) => !prev)}
-            className="w-full flex items-center justify-between py-1 text-left font-bold text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200 hover:text-[#033936] dark:hover:text-emerald-400 transition-colors cursor-pointer"
-          >
-            <span>Description</span>
-            {isDescriptionOpen ? (
-              <Minus className="size-4 text-slate-500" />
-            ) : (
-              <Plus className="size-4 text-slate-500" />
-            )}
-          </button>
-          {isDescriptionOpen && (
-            <div
-              className="pt-2 pb-1 text-xs sm:text-sm text-muted-foreground leading-relaxed [&_h1]:text-base [&_h1]:font-bold [&_h1]:text-foreground [&_h1]:mt-3 [&_h1]:mb-1.5 [&_h2]:text-sm [&_h2]:font-bold [&_h2]:text-foreground [&_h2]:mt-2.5 [&_h2]:mb-1 [&_h3]:text-xs [&_h3]:font-bold [&_h3]:text-foreground [&_h3]:mt-2 [&_h3]:mb-1 [&_p]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:my-2 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:my-2 [&_li]:my-0.5 [&_strong]:font-semibold [&_strong]:text-foreground [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-primary/50 [&_blockquote]:pl-3 [&_blockquote]:italic [&_blockquote]:my-2 whitespace-pre-line"
-              dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(product.description) }}
-            />
-          )}
-        </div>
-      )}
-
-      {/* Collapsible Key Features Section (hidden if empty) */}
-      {product.keyFeatures && (
-        <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800/80 mt-1">
-          <button
-            type="button"
-            onClick={() => setIsKeyFeaturesOpen((prev) => !prev)}
-            className="w-full flex items-center justify-between py-1 text-left font-bold text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200 hover:text-[#033936] dark:hover:text-emerald-400 transition-colors cursor-pointer"
-          >
-            <span>Key Features</span>
-            {isKeyFeaturesOpen ? (
-              <Minus className="size-4 text-slate-500" />
-            ) : (
-              <Plus className="size-4 text-slate-500" />
-            )}
-          </button>
-          {isKeyFeaturesOpen && (
-            <div className="pt-2 pb-1 text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
-              {product.keyFeatures}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Collapsible Product Dimensions Section (hidden if empty) */}
-      {product.productDimensions && (
-        <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-800/80 mt-1">
-          <button
-            type="button"
-            onClick={() => setIsDimensionsOpen((prev) => !prev)}
-            className="w-full flex items-center justify-between py-1 text-left font-bold text-xs uppercase tracking-wider text-slate-800 dark:text-slate-200 hover:text-[#033936] dark:hover:text-emerald-400 transition-colors cursor-pointer"
-          >
-            <span>Product Dimensions</span>
-            {isDimensionsOpen ? (
-              <Minus className="size-4 text-slate-500" />
-            ) : (
-              <Plus className="size-4 text-slate-500" />
-            )}
-          </button>
-          {isDimensionsOpen && (
-            <div className="pt-2 pb-1 text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-line">
-              {product.productDimensions}
-            </div>
-          )}
-        </div>
-      )}
+      {children}
     </div>
   );
 }

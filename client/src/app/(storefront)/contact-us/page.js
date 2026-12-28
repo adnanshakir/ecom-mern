@@ -1,9 +1,7 @@
 import { ContactUsView } from "@/components/storefront/contact/ContactUsView";
+import { pageMetadata, publicPages } from "@/lib/seo";
 
-export const metadata = {
-  title: "Contact Us | Fibio Wholesale",
-  description: "Get in touch with Fibio Wholesale support and sales team for inquiries, bulk orders, and business assistance.",
-};
+export const metadata = pageMetadata({ path: "/contact-us", ...publicPages["/contact-us"] });
 
 export default function ContactUsPage() {
   return <ContactUsView />;

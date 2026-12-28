@@ -9,6 +9,8 @@ import { formatPrice } from "@/lib/formatCurrency";
 import { cn } from "@/lib/utils";
 import { useWishlist } from "@/hooks/storefront/useWishlist";
 import { useCart } from "@/hooks/storefront/useCart";
+import { StorefrontImage } from "@/components/storefront/layout/StorefrontImage";
+import { productPath } from "@/lib/storefrontQuery";
 
 /**
  * ProductCard
@@ -18,7 +20,7 @@ import { useCart } from "@/hooks/storefront/useCart";
  *                                     appears on hover (catalog / search pages).
  *                                     When false it is always visible (homepage).
  */
-export function ProductCard({ product, showCartOnHover = false }) {
+export function ProductCard({ product, showCartOnHover = false, heading: Heading = "h3" }) {
   const thumbnail = product.images?.[0]?.url;
   const price = getDisplayPrice(product.variants);
   const inStock = isInStock(product.variants);
@@ -34,7 +36,8 @@ export function ProductCard({ product, showCartOnHover = false }) {
   const defaultVariant =
     product.variants
       ?.filter((v) => v.stock > 0)
-      .sort((a, b) => (a.salePrice || a.price) - (b.salePrice || b.price))[0] || product.variants?.[0];
+      .sort((a, b) => (a.salePrice || a.price) - (b.salePrice || b.price))[0] ||
+    product.variants?.[0];
 
   const variantId = defaultVariant?._id;
   const isAddingToCart = variantId ? isCartPending(variantId) : false;
@@ -90,16 +93,16 @@ export function ProductCard({ product, showCartOnHover = false }) {
 
   return (
     <div className="group relative flex flex-col rounded-lg border overflow-hidden bg-card transition-all duration-200 hover:shadow-md">
-      <Link href={`/product/${product.slug}`} className="relative block">
+      <div>
         {/* Image Container with overflow-hidden to keep zoom inside container */}
         <div className="relative aspect-square w-full overflow-hidden bg-muted">
           {thumbnail ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
+            <StorefrontImage
               src={thumbnail}
               alt={product.images?.[0]?.altText || product.name}
+              fill
+              sizes="(max-width: 639px) 50vw, (max-width: 1023px) 33vw, (max-width: 1279px) 25vw, 20vw"
               loading="lazy"
-              decoding="async"
               className={cn(
                 "size-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-105",
                 !inStock && "opacity-50"
@@ -134,9 +137,11 @@ export function ProductCard({ product, showCartOnHover = false }) {
               onClick={handleAddToCart}
               disabled={isAddingToCart}
               className={cn(
-                "absolute bottom-0 left-0 right-0 flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold uppercase tracking-wide transition-all duration-200",
-                "translate-y-full opacity-0 group-hover:translate-y-0 group-hover:opacity-100",
-                isAlreadyInCart ? "bg-emerald-500 text-white" : "bg-red-500 text-white hover:bg-red-600"
+                "absolute bottom-0 left-0 right-0 z-20 flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold uppercase tracking-wide transition-all duration-200",
+                "sm:translate-y-full sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100 sm:group-focus-within:translate-y-0 sm:group-focus-within:opacity-100",
+                isAlreadyInCart
+                  ? "bg-emerald-500 text-white"
+                  : "bg-red-500 text-white hover:bg-red-600"
               )}
             >
               {isAddingToCart ? (
@@ -144,8 +149,7 @@ export function ProductCard({ product, showCartOnHover = false }) {
               ) : isAlreadyInCart ? (
                 <>
                   <Check className="size-3.5" />
-                  <span>In Cart
-                  </span>
+                  <span>In Cart</span>
                 </>
               ) : (
                 <>
@@ -159,12 +163,22 @@ export function ProductCard({ product, showCartOnHover = false }) {
 
         {/* Product info */}
         <div className="grid gap-1 p-3">
-          <h3 className="line-clamp-1 text-sm font-medium">{product.name}</h3>
+          <Heading className="line-clamp-1 text-sm font-medium">
+            <Link
+              href={productPath(product)}
+              prefetch={false}
+              className="after:absolute after:inset-0 after:z-10"
+            >
+              {product.name}
+            </Link>
+          </Heading>
 
           <div className="mt-1 flex items-baseline gap-1.5 flex-wrap">
             {discountedVariant ? (
               <>
-                <span className="text-base font-bold text-red-600">{formatPrice(discountedVariant.salePrice)}</span>
+                <span className="text-base font-bold text-red-600">
+                  {formatPrice(discountedVariant.salePrice)}
+                </span>
                 <span className="text-xs text-muted-foreground line-through">
                   {formatPrice(discountedVariant.price)}
                 </span>
@@ -177,7 +191,7 @@ export function ProductCard({ product, showCartOnHover = false }) {
             )}
           </div>
         </div>
-      </Link>
+      </div>
 
       {/* Always-visible Add to Cart button (homepage / non-hover mode) */}
       {!showCartOnHover && inStock && (
@@ -187,8 +201,10 @@ export function ProductCard({ product, showCartOnHover = false }) {
             onClick={handleAddToCart}
             disabled={isAddingToCart}
             className={cn(
-              "flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors duration-200",
-              isAlreadyInCart ? "bg-emerald-500 text-white" : "bg-red-500 text-white hover:bg-red-600"
+              "relative z-20 flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors duration-200",
+              isAlreadyInCart
+                ? "bg-emerald-500 text-white"
+                : "bg-red-500 text-white hover:bg-red-600"
             )}
           >
             {isAddingToCart ? (
@@ -213,8 +229,10 @@ export function ProductCard({ product, showCartOnHover = false }) {
         title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
         disabled={isWishlistPending}
         className={cn(
-          "absolute right-2 top-2 flex size-7 items-center justify-center rounded-full bg-background/90 shadow-sm transition-opacity",
-          isWishlisted ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+          "absolute right-2 top-2 z-20 flex size-7 items-center justify-center rounded-full bg-background/90 shadow-sm transition-opacity",
+          isWishlisted
+            ? "opacity-100"
+            : "sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
         )}
         onClick={handleWishlist}
       >

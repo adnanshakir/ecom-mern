@@ -75,7 +75,7 @@ export function PurchasedItem({ item, preview = false }) {
     <li className="flex items-start gap-3 py-3 first:pt-0 last:pb-0">
       <div className="relative flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-muted sm:size-16">
         {item.image ? (
-          <Image src={item.image} alt="" fill sizes="64px" className="object-cover" />
+          <Image src={item.image} alt="" fill sizes="64px" unoptimized className="object-cover" />
         ) : (
           <Package aria-hidden="true" className="size-5 text-muted-foreground" />
         )}

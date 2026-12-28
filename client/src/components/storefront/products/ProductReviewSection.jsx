@@ -43,7 +43,10 @@ function StarRating({ rating, size = "sm", className = "" }) {
         </div>
       )}
       {Array.from({ length: emptyStars }).map((_, i) => (
-        <Star key={`empty-${i}`} className={cn(starSize, "fill-none text-slate-300 dark:text-slate-600")} />
+        <Star
+          key={`empty-${i}`}
+          className={cn(starSize, "fill-none text-slate-300 dark:text-slate-600")}
+        />
       ))}
     </div>
   );
@@ -59,7 +62,7 @@ function formatReviewDate(dateStr) {
 
 // ─────────────────────── Main Component ───────────────────────
 
-export function ProductReviewSection({ productId }) {
+export function ProductReviewSection({ productId, initialData }) {
   const isAuthenticated = useSelector((s) => s.customerAuth.status === "authenticated");
 
   const {
@@ -77,11 +80,12 @@ export function ProductReviewSection({ productId }) {
     submitReview,
     editReview,
     removeReview,
-  } = useReviews(productId, isAuthenticated);
+  } = useReviews(productId, isAuthenticated, initialData);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingReview, setEditingReview] = useState(null);
   const [showAllReviews, setShowAllReviews] = useState(false);
+  const displayedReviews = showAllReviews ? reviews : reviews.slice(0, 1);
   const [deletingId, setDeletingId] = useState(null);
   const [lightboxImg, setLightboxImg] = useState(null);
 
@@ -179,7 +183,9 @@ export function ProductReviewSection({ productId }) {
                       key={i}
                       className={cn(
                         "size-2.5",
-                        i < star ? "fill-red-500 text-red-500" : "fill-none text-slate-300 dark:text-slate-600"
+                        i < star
+                          ? "fill-red-500 text-red-500"
+                          : "fill-none text-slate-300 dark:text-slate-600"
                       )}
                     />
                   ))}
@@ -188,7 +194,10 @@ export function ProductReviewSection({ productId }) {
                   <div
                     className="h-full rounded-full bg-red-500 transition-all duration-500"
                     style={{
-                      width: totalReviews > 0 ? `${(distribution[star] / maxDistribution) * 100}%` : "0%",
+                      width:
+                        totalReviews > 0
+                          ? `${(distribution[star] / maxDistribution) * 100}%`
+                          : "0%",
                     }}
                   />
                 </div>
@@ -228,7 +237,8 @@ export function ProductReviewSection({ productId }) {
           <div className="text-center space-y-1">
             <p className="text-base font-semibold text-foreground">No reviews yet</p>
             <p className="text-sm text-muted-foreground max-w-sm">
-              Be the first to share your thoughts about this product. Your review helps others make better decisions!
+              Be the first to share your thoughts about this product. Your review helps others make
+              better decisions!
             </p>
           </div>
           <Button
@@ -263,7 +273,10 @@ export function ProductReviewSection({ productId }) {
               </button>
             ) : (
               <div className="flex items-center gap-2">
-                <label htmlFor="review-sort" className="text-xs font-semibold text-muted-foreground">
+                <label
+                  htmlFor="review-sort"
+                  className="text-xs font-semibold text-muted-foreground"
+                >
                   Sort:
                 </label>
                 <select
@@ -291,9 +304,9 @@ export function ProductReviewSection({ productId }) {
           </div>
 
           {/* Review Cards */}
-          {showAllReviews && (
+          {displayedReviews.length > 0 && (
             <div className="space-y-0 divide-y divide-slate-200 dark:divide-slate-800">
-              {reviews.map((review) => {
+              {displayedReviews.map((review) => {
                 const isOwn = myReview?._id === review._id;
                 return (
                   <div key={review._id} className="py-5 first:pt-0 last:pb-0 space-y-2.5">
@@ -329,9 +342,7 @@ export function ProductReviewSection({ productId }) {
 
                     {/* Body */}
                     {review.body && (
-                      <p className="text-sm text-muted-foreground leading-relaxed">
-                        {review.body}
-                      </p>
+                      <p className="text-sm text-muted-foreground leading-relaxed">{review.body}</p>
                     )}
 
                     {/* Images */}

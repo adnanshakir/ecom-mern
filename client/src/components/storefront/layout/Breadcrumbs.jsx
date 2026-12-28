@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+import Link from "next/link";
 import {
   Breadcrumb,
   BreadcrumbList,
@@ -14,16 +16,16 @@ export function Breadcrumbs({ items }) {
         {items.map((item, i) => {
           const isLast = i === items.length - 1;
           return (
-            <span key={i} className="flex items-center gap-1.5">
+            <Fragment key={item.href || item.label}>
               {i > 0 && <BreadcrumbSeparator />}
               <BreadcrumbItem>
                 {isLast || !item.href ? (
                   <BreadcrumbPage>{item.label}</BreadcrumbPage>
                 ) : (
-                  <BreadcrumbLink href={item.href}>{item.label}</BreadcrumbLink>
+                  <BreadcrumbLink render={<Link href={item.href} />}>{item.label}</BreadcrumbLink>
                 )}
               </BreadcrumbItem>
-            </span>
+            </Fragment>
           );
         })}
       </BreadcrumbList>

@@ -3,6 +3,7 @@ import app from "../app.js";
 import User from "../models/admin/user.model.js";
 import Category from "../models/admin/category.model.js";
 import Brand from "../models/admin/brand.model.js";
+import Product from "../models/admin/product.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
 
@@ -96,5 +97,67 @@ describe("DELETE /api/products/:id", () => {
 
     const remainingVariants = await ProductVariant.find({ product: productId });
     expect(remainingVariants).toHaveLength(0);
+  });
+});
+
+describe("GET /api/public/sitemap/products", () => {
+  it("uses cursor pagination without including draft or archived products", async () => {
+    const makeProduct = (slug, status) => ({
+      name: slug,
+      slug,
+      category: categoryId,
+      brand: brandId,
+      status,
+    });
+    const catalog = Array.from({ length: 1001 }, (_, index) =>
+      makeProduct(`active-${index}`, "active")
+    );
+    await Product.insertMany([
+      makeProduct("draft", "draft"),
+      ...catalog,
+      makeProduct("archive", "archived"),
+    ]);
+
+    const first = await request(app).get("/api/public/sitemap/products");
+    expect(first.status).toBe(200);
+    expect(first.body.data).toHaveLength(1000);
+    expect(first.body.nextCursor).toMatch(/^[\da-f]{24}$/);
+    expect(first.body.data[0]).toEqual({ slug: "active-0", updatedAt: expect.any(String) });
+    const last = await request(app)
+      .get("/api/public/sitemap/products")
+      .query({ after: first.body.nextCursor });
+    expect(last.status).toBe(200);
+    expect(last.body).toMatchObject({ data: [{ slug: "active-1000" }], nextCursor: null });
+    expect(
+      (await request(app).get("/api/public/sitemap/products").query({ after: "invalid" })).status
+    ).toBe(400);
+  });
+});
+
+it("preserves public product and category URLs when their names change", async () => {
+  const product = await Product.create({
+    name: "Red Cap",
+    slug: "red-cap",
+    category: categoryId,
+    brand: brandId,
+    status: "active",
+  });
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const updatedProduct = await request(app)
+    .put(`/api/products/${product._id}`)
+    .set(headers)
+    .send({ name: "Red Baseball Cap" });
+  expect(updatedProduct.status).toBe(200);
+  const updatedCategory = await request(app)
+    .put(`/api/categories/${categoryId}`)
+    .set(headers)
+    .send({ name: "Apparel" });
+  expect(updatedCategory.status).toBe(200);
+  const storefront = await request(app).get("/api/public/products/red-cap");
+  expect(storefront.status).toBe(200);
+  expect(storefront.body.data).toMatchObject({
+    slug: "red-cap",
+    name: "Red Baseball Cap",
+    category: { slug: "clothing", name: "Apparel" },
   });
 });

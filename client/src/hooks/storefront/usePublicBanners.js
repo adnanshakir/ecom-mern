@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { getPublicBanners } from "@/services/storefront/publicBanners";
 
 const FALLBACK_BANNERS = {
@@ -68,44 +68,48 @@ const FALLBACK_BANNERS = {
   },
 };
 
-export function usePublicBanners() {
-  const [banners, setBanners] = useState(FALLBACK_BANNERS);
-  const [loading, setLoading] = useState(true);
+const BannersContext = createContext(null);
+
+function mergeBanners(loaded) {
+  if (!loaded) return FALLBACK_BANNERS;
+  const normalize = (image) => {
+    const url = image?.url || "";
+    return {
+      ...image,
+      url:
+        typeof url === "string" && !url.startsWith("http")
+          ? url.replace(/\.(png|webp)$/i, ".webp")
+          : url,
+    };
+  };
+  const merged = { ...FALLBACK_BANNERS, ...loaded };
+  for (const key of ["hero", "budget"]) {
+    if (merged[key]?.slides) {
+      merged[key] = {
+        ...merged[key],
+        slides: merged[key].slides.map((slide) => ({ ...slide, image: normalize(slide.image) })),
+      };
+    }
+  }
+  if (merged.bottom?.image)
+    merged.bottom = { ...merged.bottom, image: normalize(merged.bottom.image) };
+  return merged;
+}
+
+export function BannersProvider({ initialBanners, children }) {
+  const [banners, setBanners] = useState(() => mergeBanners(initialBanners));
+  const [loading, setLoading] = useState(!initialBanners);
   const [error, setError] = useState(null);
 
   useEffect(() => {
+    if (initialBanners) return;
     let isMounted = true;
 
     async function fetchBanners() {
       try {
         const { data } = await getPublicBanners();
         if (isMounted && data?.data) {
-          const loaded = data.data;
-          const normalizeSlide = (s) => {
-            const raw = s?.image?.url || "";
-            const url = typeof raw === "string" && (raw.startsWith("/") || !raw.startsWith("http"))
-              ? raw.replace(/\.(png|webp)$/i, ".webp")
-              : raw;
-            return { ...s, image: { ...s?.image, url } };
-          };
-
-          if (loaded.hero?.slides) {
-            loaded.hero.slides = loaded.hero.slides.map(normalizeSlide);
-          }
-          if (loaded.budget?.slides) {
-            loaded.budget.slides = loaded.budget.slides.map(normalizeSlide);
-          }
-          if (loaded.bottom?.image?.url) {
-            const raw = loaded.bottom.image.url;
-            if (typeof raw === "string" && (raw.startsWith("/") || !raw.startsWith("http"))) {
-              loaded.bottom.image.url = raw.replace(/\.(png|webp)$/i, ".webp");
-            }
-          }
-
-          setBanners((prev) => ({
-            ...prev,
-            ...loaded,
-          }));
+          setBanners(mergeBanners(data.data));
         }
       } catch (err) {
         if (isMounted) setError(err.message || "Failed to load banners");
@@ -118,7 +122,15 @@ export function usePublicBanners() {
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [initialBanners]);
 
-  return { banners, loading, error };
+  return (
+    <BannersContext.Provider value={{ banners, loading, error }}>
+      {children}
+    </BannersContext.Provider>
+  );
+}
+
+export function usePublicBanners() {
+  return useContext(BannersContext);
 }

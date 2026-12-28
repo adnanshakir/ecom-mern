@@ -1,37 +1,48 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useEffect, useState } from "react";
 import { getPublicProducts } from "@/services/storefront/publicCatalog";
 
-export function usePublicProducts({ category, search, sort, minPrice, maxPrice, page = 1, limit = 12 } = {}) {
-  const [products, setProducts] = useState([]);
-  const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+const emptyPagination = { total: 0, page: 1, pages: 1 };
 
-  const fetchProducts = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    getPublicProducts({
-      page,
-      limit,
-      ...(category && { category }),
-      ...(search && { search }),
-      ...(sort && { sort }),
-      ...(minPrice !== undefined && minPrice !== "" && { minPrice }),
-      ...(maxPrice !== undefined && maxPrice !== "" && { maxPrice }),
-    })
-      .then(({ data }) => {
-        setProducts(data.data);
-        setPagination(data.pagination);
-      })
-      .catch((err) => setError(err.response?.data?.message || "Failed to load products"))
-      .finally(() => setLoading(false));
-  }, [category, search, sort, minPrice, maxPrice, page, limit]);
+export function usePublicProducts(
+  { category, search, sort, minPrice, maxPrice, page = 1, limit = 12 } = {},
+  initialData = null
+) {
+  const [result, setResult] = useState(null);
+  const key = JSON.stringify({
+    page,
+    limit,
+    ...(category && { category }),
+    ...(search && { search }),
+    ...(sort && { sort }),
+    ...(minPrice !== undefined && minPrice !== "" && { minPrice }),
+    ...(maxPrice !== undefined && maxPrice !== "" && { maxPrice }),
+  });
 
   useEffect(() => {
-    fetchProducts();
-  }, [fetchProducts]);
+    if (initialData) return;
+    let active = true;
+    getPublicProducts(JSON.parse(key)).then(
+      ({ data }) => {
+        if (active) setResult({ key, data });
+      },
+      (error) => {
+        if (active)
+          setResult({ key, error: error.response?.data?.message || "Failed to load products" });
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, [key, initialData]);
 
-  return { products, pagination, loading, error };
+  const current = result?.key === key ? result : null;
+  const data = initialData || current?.data;
+  return {
+    products: data?.data || [],
+    pagination: data?.pagination || emptyPagination,
+    loading: !initialData && !current,
+    error: initialData ? null : (current?.error ?? null),
+  };
 }

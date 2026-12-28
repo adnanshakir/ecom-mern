@@ -121,6 +121,7 @@ export default function OrdersPage() {
                             alt=""
                             width={32}
                             height={32}
+                            unoptimized
                             className="size-8 rounded object-cover"
                           />
                         )}

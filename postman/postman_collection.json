@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "ecom-mern-api-collection",
     "name": "ecom-mern API",
-    "description": "Complete API collection for the ecom-mern backend.\n\n**Base URL:** `{{baseUrl}}` (default: `http://localhost:5000`)\n\n---\n\n## Authentication\n\n### Admin / Staff routes\nProtected endpoints use `Authorization: Bearer {{accessToken}}`.\nThe token is a **short-lived JWT** returned by `POST /api/auth/login` (automatically captured into `{{accessToken}}`). Refresh tokens are stored in **HttpOnly cookies** handled automatically by Postman's Cookie Jar.\n\nThe collection-level auth is set to **Bearer Token -> `{{accessToken}}`** so Admin folders inherit it automatically.\n\n### Customer routes\nCustomer OTP auth (`/api/v1/customers/auth/*`), profile, cart, and wishlist endpoints use **Better Auth HTTP-only session cookies** stored automatically in Postman's Cookie Jar. Customer folders explicitly override auth to `noauth` so they do not send the Admin Bearer token.\n\n### Public Storefront routes\nPublic endpoints under `/api/public/*` require no authentication and override auth to `noauth`.\n\n---\n\n## Roles\n| Role | Description |\n|------|-------------|\n| `super_admin` | Full access incl. user management & registration |\n| `admin` | Products, categories, brands, inventory, banners, notifications |\n| `staff` | Read-only access to most resources |",
+    "description": "Complete API collection for the ecom-mern backend.\n\n**Base URL:** `{{baseUrl}}` (default: `http://localhost:5000`)\n\n---\n\n## Authentication\n\n### Admin / Staff routes\nProtected endpoints use `Authorization: Bearer {{accessToken}}`.\nThe token is a **short-lived JWT** returned by `POST /api/auth/login` (automatically captured into `{{accessToken}}`). Refresh tokens are stored in **HttpOnly cookies** handled automatically by Postman's Cookie Jar.\n\nThe collection-level auth is set to **Bearer Token -> `{{accessToken}}`** so Admin folders inherit it automatically.\n\n### Customer routes\nCustomer sign-in uses phone OTP. Customer auth (`/api/v1/customers/auth/*`), profile, cart, and wishlist endpoints use **Better Auth HTTP-only session cookies** stored automatically in Postman's Cookie Jar. Customer folders explicitly override auth to `noauth` so they do not send the Admin Bearer token.\n\n### Public Storefront routes\nPublic endpoints under `/api/public/*` require no authentication and override auth to `noauth`.\n\n---\n\n## Roles\n| Role | Description |\n|------|-------------|\n| `super_admin` | Full access incl. user management & registration |\n| `admin` | Products, categories, brands, inventory, banners, notifications |\n| `staff` | Read-only access to most resources |",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -20,6 +20,42 @@
       "key": "baseUrl",
       "value": "http://localhost:5000",
       "type": "string"
+    },
+    {
+      "key": "storefrontOrigin",
+      "value": "http://localhost:3000",
+      "type": "string",
+      "description": "Trusted storefront origin for the selected API."
+    },
+    {
+      "key": "customerPhone",
+      "value": "",
+      "type": "string",
+      "description": "Test customer mobile number in Indian local or +91 format."
+    },
+    {
+      "key": "customerOtp",
+      "value": "",
+      "type": "string",
+      "description": "Latest six-digit SMS code for sign-in."
+    },
+    {
+      "key": "newAccountEmail",
+      "value": "",
+      "type": "string",
+      "description": "Email address for local account email verification."
+    },
+    {
+      "key": "accountEmailOtp",
+      "value": "",
+      "type": "string",
+      "description": "Six-digit code printed by the development backend."
+    },
+    {
+      "key": "customerDeletionOtp",
+      "value": "",
+      "type": "string",
+      "description": "Fresh six-digit SMS code for deleting a disposable test account."
     }
   ],
   "item": [
@@ -2270,7 +2306,7 @@
     },
     {
       "name": "Customer — Auth & Profile",
-      "description": "Customer OTP authentication mounted at `/api/v1/customers/auth` (Better Auth) and customer profile endpoints mounted at `/api/customers/profile`.\n\nFirst-time Phone OTP verification automatically registers the customer account (`signUpOnVerification`) and sets an HTTP-only session cookie in Postman's Cookie Jar. Subsequent customer requests (profile, cart, wishlist, orders, payments) authenticate via that session cookie automatically—no `Authorization: Bearer` header is used or accepted by customer middleware.",
+      "description": "Use an Indian mobile number to register or sign in. Set customerPhone, run Send Phone OTP, then set customerOtp and run Verify Phone OTP.\n\nKeep Postman's cookie jar enabled and use the same baseUrl for the whole customer flow. Set storefrontOrigin to a trusted storefront origin for the selected API. The customer folder uses noauth so it does not inherit the admin bearer token.",
       "auth": {
         "type": "noauth"
       },
@@ -2286,11 +2322,15 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{storefrontOrigin}}"
               }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"phoneNumber\": \"+919876543210\"\n}",
+              "raw": "{\n  \"phoneNumber\": \"{{customerPhone}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2302,7 +2342,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "customers", "auth", "phone-number", "send-otp"]
             },
-            "description": "Sends a 6-digit OTP to an Indian phone number (`+91XXXXXXXXXX` or 10 digits starting with 6-9).\n\nIn development mode, set `LOG_DEVELOPMENT_OTP=true` (default: `false`) to see `[Local SMS verification code]` in the server terminal (or use `MASTER_OTP_CODE` if `ALLOW_MASTER_OTP=true`).\n\n**Rate limit:** 10 requests per 15-minute window."
+            "description": "Set customerPhone to an Indian mobile number in +91 format or to its 10-digit local form.\n\nFor local testing, use SMS_PROVIDER=mock and SMS_MOCK_LOG_OTP=true in development. Read the code from the server terminal. With MSG91 configured, the API sends a real SMS to the configured number.\n\nOn success, X-OTP-Resend-After gives the seconds before another send. A 429 or 503 response provides Retry-After. X-Retry-After identifies the Better Auth IP limit. The API allows up to 5 sends per phone per hour and 10 sends per IP per 15 minutes."
           },
           "response": [
             {
@@ -2313,9 +2353,45 @@
                 {
                   "key": "Content-Type",
                   "value": "application/json"
+                },
+                {
+                  "key": "X-OTP-Resend-After",
+                  "value": "60"
                 }
               ],
               "body": "{\n  \"message\": \"code sent\"\n}"
+            },
+            {
+              "name": "429 Too Many Requests",
+              "status": "Too Many Requests",
+              "code": 429,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "key": "Retry-After",
+                  "value": "60"
+                }
+              ],
+              "body": "{\n  \"code\": \"TOO_MANY_REQUESTS\",\n  \"message\": \"Too many requests. Please try again later.\"\n}"
+            },
+            {
+              "name": "503 SMS Unavailable",
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                },
+                {
+                  "key": "Retry-After",
+                  "value": "60"
+                }
+              ],
+              "body": "{\n  \"code\": \"SMS_UNAVAILABLE\",\n  \"message\": \"We couldn't send a verification code. Please try again later.\"\n}"
             }
           ]
         },
@@ -2326,10 +2402,9 @@
               "listen": "test",
               "script": {
                 "exec": [
-                  "// Customer auth uses Better Auth HTTP-only session cookies (stored automatically in Postman's Cookie Jar).",
-                  "const json = pm.response.json();",
-                  "if (json && json.user && json.user.id) {",
-                  "  pm.environment.set('customerId', json.user.id);",
+                  "if (pm.response.code === 200) {",
+                  "  const { user } = pm.response.json();",
+                  "  if (user?.id) pm.environment.set('customerId', user.id);",
                   "}"
                 ],
                 "type": "text/javascript"
@@ -2345,11 +2420,15 @@
               {
                 "key": "Content-Type",
                 "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{storefrontOrigin}}"
               }
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"phoneNumber\": \"+919876543210\",\n  \"code\": \"123456\"\n}",
+              "raw": "{\n  \"phoneNumber\": \"{{customerPhone}}\",\n  \"code\": \"{{customerOtp}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -2361,7 +2440,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "customers", "auth", "phone-number", "verify"]
             },
-            "description": "Verifies the phone OTP code. Automatically creates a new customer account if the phone number is new (`signUpOnVerification`), or signs in an existing customer.\n\nSets the Better Auth HTTP-only session cookie in Postman's Cookie Jar and captures `user.id` into `customerId`.\n\n**Rate limit:** 10 requests per 15-minute window."
+            "description": "Set customerOtp to the six-digit code from the latest accepted send for customerPhone. The code expires after five minutes and can be used once. Request a fresh code after five wrong attempts.\n\nThis request registers a new customer or signs an existing customer in. Leave Postman's cookie jar enabled to use the returned session cookie on customer requests. On success, the test script saves user.id to customerId.\n\nVerification is limited to 25 attempts per phone per hour and 30 per IP per 15 minutes."
           },
           "response": [
             {
@@ -2374,110 +2453,19 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"status\": true,\n  \"token\": \"better-auth-session-token\",\n  \"user\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f90\",\n    \"phoneNumber\": \"+919876543210\",\n    \"phoneNumberVerified\": true\n  }\n}"
-            }
-          ]
-        },
-        {
-          "name": "Send Email OTP",
-          "request": {
-            "auth": {
-              "type": "noauth"
+              "body": "{\n  \"status\": true,\n  \"user\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f90\",\n    \"profileId\": \"60c72b2f9b1e8a001c8e4f91\",\n    \"phoneNumber\": \"+919876543210\",\n    \"phoneNumberVerified\": true,\n    \"email\": \"\",\n    \"accountEmail\": \"\",\n    \"canVerifyAccountEmail\": false\n  }\n}"
             },
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"customer@example.com\",\n  \"type\": \"sign-in\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/customers/auth/email-otp/send-verification-otp",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "customers", "auth", "email-otp", "send-verification-otp"]
-            },
-            "description": "Sends an email verification OTP (`type`: `sign-in`, `email-verification`, or `forget-password`). Email OTP sign-in applies only to existing customer accounts that already have that email attached.\n\n**Rate limit:** 10 requests per 15-minute window."
-          },
-          "response": [
             {
-              "name": "200 OTP Sent",
-              "status": "OK",
-              "code": 200,
+              "name": "400 Invalid or Expired OTP",
+              "status": "Bad Request",
+              "code": 400,
               "header": [
                 {
                   "key": "Content-Type",
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"success\": true\n}"
-            }
-          ]
-        },
-        {
-          "name": "Verify Email OTP (Sign In)",
-          "event": [
-            {
-              "listen": "test",
-              "script": {
-                "exec": [
-                  "// Customer auth uses Better Auth HTTP-only session cookies (stored automatically in Postman's Cookie Jar).",
-                  "const json = pm.response.json();",
-                  "if (json && json.user && json.user.id) {",
-                  "  pm.environment.set('customerId', json.user.id);",
-                  "}"
-                ],
-                "type": "text/javascript"
-              }
-            }
-          ],
-          "request": {
-            "auth": {
-              "type": "noauth"
-            },
-            "method": "POST",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"email\": \"customer@example.com\",\n  \"otp\": \"123456\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/v1/customers/auth/sign-in/email-otp",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "v1", "customers", "auth", "sign-in", "email-otp"]
-            },
-            "description": "Verifies an email sign-in OTP and starts a customer session via HTTP-only session cookie (stored automatically in Postman's Cookie Jar). Captures `user.id` into `customerId`.\n\n**Rate limit:** 10 requests per 15-minute window."
-          },
-          "response": [
-            {
-              "name": "200 Signed In",
-              "status": "OK",
-              "code": 200,
-              "header": [
-                {
-                  "key": "Content-Type",
-                  "value": "application/json"
-                }
-              ],
-              "body": "{\n  \"token\": \"better-auth-session-token\",\n  \"user\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f90\",\n    \"email\": \"customer@example.com\",\n    \"name\": \"Jane Doe\"\n  }\n}"
+              "body": "{\n  \"code\": \"INVALID_OTP\",\n  \"message\": \"Invalid or expired verification code\"\n}"
             }
           ]
         },
@@ -2494,7 +2482,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "customers", "auth", "get-session"]
             },
-            "description": "Retrieves the active customer session using the session cookie set by `/api/v1/customers/auth/phone-number/verify` or `/api/v1/customers/auth/sign-in/email-otp`."
+            "description": "Reads the current customer from the session cookie created by Verify Phone OTP. A missing or expired session returns null. The response includes canVerifyAccountEmail so callers can check whether local account email verification is available."
           },
           "response": [
             {
@@ -2507,7 +2495,91 @@
                   "value": "application/json"
                 }
               ],
-              "body": "{\n  \"session\": { \"id\": \"...\", \"token\": \"...\" },\n  \"user\": { \"id\": \"60c72b2f9b1e8a001c8e4f90\", \"phoneNumber\": \"+919876543210\" }\n}"
+              "body": "{\n  \"session\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f92\",\n    \"createdAt\": \"2026-01-01T10:00:00.000Z\",\n    \"updatedAt\": \"2026-01-01T10:00:00.000Z\",\n    \"expiresAt\": \"2026-01-08T10:00:00.000Z\"\n  },\n  \"user\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f90\",\n    \"profileId\": \"60c72b2f9b1e8a001c8e4f91\",\n    \"phoneNumber\": \"+919876543210\",\n    \"phoneNumberVerified\": true,\n    \"email\": \"\",\n    \"accountEmail\": \"\",\n    \"canVerifyAccountEmail\": false\n  }\n}"
+            },
+            {
+              "name": "200 No Session",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "null"
+            }
+          ]
+        },
+        {
+          "name": "Get My Profile (Customer)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/customers/profile",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "customers", "profile"]
+            },
+            "description": "Returns the signed-in customer's profile, including contact email, verified account email and saved addresses. Keep the customer session cookie from Verify Phone OTP."
+          },
+          "response": [
+            {
+              "name": "200 Success",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Customer profile retrieved successfully\",\n  \"data\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f90\",\n    \"profileId\": \"60c72b2f9b1e8a001c8e4f91\",\n    \"phoneNumber\": \"+919876543210\",\n    \"phoneNumberVerified\": true,\n    \"email\": \"\",\n    \"accountEmail\": \"\",\n    \"canVerifyAccountEmail\": false,\n    \"name\": \"Jane Smith\",\n    \"addresses\": [],\n    \"addressVersion\": 0\n  }\n}"
+            }
+          ]
+        },
+        {
+          "name": "Update Customer Profile",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Origin",
+                "value": "{{storefrontOrigin}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Jane Smith\",\n  \"addresses\": [\n    {\n      \"type\": \"home\",\n      \"fullName\": \"Jane Smith\",\n      \"phone\": \"{{customerPhone}}\",\n      \"line1\": \"123 Main Street\",\n      \"line2\": \"Apt 4B\",\n      \"city\": \"Mumbai\",\n      \"state\": \"Maharashtra\",\n      \"postalCode\": \"400001\",\n      \"country\": \"India\",\n      \"isDefault\": true\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/customers/profile",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "customers", "profile"]
+            },
+            "description": "Updates the customer's name, optional contact email, or saved addresses using the active session cookie. The email field is for contact information. An empty email clears it.\n\nSupply address to update the preferred address or addresses to replace the list. For a new address, send fullName, phone, line1, city, state and postalCode. Include addressVersion from Get My Profile when replacing an existing address list. A stale version returns 409 PROFILE_CHANGED."
+          },
+          "response": [
+            {
+              "name": "200 Success",
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"success\": true,\n  \"message\": \"Profile updated successfully\",\n  \"data\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f90\",\n    \"profileId\": \"60c72b2f9b1e8a001c8e4f91\",\n    \"phoneNumber\": \"+919876543210\",\n    \"phoneNumberVerified\": true,\n    \"email\": \"\",\n    \"accountEmail\": \"\",\n    \"canVerifyAccountEmail\": false,\n    \"name\": \"Jane Smith\",\n    \"addresses\": [\n      {\n        \"_id\": \"60c72b2f9b1e8a001c8e4f93\",\n        \"type\": \"home\",\n        \"fullName\": \"Jane Smith\",\n        \"phone\": \"+919876543210\",\n        \"line1\": \"123 Main Street\",\n        \"line2\": \"Apt 4B\",\n        \"city\": \"Mumbai\",\n        \"state\": \"Maharashtra\",\n        \"postalCode\": \"400001\",\n        \"country\": \"India\",\n        \"isDefault\": true,\n        \"label\": \"Home\"\n      }\n    ],\n    \"addressVersion\": 1\n  }\n}"
             }
           ]
         },
@@ -2518,7 +2590,12 @@
               "type": "noauth"
             },
             "method": "POST",
-            "header": [],
+            "header": [
+              {
+                "key": "Origin",
+                "value": "{{storefrontOrigin}}"
+              }
+            ],
             "url": {
               "raw": "{{baseUrl}}/api/v1/customers/auth/sign-out",
               "host": ["{{baseUrl}}"],
@@ -2542,70 +2619,158 @@
           ]
         },
         {
-          "name": "Get My Profile (Customer)",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": {
-              "raw": "{{baseUrl}}/api/customers/profile",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "customers", "profile"]
-            },
-            "description": "Returns the authenticated customer's profile including addresses.\n\nUses the active customer session cookie (set upon OTP verification)."
-          },
-          "response": [
+          "name": "Account Email Verification (Local Development)",
+          "description": "Optional profile setup for a customer who has already signed in by phone. Enable LOG_DEVELOPMENT_OTP=true on the development backend and confirm canVerifyAccountEmail is true in Get Customer Session. Production rejects these operations.",
+          "item": [
             {
-              "name": "200 Success",
-              "status": "OK",
-              "code": 200,
-              "header": [
+              "name": "Request Account Email Verification Code",
+              "request": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{storefrontOrigin}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"newEmail\": \"{{newAccountEmail}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/customers/auth/email-otp/request-email-change",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "v1", "customers", "auth", "email-otp", "request-email-change"]
+                },
+                "description": "Set newAccountEmail to the address to verify. Use the existing customer session cookie. Read the six-digit local account email verification code from the backend terminal."
+              },
+              "response": [
                 {
-                  "key": "Content-Type",
-                  "value": "application/json"
+                  "name": "200 Code Requested",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true\n}"
                 }
-              ],
-              "body": "{\n  \"success\": true,\n  \"message\": \"Customer profile retrieved successfully\",\n  \"data\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f90\",\n    \"phoneNumber\": \"+919876543210\",\n    \"name\": \"Jane Doe\",\n    \"email\": \"customer@example.com\",\n    \"addresses\": []\n  }\n}"
+              ]
+            },
+            {
+              "name": "Verify Account Email",
+              "request": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{storefrontOrigin}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"newEmail\": \"{{newAccountEmail}}\",\n  \"otp\": \"{{accountEmailOtp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/customers/auth/email-otp/change-email",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "v1", "customers", "auth", "email-otp", "change-email"]
+                },
+                "description": "Set accountEmailOtp to the code issued for newAccountEmail. After verification, use Get Customer Session to refresh accountEmail. If the session refresh fails, retry Get Customer Session."
+              },
+              "response": [
+                {
+                  "name": "200 Email Verified",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true\n}"
+                }
+              ]
             }
           ]
         },
         {
-          "name": "Update Customer Profile",
-          "request": {
-            "method": "PUT",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"name\": \"Jane Smith\",\n  \"addresses\": [\n    {\n      \"label\": \"Home\",\n      \"line1\": \"123 Main Street\",\n      \"line2\": \"Apt 4B\",\n      \"city\": \"Mumbai\",\n      \"state\": \"MH\",\n      \"postalCode\": \"400001\",\n      \"country\": \"India\",\n      \"phone\": \"+919876543210\",\n      \"isDefault\": true\n    }\n  ]\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            },
-            "url": {
-              "raw": "{{baseUrl}}/api/customers/profile",
-              "host": ["{{baseUrl}}"],
-              "path": ["api", "customers", "profile"]
-            },
-            "description": "Updates the customer's profile (`name`) and/or replaces their `addresses` array.\n\n**All fields optional:**\n- `name` — string\n- `addresses` — array; each address:\n  - `line1` *(required)* — string\n  - `city` *(required)* — string\n  - `postalCode` *(required)* — string\n  - `label`, `line2`, `state`, `country`, `phone`, `isDefault` — optional"
-          },
-          "response": [
+          "name": "Account Deletion (Manual)",
+          "description": "Use a disposable test account. Sign in by phone, then use Send Phone OTP to request a fresh code for the signed-in phone. Enter the code in customerDeletionOtp and run Delete My Account directly.",
+          "item": [
             {
-              "name": "200 Success",
-              "status": "OK",
-              "code": 200,
-              "header": [
+              "name": "Delete My Account",
+              "request": {
+                "auth": {
+                  "type": "noauth"
+                },
+                "method": "DELETE",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  },
+                  {
+                    "key": "Origin",
+                    "value": "{{storefrontOrigin}}"
+                  }
+                ],
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"otp\": \"{{customerDeletionOtp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                },
+                "url": {
+                  "raw": "{{baseUrl}}/api/customers/me",
+                  "host": ["{{baseUrl}}"],
+                  "path": ["api", "customers", "me"]
+                },
+                "description": "Permanently deletes the signed-in customer account. This request consumes the fresh phone OTP itself. An OTP already used for sign-in cannot be reused here."
+              },
+              "response": [
                 {
-                  "key": "Content-Type",
-                  "value": "application/json"
+                  "name": "200 Account Deleted",
+                  "status": "OK",
+                  "code": 200,
+                  "header": [
+                    {
+                      "key": "Content-Type",
+                      "value": "application/json"
+                    }
+                  ],
+                  "body": "{\n  \"success\": true,\n  \"message\": \"Account deleted\"\n}"
                 }
-              ],
-              "body": "{\n  \"success\": true,\n  \"message\": \"Profile updated successfully\",\n  \"data\": {\n    \"id\": \"60c72b2f9b1e8a001c8e4f90\",\n    \"name\": \"Jane Smith\",\n    \"addresses\": [\n      {\n        \"_id\": \"60c72b2f9b1e8a001c8e4f91\",\n        \"label\": \"Home\",\n        \"line1\": \"123 Main Street\",\n        \"line2\": \"Apt 4B\",\n        \"city\": \"Mumbai\",\n        \"state\": \"MH\",\n        \"postalCode\": \"400001\",\n        \"country\": \"India\",\n        \"isDefault\": true\n      }\n    ]\n  }\n}"
+              ]
             }
           ]
         }

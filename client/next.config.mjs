@@ -1,16 +1,12 @@
 /** @type {import('next').NextConfig} */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { canIndex, privatePaths } from "./src/lib/siteConfig.mjs";
 
 const publicApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const apiOrigin = process.env.SERVER_API_URL?.trim().replace(/\/+$/, "");
 
 const nextConfig = {
-  images: {
-    // ImageKit already serves the product assets. Browsers load them directly.
-    unoptimized: true,
-  },
-
   turbopack: {
     root: path.dirname(fileURLToPath(import.meta.url)),
   },
@@ -28,6 +24,20 @@ const nextConfig = {
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
         ],
       },
+      ...(!canIndex ? ["/:path*"] : privatePaths.map((route) => `${route}/:path*`)).map(
+        (source) => ({
+          source,
+          headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+        })
+      ),
+    ];
+  },
+  async redirects() {
+    return [
+      { source: "/category/allcategories", destination: "/category/all", permanent: true },
+      { source: "/products", destination: "/category/all", permanent: true },
+      { source: "/profile", destination: "/account/profile", permanent: true },
+      { source: "/forgot-password", destination: "/sign-in", permanent: true },
     ];
   },
 
