@@ -295,6 +295,8 @@ function UserMenu({ user, authReady, isAuthenticated, onLogout }) {
       <button
         className="inline-flex size-9 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
         title={displayName}
+        aria-label="Customer menu"
+        aria-expanded={open}
         disabled={!authReady}
         onClick={() => setOpen((prev) => !prev)}
       >
