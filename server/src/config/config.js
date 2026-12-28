@@ -47,7 +47,8 @@ export function loadConfig(env = runtimeEnv) {
       .map((entry) => entry.trim())
       .filter(Boolean)
       .map((entry) => origin(key, entry));
-  const frontendOrigins = () => origins("FRONTEND_URL", frontend());
+  const frontendOrigins = () => [...new Set(origins("FRONTEND_URL", frontend()))];
+  // Legacy deployments can migrate additional origins into FRONTEND_URL, primary first.
   const trustedOrigins = () =>
     origins(
       "TRUSTED_ORIGINS",
@@ -209,7 +210,7 @@ export function loadConfig(env = runtimeEnv) {
 
   if (!["development", "test", "production"].includes(config.nodeEnv))
     throw new Error("Invalid NODE_ENV");
-  if (!frontend()) throw new Error("Missing required environment variable: FRONTEND_URL");
+  if (!frontendOrigins().length) throw new Error("Missing required environment variable: FRONTEND_URL");
   void config.allowedOrigins;
   void config.betterAuth.url;
   const { keyId, keySecret, webhookSecret, mode } = config.razorpay;
