@@ -193,3 +193,15 @@ it("keeps operational logs while suppressing production debug and tolerates sink
     }).error("test")
   ).not.toThrow();
 });
+
+it("shares canonical and alternate origins without a second setting", () => {
+  const config = loadConfig({
+    ...deployed,
+    APP_ENV: "testing",
+    FRONTEND_URL: "https://www.fibio.in, https://fibio.in/,https://www.fibio.in",
+  });
+  expect(config.frontendUrl).toBe("https://www.fibio.in");
+  expect(config.allowedOrigins).toEqual(["https://www.fibio.in", "https://fibio.in"]);
+  expect(config.betterAuth.trustedOrigins).toEqual(config.allowedOrigins);
+  expect(() => loadConfig({ ...base, FRONTEND_URL: ", ," })).toThrow("FRONTEND_URL");
+});
