@@ -37,9 +37,11 @@ const inventoryMovementSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required() {
-        return !["sale", "return"].includes(this.type) || !this.order;
+        return !["sale", "return"].includes(this.type) || (!this.order && !this.historicalOrderId);
       },
     },
+    // Archival text only, deliberately not a live Order reference after an approved dummy reset.
+    historicalOrderId: { type: String },
     order: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Order",

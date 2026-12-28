@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import { jest } from "@jest/globals";
 import { createNotificationTestMocks, useFakeClock } from "./_helpers.js";
 
@@ -233,7 +234,7 @@ describe("sendToCustomer()", () => {
     // Stub paths when Firebase is not configured and ENABLE_PUSH_STUB=true
     mockCtrl.setConfigured(false);
     process.env.ENABLE_PUSH_STUB = "true";
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
     const custRes = await sendToCustomer(c1._id, { title: "Stub Cust", body: "Body" });
     expect(custRes).toEqual({ ok: true, stub: true });
     const topicRes = await sendToTopic({ title: "Stub Topic", body: "Body" });

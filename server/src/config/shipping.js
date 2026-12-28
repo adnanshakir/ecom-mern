@@ -1,3 +1,4 @@
+import { booleanSetting } from "./env.js";
 const bases = {
   staging: "https://pre-alpha.ithinklogistics.com/api_v3",
   production: "https://my.ithinklogistics.com/api_v3",
@@ -6,7 +7,10 @@ const bases = {
 export function shippingConfig(env) {
   const mode = env.SHIPPING_MODE?.trim() || "mock";
   if (!["mock", "staging", "production"].includes(mode)) throw new Error("Invalid SHIPPING_MODE");
-  if (mode === "production" && env.NODE_ENV !== "production")
+  if (
+    mode === "production" &&
+    (env.NODE_ENV !== "production" || (env.APP_ENV && env.APP_ENV !== "production"))
+  )
     throw new Error("Production shipping requires NODE_ENV=production");
   const settings = { mode, provider: mode === "mock" ? "mock" : "ithink" };
   for (const [name, key] of Object.entries({
@@ -45,10 +49,13 @@ export function shippingConfig(env) {
     if (!Number.isSafeInteger(settings[key]) || settings[key] < 0)
       throw new Error("Invalid " + name);
   }
-  settings.rebookEnabled = mode === "mock" || env.SHIPPING_REBOOK_ENABLED === "true";
-  settings.syncEnabled = env.SHIPPING_SYNC_ENABLED === "true";
-  settings.cancellationReconciliationEnabled = env.CANCELLATION_RECONCILIATION_ENABLED === "true";
-  settings.remittanceSyncEnabled = env.REMITTANCE_SYNC_ENABLED === "true";
+  settings.rebookEnabled = mode === "mock" || booleanSetting(env, "SHIPPING_REBOOK_ENABLED");
+  settings.syncEnabled = booleanSetting(env, "SHIPPING_SYNC_ENABLED");
+  settings.cancellationReconciliationEnabled = booleanSetting(
+    env,
+    "CANCELLATION_RECONCILIATION_ENABLED"
+  );
+  settings.remittanceSyncEnabled = booleanSetting(env, "REMITTANCE_SYNC_ENABLED");
   settings.remittanceSyncMinutes = Number(env.REMITTANCE_SYNC_INTERVAL_MINUTES || 360);
   if (
     !Number.isInteger(settings.remittanceSyncMinutes) ||

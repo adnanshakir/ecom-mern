@@ -79,6 +79,19 @@ async function phoneSignUp(app, phoneNumber) {
 // ---------------------------------------------------------------------------
 
 describe("Customer Auth - Phone OTP sign-up", () => {
+  it("resolves a customer profile once for an authenticated storefront API request", async () => {
+    const { verifyRes } = await phoneSignUp(testApp, "+919876500006");
+    const lookup = jest.spyOn(CustomerProfile.collection, "find");
+    try {
+      const response = await request(testApp)
+        .get("/api/customers/cart")
+        .set("Cookie", verifyRes.headers["set-cookie"]);
+      expect(response.status).toBe(200);
+      expect(lookup).toHaveBeenCalledTimes(1);
+    } finally {
+      lookup.mockRestore();
+    }
+  });
   it("creates a new account on first phone OTP verification", async () => {
     const { verifyRes } = await phoneSignUp(testApp, "+919876543210");
 
@@ -136,7 +149,7 @@ describe("Customer Auth - Phone OTP sign-up", () => {
 
     expect((await requestPhoneOtp(canonical)).status).toBe(200);
     const otp = await db.collection("customerVerification").findOne({
-      identifier: `phone-number-otp-${legacy}`,
+      identifier: `phone-number-otp-${canonical}`,
     });
     const verified = await verifyPhoneOtp(canonical, otp.value.split(":")[0]);
     expect(verified.status).toBe(200);
@@ -735,7 +748,9 @@ describe("Customer Auth - OTP logging, wrong codes, sign-out and admin isolation
         .send({ phoneNumber: "+919876500001" });
 
       expect(res.status).toBe(200);
-      expect(logSpy).not.toHaveBeenCalled();
+      expect(JSON.stringify(logSpy.mock.calls)).not.toContain(
+        await getTestPhoneOtp("+919876500001")
+      );
     } finally {
       logSpy.mockRestore();
     }
@@ -1142,14 +1157,9 @@ describe("Customer Auth - SMS providers", () => {
           expect(sent.body).toEqual({ message: "code sent" });
           expect(failed.status).toBe(503);
           expect(failed.headers["set-cookie"]).toBeUndefined();
-          expect(info).toHaveBeenCalledWith("Customer SMS accepted", {
-            provider: "msg91",
-            requestId: msg91RequestId,
-          });
-          expect(errors).toHaveBeenCalledWith(
-            "Customer SMS delivery failed",
-            expect.objectContaining({ category: "credentials", providerCode: 207 })
-          );
+          // Successful provider requests are debug-only in production.
+          expect(JSON.stringify(info.mock.calls)).not.toContain("sms.provider_accepted");
+          expect(errors).toHaveBeenCalledWith(expect.stringContaining('"category":"credentials"'));
           const output = JSON.stringify([
             info.mock.calls,
             errors.mock.calls,
@@ -1173,8 +1183,8 @@ describe("Customer Auth - SMS providers", () => {
   });
 
   it("consumes the challenge and returns a generic error if delivery fails after issuance", async () => {
-    const info = jest.spyOn(console, "info").mockImplementationOnce(() => {
-      throw new Error("delivery failure details");
+    const info = jest.spyOn(console, "info").mockImplementation((line) => {
+      if (line.startsWith("[Local SMS")) throw new Error("delivery failure details");
     });
     const errors = jest.spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -1184,10 +1194,7 @@ describe("Customer Auth - SMS providers", () => {
         expect(result.body.code).toBe("SMS_UNAVAILABLE");
         expect(result.text).not.toContain("delivery failure details");
         expect(await getTestPhoneOtp(phoneNumber)).toBeUndefined();
-        expect(errors).toHaveBeenCalledWith(
-          "Customer SMS delivery failed",
-          expect.objectContaining({ category: "internal" })
-        );
+        expect(errors).toHaveBeenCalledWith(expect.stringContaining('"category":"internal"'));
       });
     } finally {
       info.mockRestore();

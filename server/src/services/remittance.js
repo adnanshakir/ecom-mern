@@ -1,3 +1,4 @@
+import { logger } from "../config/logger.js";
 import { randomUUID } from "node:crypto";
 import mongoose from "mongoose";
 import Order from "../models/customer/order.model.js";
@@ -134,7 +135,7 @@ async function saveRecord(filter, values, actor, session, superseded = false) {
       upsert: true,
       returnDocument: "after",
       session,
-    },
+    }
   );
   await RemittanceAudit.create(
     [
@@ -146,7 +147,7 @@ async function saveRecord(filter, values, actor, session, superseded = false) {
         actor,
       },
     ],
-    { session },
+    { session }
   );
   return record;
 }
@@ -169,7 +170,7 @@ async function supersedeOmitted(date, type, keys, actor, session) {
       { reported: row.reported, reconciliation },
       actor,
       session,
-      true,
+      true
     );
   }
   return omitted.map((row) => row.key);
@@ -183,7 +184,7 @@ async function captureDay(date, summaries, details, actor, session) {
       { ...scope, date, type: "summary", key: summary.remittanceId },
       { reported: summary, reconciliation: { status: "reported" } },
       actor,
-      session,
+      session
     );
   }
   await supersedeOmitted(
@@ -191,7 +192,7 @@ async function captureDay(date, summaries, details, actor, session) {
     "summary",
     summaries.map((row) => row.remittanceId),
     actor,
-    session,
+    session
   );
   if (!details) return;
   const groups = new Map();
@@ -277,16 +278,16 @@ async function reconcileDetails(date, groups, actor, session) {
       entries.some(
         (entry) =>
           entry.amountPaise > 0 &&
-          entry.orderReference === (matches[0].bookingReference || order.orderNumber),
+          entry.orderReference === (matches[0].bookingReference || order.orderNumber)
       ) &&
       ["rto_initiated", "rto_in_transit", "rto_delivered", "return_received", "cancelled"].includes(
-        matches[0].status,
+        matches[0].status
       )
     ) {
       await Shipment.updateOne(
         { ...scope, _id: order._id, awb: key, status: matches[0].status },
         { $set: { "codCollection.status": "disputed" }, $inc: { __v: 1 } },
-        { session },
+        { session }
       );
       matches[0].codCollection = {
         ...matches[0].codCollection,
@@ -304,7 +305,7 @@ async function reconcileDetails(date, groups, actor, session) {
       { ...scope, date, type: "detail", key },
       { reported: entries, reconciliation },
       actor,
-      session,
+      session
     );
   }
 }
@@ -328,7 +329,7 @@ export async function syncRemittance(date, actor, { due = false } = {}) {
         claim,
         claimUntil: new Date(now.getTime() + 2 * config.shipping.timeoutMs + 300_000),
       },
-    },
+    }
   );
   if (!lock) {
     if (due) return null;
@@ -344,7 +345,7 @@ export async function syncRemittance(date, actor, { due = false } = {}) {
       const held = await RemittanceDay.updateOne(
         { _id, claim },
         { $set: { lastSyncedAt: new Date() } },
-        { session },
+        { session }
       );
       if (!held.matchedCount) throw new ApiError(409, "Remittance claim expired");
       await captureDay(date, summaries, details, actor, session);
@@ -362,10 +363,10 @@ export async function syncRemittance(date, actor, { due = false } = {}) {
         $unset: { claim: 1, claimUntil: 1 },
         $set: {
           nextSyncAt: new Date(
-            Date.now() + (success ? config.shipping.remittanceSyncMinutes : 15) * 60_000,
+            Date.now() + (success ? config.shipping.remittanceSyncMinutes : 15) * 60_000
           ),
         },
-      },
+      }
     );
   }
 }
@@ -397,7 +398,7 @@ export async function confirmCodCollection(orderId, admin) {
       },
       $inc: { __v: 1 },
     },
-    { returnDocument: "after" },
+    { returnDocument: "after" }
   );
   if (shipment) return shipment.codCollection;
   const existing = await Shipment.findOne({
@@ -464,7 +465,7 @@ export async function reviewRemittance(id, evidenceVersion, note, actor) {
     const record = await Remittance.findOneAndUpdate(
       filter,
       { $set: { "reconciliation.review": { note, actor, at: new Date() } } },
-      { returnDocument: "before", session },
+      { returnDocument: "before", session }
     ).lean();
     if (!record)
       throw new ApiError(409, "Remittance evidence changed. Review the refreshed details.");
@@ -479,7 +480,7 @@ export async function reviewRemittance(id, evidenceVersion, note, actor) {
           actor,
         },
       ],
-      { session },
+      { session }
     );
     return updated;
   });
@@ -519,7 +520,7 @@ export async function mockRemittanceScenario(date, mockScenario) {
   await RemittanceDay.updateOne(
     { _id: dateKey(date) },
     { $set: { ...scope, date, mockScenario } },
-    { upsert: true },
+    { upsert: true }
   );
   return { date, mockScenario };
 }
@@ -563,13 +564,13 @@ export async function syncDueRemittances() {
           { _id: dateKey(date), nextSyncAt: { $lte: new Date() } },
           {
             $set: { nextSyncAt: new Date(Date.now() + 86400_000) },
-          },
+          }
         );
         continue;
       }
     }
     await syncRemittance(date, undefined, { due: true }).catch(() =>
-      console.warn("Remittance synchronization unavailable"),
+      logger.warn("Remittance synchronization unavailable")
     );
   }
 }

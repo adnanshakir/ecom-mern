@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { logger } from "./logger.js";
 import { config } from "./config.js";
 import { ensureRefreshTokenIndexes } from "../models/admin/refreshToken.model.js";
 
@@ -56,10 +57,9 @@ export const connectDB = async () => {
     await cleanupLegacyOrderIndexes();
     await ensureRefreshTokenIndexes();
 
-    console.log("MongoDB Connected");
+    logger.info("database.connected");
   } catch (error) {
-    console.error("MongoDB Connection Failed");
-    console.error({ type: error.name, code: error.code });
+    logger.error("database.connection_failed", { type: error.name, code: error.code });
 
     process.exit(1);
   }

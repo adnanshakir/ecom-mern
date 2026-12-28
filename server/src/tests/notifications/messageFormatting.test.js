@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import { jest } from "@jest/globals";
 import { createNotificationTestMocks } from "./_helpers.js";
 
@@ -375,14 +376,12 @@ describe("Firebase credential initialization (initFirebase)", () => {
   it("logs error and leaves push disabled when FIREBASE_SERVICE_ACCOUNT_B64 is missing", () => {
     mockCtrl.setConfigured(false);
     delete process.env.FIREBASE_SERVICE_ACCOUNT_B64;
-    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const errSpy = jest.spyOn(logger, "warn").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
 
     initFirebase();
 
-    expect(errSpy).toHaveBeenCalledWith(
-      "[firebase] NOT configured: FIREBASE_SERVICE_ACCOUNT_B64 is missing"
-    );
+    expect(errSpy).toHaveBeenCalledWith("firebase.disabled", { reason: "credentials_missing" });
     expect(logSpy).not.toHaveBeenCalled();
     expect(mockCtrl.mocks.initializeAppMock).not.toHaveBeenCalled();
     expect(pushEnabled()).toBe(false);
@@ -391,13 +390,13 @@ describe("Firebase credential initialization (initFirebase)", () => {
   it("logs init failed and leaves push disabled for invalid base64", () => {
     mockCtrl.setConfigured(false);
     process.env.FIREBASE_SERVICE_ACCOUNT_B64 = "!!!not-base64!!!";
-    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    const errSpy = jest.spyOn(logger, "error").mockImplementation(() => {});
 
     initFirebase();
 
     expect(errSpy).toHaveBeenCalledTimes(1);
-    expect(errSpy.mock.calls[0][0]).toBe("[firebase] init failed:");
-    expect(typeof errSpy.mock.calls[0][1]).toBe("string");
+    expect(errSpy.mock.calls[0][0]).toBe("firebase.init_failed");
+    expect(errSpy.mock.calls[0][1].error).toBeInstanceOf(Error);
     expect(mockCtrl.mocks.initializeAppMock).not.toHaveBeenCalled();
     expect(pushEnabled()).toBe(false);
   });
@@ -405,13 +404,13 @@ describe("Firebase credential initialization (initFirebase)", () => {
   it("logs init failed and leaves push disabled for valid base64 with invalid JSON", () => {
     mockCtrl.setConfigured(false);
     process.env.FIREBASE_SERVICE_ACCOUNT_B64 = Buffer.from("{not-valid-json").toString("base64");
-    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    const errSpy = jest.spyOn(logger, "error").mockImplementation(() => {});
 
     initFirebase();
 
     expect(errSpy).toHaveBeenCalledTimes(1);
-    expect(errSpy.mock.calls[0][0]).toBe("[firebase] init failed:");
-    expect(errSpy.mock.calls[0][1]).toMatch(/JSON|Expected/i);
+    expect(errSpy.mock.calls[0][0]).toBe("firebase.init_failed");
+    expect(errSpy.mock.calls[0][1].error.message).toMatch(/JSON|Expected/i);
     expect(mockCtrl.mocks.initializeAppMock).not.toHaveBeenCalled();
     expect(pushEnabled()).toBe(false);
   });
@@ -427,15 +426,15 @@ describe("Firebase credential initialization (initFirebase)", () => {
     process.env.FIREBASE_SERVICE_ACCOUNT_B64 = Buffer.from(JSON.stringify(serviceAccount)).toString(
       "base64"
     );
-    const errSpy = jest.spyOn(console, "error").mockImplementation(() => {});
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const errSpy = jest.spyOn(logger, "error").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
 
     initFirebase();
     expect(mockCtrl.mocks.certMock).toHaveBeenCalledTimes(1);
     expect(mockCtrl.mocks.certMock).toHaveBeenCalledWith(serviceAccount);
     expect(mockCtrl.mocks.initializeAppMock).toHaveBeenCalledTimes(1);
     expect(logSpy).toHaveBeenCalledTimes(1);
-    expect(logSpy).toHaveBeenCalledWith("[firebase] initialized");
+    expect(logSpy).toHaveBeenCalledWith("firebase.initialized");
     expect(errSpy).not.toHaveBeenCalled();
     expect(pushEnabled()).toBe(true);
 

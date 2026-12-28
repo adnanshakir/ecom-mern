@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
 import Product from "../../models/admin/product.model.js";
 import ApiError from "../../utils/apiError.js";
@@ -45,10 +46,13 @@ export const createVariant = async (req, res, next) => {
       const totalStockAfter = variantsAfter.reduce((sum, v) => sum + (v.stock || 0), 0);
       if (totalStockBefore <= 0 && totalStockAfter > 0) {
         const product = await Product.findById(req.params.productId);
-        if (product) notifyRestock(product).catch(console.error);
+        if (product)
+          notifyRestock(product).catch((error) => logger.error("operation.failed", { error }));
       }
     } catch (notifyErr) {
-      console.error("Variant restock notification error:", notifyErr);
+      logger.error("operation.error", {
+        details: ["Variant restock notification error:", notifyErr],
+      });
     }
 
     const populated = await ProductVariant.findById(variant._id);
@@ -119,7 +123,7 @@ export const updateVariant = async (req, res, next) => {
             return notificationTriggers.notifyPriceDrop(product, oldPrice, newPrice, variant._id);
           }
         })
-        .catch(console.error);
+        .catch((error) => logger.error("operation.failed", { error }));
     }
 
     res.status(200).json({ success: true, data: variant });

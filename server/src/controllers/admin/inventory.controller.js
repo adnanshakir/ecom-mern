@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import mongoose from "mongoose";
 import { adjustStock } from "../../utils/inventory.js";
 import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
@@ -39,10 +40,13 @@ export const createMovement = async (req, res, next) => {
         const totalStockAfter = variantsAfter.reduce((sum, v) => sum + (v.stock || 0), 0);
         if (totalStockBefore <= 0 && totalStockAfter > 0) {
           const product = await Product.findById(productId);
-          if (product) notifyRestock(product).catch(console.error);
+          if (product)
+            notifyRestock(product).catch((error) => logger.error("operation.failed", { error }));
         }
       } catch (notifyErr) {
-        console.error("Inventory restock notification error:", notifyErr);
+        logger.error("operation.error", {
+          details: ["Inventory restock notification error:", notifyErr],
+        });
       }
     }
 

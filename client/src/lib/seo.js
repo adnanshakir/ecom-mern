@@ -1,3 +1,4 @@
+import { serverEnvironment } from "./serverEnvironment.mjs";
 import { canIndex, siteOrigin } from "./siteConfig.mjs";
 import { categoryPath, productPath } from "./storefrontQuery.js";
 
@@ -54,8 +55,8 @@ export function pageMetadata({ path, title, description, image, imageAlt, index 
 }
 
 function verification() {
-  const google = process.env.GOOGLE_SITE_VERIFICATION?.trim();
-  const bing = process.env.BING_SITE_VERIFICATION?.trim();
+  const google = serverEnvironment.googleVerification;
+  const bing = serverEnvironment.bingVerification;
   return {
     ...(google && { google }),
     ...(bing && { other: { "msvalidate.01": bing } }),

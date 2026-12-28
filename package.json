@@ -8,7 +8,9 @@
     "lint": "pnpm --dir client run lint && pnpm --dir server run lint",
     "lint:fix": "pnpm --dir client run lint:fix && pnpm --dir server run lint:fix",
     "format": "prettier . --write",
-    "format:check": "prettier . --check"
+    "format:check": "prettier . --check",
+    "db:storefront:audit": "pnpm --dir server run db:storefront:audit",
+    "db:storefront:reset": "pnpm --dir server run db:storefront:reset"
   },
   "devDependencies": {
     "husky": "^9.1.7",

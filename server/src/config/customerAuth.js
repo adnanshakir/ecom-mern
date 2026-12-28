@@ -1,3 +1,4 @@
+import { config } from "./config.js";
 import { betterAuth } from "better-auth/minimal";
 import { mongodbAdapter } from "better-auth/adapters/mongodb";
 import { phoneNumber } from "better-auth/plugins/phone-number";
@@ -6,7 +7,7 @@ import { toNodeHandler } from "better-auth/node";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import mongoose from "mongoose";
 
-import { config } from "./config.js";
+import { logger } from "./logger.js";
 import {
   isCanonicalIndianPhoneNumber,
   normalizePhoneNumber,
@@ -43,9 +44,8 @@ function accountEmailVerification() {
   const plugin = emailOTP({
     disableSignUp: true,
     changeEmail: { enabled: true },
-    sendVerificationOTP: async ({ otp }) => {
-      if (config.logDevelopmentOtp) console.info("[Local account email verification code]", otp);
-    },
+    // Existing local-only email verification uses the stored challenge; no email OTP is ever logged.
+    sendVerificationOTP: async () => {},
   });
   // Expose only the two session-bound operations, including in auth.api.
   const { requestEmailChangeEmailOTP, changeEmailEmailOTP } = plugin.endpoints;
@@ -74,11 +74,25 @@ export async function createCustomerAuth({ smsFetch } = {}) {
   const verifications = db.collection("customerVerification");
 
   await ensureCustomerProfileIndex();
-  await users.createIndex({ phoneNumber: 1 }, { unique: true, sparse: true }).catch(() => {
+  try {
+    const present = (await db.listCollections({ name: "customerUser" }).toArray()).length > 0;
+    const indexes = present ? await users.indexes() : [];
+    const hasPhoneGuard = indexes.some(
+      (index) =>
+        index.unique &&
+        Object.keys(index.key).length === 1 &&
+        index.key.phoneNumber === 1 &&
+        (!index.partialFilterExpression ||
+          (Object.keys(index.partialFilterExpression).length === 1 &&
+            Object.keys(index.partialFilterExpression.phoneNumber || {}).length === 1 &&
+            index.partialFilterExpression.phoneNumber?.$gte === ""))
+    );
+    if (!hasPhoneGuard) await users.createIndex({ phoneNumber: 1 }, { unique: true, sparse: true });
+  } catch {
     throw new Error(
       "Customer phone uniqueness index could not be verified. Run the customer identity audit."
     );
-  });
+  }
 
   await verifications
     .createIndexes([
@@ -103,8 +117,13 @@ export async function createCustomerAuth({ smsFetch } = {}) {
   const auth = betterAuth({
     logger: {
       level: "warn",
-      // Adapter errors can include verification document keys containing phone numbers.
-      disabled: config.isProduction,
+      log: (level) => logger.warn("auth.library_warning", { severity: level }),
+    },
+    databaseHooks: {
+      session: {
+        create: { after: async () => logger.debug("auth.session_created") },
+        delete: { after: async () => logger.debug("auth.session_invalidated") },
+      },
     },
     basePath: "/api/v1/customers/auth",
     baseURL,
@@ -123,8 +142,14 @@ export async function createCustomerAuth({ smsFetch } = {}) {
       enabled: true,
       storage: "database",
       customRules: {
-        [phoneSendPath]: { window: 15 * 60, max: 10 },
-        [phoneVerifyPath]: { window: 15 * 60, max: 30 },
+        [phoneSendPath]: {
+          window: config.behaviour.authWindowSeconds,
+          max: config.behaviour.authSendMax,
+        },
+        [phoneVerifyPath]: {
+          window: config.behaviour.authWindowSeconds,
+          max: config.behaviour.authVerifyMax,
+        },
       },
     },
     database: mongodbAdapter(db, {
@@ -136,6 +161,8 @@ export async function createCustomerAuth({ smsFetch } = {}) {
     },
     session: {
       modelName: "customerSession",
+      expiresIn: config.behaviour.sessionExpiresSeconds,
+      updateAge: config.behaviour.sessionUpdateSeconds,
       cookieCache: { enabled: false },
     },
     account: {
@@ -162,8 +189,12 @@ export async function createCustomerAuth({ smsFetch } = {}) {
           }
         }
         if (ctx.path !== phoneSendPath && ctx.path !== phoneVerifyPath) return;
+        logger.debug(
+          ctx.path === phoneSendPath ? "auth.code_request_received" : "auth.verification_received"
+        );
         const phone = normalizePhoneNumber(ctx.body?.phoneNumber);
         if (!isCanonicalIndianPhoneNumber(phone)) {
+          logger.warn("auth.validation_failed", { reason: "invalid_mobile" });
           throw new APIError("BAD_REQUEST", {
             code: "INVALID_PHONE_NUMBER",
             message: "Enter a valid Indian mobile number",
@@ -174,6 +205,7 @@ export async function createCustomerAuth({ smsFetch } = {}) {
         const reservation = await phoneOtpLimits.reserve(sending ? "send" : "verify", phone);
         const { retryAfter } = reservation;
         if (retryAfter) {
+          logger.warn("auth.rate_limited", { action: sending ? "send" : "verify", retryAfter });
           throw new APIError(
             "TOO_MANY_REQUESTS",
             { code: "TOO_MANY_REQUESTS", message: "Too many requests. Please try again later." },
@@ -181,7 +213,11 @@ export async function createCustomerAuth({ smsFetch } = {}) {
           );
         }
 
-        if (sending) ctx.context.smsReservation = reservation;
+        if (sending) {
+          ctx.context.smsReservation = reservation;
+          ctx.body.phoneNumber = phone;
+          return;
+        }
 
         // Better Auth looks up the verification and user by the same phone field.
         // Use the original database value for an existing compact legacy account.
@@ -203,8 +239,15 @@ export async function createCustomerAuth({ smsFetch } = {}) {
               errorCode
             )
           ) {
+            logger.warn("auth.verification_failed", { reason: "invalid_or_expired" });
             throw invalidCode();
           }
+        }
+        if (ctx.path === phoneVerifyPath) {
+          const failed = Boolean(ctx.context.returned?.body?.code);
+          logger[failed ? "warn" : "debug"](
+            failed ? "auth.verification_failed" : "auth.verification_succeeded"
+          );
         }
         const response = await enrichCustomerSessionResponse(ctx);
         if (!response) {
@@ -231,6 +274,7 @@ export async function createCustomerAuth({ smsFetch } = {}) {
             issuedVerification = await verifications.findOne(verification, {
               projection: { _id: 1 },
             });
+            logger.debug("sms.provider_request_initiated", { provider: smsConfig.provider });
             delivery = await sms.send({
               to,
               template: "phone-verification",
@@ -246,10 +290,10 @@ export async function createCustomerAuth({ smsFetch } = {}) {
               try {
                 await verifications.deleteOne({ _id: issuedVerification._id, ...verification });
               } catch {
-                console.error("Customer SMS challenge cleanup failed");
+                logger.error("sms.challenge_cleanup_failed");
               }
             }
-            console.error("Customer SMS delivery failed", {
+            logger.error("sms.provider_rejected", {
               provider: smsConfig.provider,
               category: details.category,
               httpStatus: details.httpStatus,
@@ -263,9 +307,10 @@ export async function createCustomerAuth({ smsFetch } = {}) {
               .filter(Boolean)
               .some((secret) => delivery.requestId.includes(secret))
           ) {
-            console.info("Customer SMS accepted", {
+            logger.debug("sms.provider_accepted", {
               provider: smsConfig.provider,
-              requestId: delivery.requestId,
+              providerRequestId: delivery.requestId,
+              httpStatus: delivery.httpStatus,
             });
           }
           ctx.setHeader("X-OTP-Resend-After", String(await wait()));
@@ -275,11 +320,16 @@ export async function createCustomerAuth({ smsFetch } = {}) {
           if (!isCanonicalIndianPhoneNumber(phone) || !/^\d{6}$/.test(code)) return false;
           const { exhausted, valid } = await phoneOtpLimits.consume(phone, code);
           if (exhausted) {
+            logger.warn("auth.verification_failed", { reason: "attempts_exhausted" });
             throw new APIError("FORBIDDEN", {
               code: "TOO_MANY_ATTEMPTS",
               message: "Too many attempts. Request a new verification code.",
             });
           }
+          logger[valid ? "debug" : "warn"](
+            valid ? "auth.code_consumed" : "auth.verification_failed",
+            { reason: exhausted ? "attempts_exhausted" : valid ? "accepted" : "invalid_or_expired" }
+          );
           return valid;
         },
         phoneNumberValidator: (phone) => isCanonicalIndianPhoneNumber(normalizePhoneNumber(phone)),
@@ -304,6 +354,7 @@ export async function createCustomerAuth({ smsFetch } = {}) {
     // Better Auth's native IP limiter emits X-Retry-After. Expose the standard header too.
     if (response.status === 429 && ipRetryAfter && !response.headers.has("Retry-After")) {
       response.headers.set("Retry-After", ipRetryAfter);
+      logger.warn("auth.ip_rate_limited", { retryAfter: Number(ipRetryAfter) });
     }
     return response;
   });

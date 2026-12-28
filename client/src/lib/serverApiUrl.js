@@ -1,9 +1,10 @@
+import { serverEnvironment } from "./serverEnvironment.mjs";
 import { getApiBaseUrl } from "./apiBaseUrl";
 
 export function getServerApiBaseUrl() {
   const apiUrl = getApiBaseUrl();
-  const backend = process.env.SERVER_API_URL?.trim().replace(/\/+$/, "");
-  const production = process.env.NODE_ENV === "production";
+  const backend = serverEnvironment.serverApiUrl;
+  const production = serverEnvironment.nodeEnv === "production";
   if (backend && new URL(backend).origin !== backend) {
     throw new Error("SERVER_API_URL must be the backend origin");
   }

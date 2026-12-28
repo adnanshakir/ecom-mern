@@ -3,7 +3,7 @@ export function loadSmsConfig(env, nodeEnv) {
   if (!["mock", "msg91"].includes(provider)) {
     throw new Error("SMS_PROVIDER must be explicitly set to mock or msg91");
   }
-  if (nodeEnv === "production" && provider === "mock") {
+  if (["testing", "production"].includes(nodeEnv) && provider === "mock") {
     throw new Error("SMS_PROVIDER=mock is forbidden in production");
   }
 

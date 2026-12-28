@@ -1,27 +1,6 @@
 import { config } from "../config/config.js";
+import { logger } from "../config/logger.js";
 import ApiError from "../utils/apiError.js";
-
-function redactDiagnostic(value) {
-  if (typeof value !== "string") return undefined;
-  let result = value.slice(0, 16_384);
-  for (const [key, secret] of Object.entries(process.env)) {
-    if (
-      /(?:token|secret|password|api_?key|private_?key|credential|mongo.*(?:uri|url))/i.test(key) &&
-      secret?.length >= 4
-    ) {
-      result = result.replaceAll(secret, "[REDACTED]");
-    }
-  }
-  return result
-    .replace(/\b(?:https?|mongodb(?:\+srv)?):\/\/[^\s"'<>]+/gi, "[REDACTED URL]")
-    .replace(/\b(Bearer|Basic)\s+[\w+/.=~-]+/gi, "$1 [REDACTED]")
-    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]+\b/g, "[REDACTED]")
-    .replace(
-      /((?:["']?[\w-]*(?:authorization|cookie|password|token|secret|api[-_]?key|otp)["']?)\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^,\s;}]+)/gi,
-      "$1[REDACTED]"
-    )
-    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, "[REDACTED EMAIL]");
-}
 
 export const notFound = (req, res, next) => {
   next(new ApiError(404, "Route not found"));
@@ -74,13 +53,13 @@ export const errorHandler = (err, req, res, next) => {
   }
 
   if (statusCode >= 500 && !config.isTest) {
-    console.error("Request failed", {
+    logger.error("http.unexpected_error", {
       method: req.method,
       status: statusCode,
       type: err.name,
       code: err.code,
-      message: redactDiagnostic(err.message),
-      stack: redactDiagnostic(err.stack),
+      error: err,
+      ...(config.appEnv !== "production" && { stack: err.stack }),
     });
   }
 

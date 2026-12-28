@@ -1,8 +1,9 @@
+import "./config/index.js";
 import shippingRoutes from "./routes/shipping.routes.js";
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
-import morgan from "morgan";
+import { logger, requestLogging } from "./config/logger.js";
 import cookieParser from "cookie-parser";
 import { rateLimit } from "express-rate-limit";
 import { config } from "./config/config.js";
@@ -42,6 +43,7 @@ const app = express();
 
 app.set("trust proxy", config.trustedProxyHops || false);
 app.disable("x-powered-by");
+app.use(requestLogging);
 
 // Razorpay signs the original JSON bytes. Register this before the body parser.
 app.post(
@@ -64,10 +66,11 @@ app.use(
         return callback(null, true);
       }
 
+      logger.warn("cors.rejected", { reason: "Origin is outside the configured allowlist" });
       return callback(new ApiError(403, "Origin is not allowed"));
     },
     credentials: true,
-    exposedHeaders: ["Retry-After", "X-Retry-After", "X-OTP-Resend-After"],
+    exposedHeaders: ["Retry-After", "X-Retry-After", "X-OTP-Resend-After", "X-Request-ID"],
   })
 );
 app.use(
@@ -75,10 +78,6 @@ app.use(
     crossOriginResourcePolicy: false,
   })
 );
-
-// Keep query strings, referrers and cookies out of access logs.
-morgan.token("request-path", (req) => req.path);
-app.use(morgan(":method :request-path :status :response-time ms", { skip: () => config.isTest }));
 
 // Browser requests using cookies must pass an origin check before any state change.
 app.use("/api", (req, res, next) => {

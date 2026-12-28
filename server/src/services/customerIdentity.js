@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { logger } from "../config/logger.js";
 import { config } from "../config/config.js";
 import CustomerProfile from "../models/customer/customer.model.js";
 import ApiError from "../utils/apiError.js";
@@ -41,15 +42,20 @@ export async function resolveCustomerProfile(id) {
       "Customer profile needs identity reconciliation",
       "CUSTOMER_IDENTITY_CONFLICT"
     );
-  if (profile) return profile;
+  if (profile) {
+    logger.debug("auth.profile_retrieved");
+    return profile;
+  }
 
   try {
     const now = new Date();
-    return await CustomerProfile.findOneAndUpdate(
+    const created = await CustomerProfile.findOneAndUpdate(
       { authUserId },
       { $setOnInsert: { authUserId, createdAt: now, updatedAt: now } },
       { upsert: true, returnDocument: "after", setDefaultsOnInsert: true, timestamps: false }
     );
+    logger.debug("auth.profile_created_or_retrieved");
+    return created;
   } catch (error) {
     if (error.code !== 11000) throw error;
     const [winner, conflicting] = await find();

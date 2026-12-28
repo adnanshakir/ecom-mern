@@ -5,3 +5,10 @@ build
 coverage
 docs
 docs/ig
+.private-backups/
+*.ejson.gz
+*.ejson.gz.sha256
+
+*.log
+
+test-*-results.json

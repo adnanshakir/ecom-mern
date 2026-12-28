@@ -1,7 +1,7 @@
 import { canIndex, siteOrigin } from "@/lib/siteConfig.mjs";
 
 export default function robots() {
-  if (process.env.NODE_ENV === "development") {
+  if (!canIndex) {
     return { rules: { userAgent: "*", disallow: "/" } };
   }
   return {

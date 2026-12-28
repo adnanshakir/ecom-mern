@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -155,37 +155,93 @@ try {
   });
   const login = `${storefront}/sign-in?from=%2Faccount%2Fprofile`;
   await command("Page.navigate", { url: login });
-  await text("Send Verification Code");
-  assert.equal(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), true);
+  await text("Continue");
+  const screenshotDirectory = path.resolve("../artifacts/auth");
+  await mkdir(screenshotDirectory, { recursive: true });
+  const capture = async (name) => {
+    for (const width of [390, 768, 1366]) {
+      await command("Emulation.setDeviceMetricsOverride", {
+        width,
+        height: width === 390 ? 844 : 900,
+        deviceScaleFactor: 1,
+        mobile: width === 390,
+      });
+      assert.equal(
+        await evaluate("document.documentElement.scrollWidth <= window.innerWidth"),
+        true
+      );
+      assert.equal(await evaluate("document.querySelector('footer') === null"), true);
+      const screenshot = await command("Page.captureScreenshot", {
+        format: "png",
+        captureBeyondViewport: false,
+      });
+      await writeFile(
+        path.join(screenshotDirectory, `${name}-${width}.png`),
+        Buffer.from(screenshot.data, "base64")
+      );
+    }
+  };
+  await capture("phone");
   await fill("#signin-phone", "12345");
-  assert.equal(
-    await evaluate("document.querySelector('#signin-phone').form.querySelector('button').disabled"),
-    true
-  );
+  await submitTwice("#signin-phone");
+  await text("Please enter a valid 10-digit Indian mobile number.");
+  await capture("validation");
 
   await fill("#signin-phone", failingNumber.slice(2));
   await submitTwice("#signin-phone");
-  await text("Sending Code");
+  await text("Sending code");
   assert.equal(await evaluate("document.querySelector('#signin-phone').disabled"), true);
   await text("We couldn't send a verification code");
   assert.equal(sent.length, 1);
-  await text("Send code in");
+  await text("Continue in");
   await new Promise((resolve, reject) =>
     apiServer.close((error) => (error ? reject(error) : resolve()))
   );
   await startApi();
   await command("Page.navigate", { url: login });
-  await text("Send Verification Code");
+  await text("Continue");
   await fill("#signin-phone", failingNumber.slice(2));
   await submitTwice("#signin-phone");
   await text("Too many requests");
-  await text("Send code in");
+  await text("Continue in");
 
   await fill("#signin-phone", workingNumber.slice(2));
   await submitTwice("#signin-phone");
-  await text("Enter 6-Digit OTP");
+  await text("Verification code");
   assert.equal(sent.length, 2);
   await text("Resend in");
+  await capture("otp-countdown");
+  assert.equal(
+    await evaluate("document.querySelector('#signin-otp').getAttribute('autocomplete')"),
+    "one-time-code"
+  );
+  await evaluate(`(() => {
+    const input = document.querySelector('#signin-otp');
+    input.focus();
+    const data = new DataTransfer(); data.setData('text', '12 34-56');
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  })()`);
+  await until(
+    () => evaluate("document.querySelector('#signin-otp').value === '123456'"),
+    "OTP paste support"
+  );
+  await command("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "Backspace",
+    code: "Backspace",
+    windowsVirtualKeyCode: 8,
+  });
+  await command("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "Backspace",
+    code: "Backspace",
+    windowsVirtualKeyCode: 8,
+  });
+  await until(
+    () => evaluate("document.querySelector('#signin-otp').value.length === 5"),
+    "OTP backspace support"
+  );
+  await fill("#signin-otp", "");
   assert.equal(
     await evaluate(
       "[...document.querySelectorAll('button')].find(b => b.textContent.includes('Resend in')).disabled"
@@ -193,17 +249,19 @@ try {
     true
   );
   await press("Change");
-  await text("Send code in");
+  await text("Continue in");
   await elapseSmsCooldown();
   await evaluate("{ const original = Date.now.bind(Date); Date.now = () => original() + 61_000; }");
-  await text("Send Verification Code");
+  await text("Continue");
   await submitTwice("#signin-phone");
-  await text("Enter 6-Digit OTP");
+  await text("Verification code");
   assert.equal(sent.length, 3);
   const activeCode = sent.at(-1).otp;
   await fill("#signin-otp", activeCode === "654321" ? "123456" : "654321");
   await submitTwice("#signin-otp");
   await text("Invalid or expired verification code");
+  await fill("#signin-otp", "");
+  await capture("invalid-otp");
 
   await elapseSmsCooldown();
   await evaluate("{ const original = Date.now.bind(Date); Date.now = () => original() + 61_000; }");
@@ -224,11 +282,11 @@ try {
   assert.equal(await session(), null);
   await command("Emulation.clearDeviceMetricsOverride");
   await command("Page.navigate", { url: login });
-  await text("Send Verification Code");
+  await text("Continue");
   await elapseSmsCooldown();
   await fill("#signin-phone", workingNumber.slice(2));
   await submitTwice("#signin-phone");
-  await text("Enter 6-Digit OTP");
+  await text("Verification code");
   await fill("#signin-otp", sent.at(-1).otp);
   await submitTwice("#signin-otp");
   await until(

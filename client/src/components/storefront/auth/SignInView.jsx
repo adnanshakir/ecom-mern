@@ -1,349 +1,194 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { useDispatch, useSelector } from "react-redux";
-import { Loader2, Phone, ArrowLeft, CheckCircle2, AlertCircle } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { Loader2 } from "lucide-react";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
-
-import { authClient } from "@/lib/authClient";
-import { restoreCustomerSession } from "@/redux/slices/customerAuthSlice";
-import { fetchCart } from "@/redux/slices/cartSlice";
-import { getGuestCart } from "@/lib/guestStorage";
-import { fetchWishlist } from "@/redux/slices/wishlistSlice";
-import { getSafeRedirectUrl } from "@/lib/redirect";
+import { useCustomerSignIn } from "@/hooks/storefront/useCustomerSignIn";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 
 export function SignInView() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const dispatch = useDispatch();
-
-  const authStatus = useSelector((state) => state.customerAuth.status);
-  const authReady = useSelector((state) => state.customerAuth.authReady);
-
-  const [phone, setPhone] = useState("");
-  const [otp, setOtp] = useState("");
-  const [step, setStep] = useState("input"); // "input" | "otp"
-  const inFlight = useRef(false);
-  const [pending, setPending] = useState(null);
-  const [phoneDeadlines, setPhoneDeadlines] = useState({});
-  const [ipDeadline, setIpDeadline] = useState(0);
-  const [now, setNow] = useState(Date.now);
-  const [error, setError] = useState(null);
-  const [resendMessage, setResendMessage] = useState(null);
-
-  const deadline = Math.max(phoneDeadlines[phone] ?? 0, ipDeadline);
-  const secondsUntilSend = Math.max(0, Math.ceil((deadline - now) / 1000));
-
-  const coolingDown = secondsUntilSend > 0;
+  const auth = useCustomerSignIn();
+  const phoneRef = useRef(null);
+  const otpRef = useRef(null);
   useEffect(() => {
-    if (!coolingDown) return;
-    const timer = setInterval(() => setNow(Date.now()), 250);
-    return () => clearInterval(timer);
-  }, [coolingDown]);
-
-  // If already authenticated, redirect safely
-  useEffect(() => {
-    if (authReady && authStatus === "authenticated") {
-      const from = searchParams.get("from");
-      router.replace(getSafeRedirectUrl(from));
+    if (auth.authReady && auth.authStatus !== "authenticated") {
+      (auth.step === "otp" ? otpRef : phoneRef).current?.focus();
     }
-  }, [authReady, authStatus, router, searchParams]);
-
-  // Strict numeric input enforcement for phone number
-  const handlePhoneKeyDown = (e) => {
-    const allowedKeys = [
-      "Backspace",
-      "Delete",
-      "Tab",
-      "Escape",
-      "Enter",
-      "ArrowLeft",
-      "ArrowRight",
-      "Home",
-      "End",
-    ];
-    if (allowedKeys.includes(e.key) || e.ctrlKey || e.metaKey) return;
-    if (!/^\d$/.test(e.key)) {
-      e.preventDefault();
-    }
-  };
-
-  const handlePhoneChange = (e) => {
-    const raw = e.target.value.replace(/\D/g, "");
-    setPhone(raw.slice(0, 10));
-  };
-
-  async function sendOtp(isResend) {
-    if (inFlight.current || Date.now() < deadline) return;
-    if (!/^[6-9]\d{9}$/.test(phone)) {
-      setError("Please enter a valid 10-digit Indian mobile number.");
-      return;
-    }
-
-    inFlight.current = true;
-    setPending(isResend ? "resend" : "send");
-    setError(null);
-    setResendMessage(null);
-    // An admitted send replaces the earlier challenge, even if delivery fails.
-    if (isResend) setOtp("");
-    try {
-      const { error: apiError } = await authClient.phoneNumber.sendOtp(
-        { phoneNumber: `+91${phone}` },
-        {
-          retry: 0,
-          onResponse({ response }) {
-            const ipDelay = response.headers.get("X-Retry-After");
-            const phoneDelay = response.headers.get(
-              response.ok ? "X-OTP-Resend-After" : "Retry-After"
-            );
-            const current = Date.now();
-            if (ipDelay !== null && Number.isFinite(Number(ipDelay))) {
-              setIpDeadline(current + Number(ipDelay) * 1000);
-            }
-            const wait = phoneDelay ?? (response.ok ? "60" : null);
-            if (ipDelay === null && wait !== null && Number.isFinite(Number(wait))) {
-              setPhoneDeadlines((deadlines) => ({
-                ...deadlines,
-                [phone]: current + Number(wait) * 1000,
-              }));
-            }
-            setNow(current);
-          },
-        }
-      );
-      if (apiError) {
-        setError(apiError.message || "Could not send a verification code. Please try again.");
-        return;
-      }
-
-      setStep("otp");
-      if (isResend) setResendMessage("A new verification code was requested.");
-    } catch {
-      setError("Could not send a verification code. Please try again.");
-    } finally {
-      inFlight.current = false;
-      setPending(null);
-    }
-  }
-
-  async function handleVerifyOtp(event) {
-    event.preventDefault();
-    if (inFlight.current) return;
-    if (!/^\d{6}$/.test(otp)) {
-      setError("Please enter the complete 6-digit verification code.");
-      return;
-    }
-
-    inFlight.current = true;
-    setPending("verify");
-    setError(null);
-    setResendMessage(null);
-
-    try {
-      const { error: apiError } = await authClient.phoneNumber.verify(
-        { phoneNumber: `+91${phone}`, code: otp },
-        { retry: 0 }
-      );
-      if (apiError) {
-        setError(apiError.message || "Invalid or expired verification code.");
-        return;
-      }
-
-      const result = await dispatch(restoreCustomerSession());
-      if (restoreCustomerSession.fulfilled.match(result) && result.payload) {
-        const hasGuestItems = getGuestCart().length > 0;
-        const cart = dispatch(fetchCart());
-        dispatch(fetchWishlist());
-        if (hasGuestItems) await cart;
-        router.push(getSafeRedirectUrl(searchParams.get("from")));
-      } else {
-        setError("Signed in but failed to restore session. Please try again.");
-      }
-    } catch {
-      setError("Verification failed. Please try again.");
-    } finally {
-      inFlight.current = false;
-      setPending(null);
-    }
-  }
-
-  if (!authReady || authStatus === "authenticated") return null;
-
+  }, [auth.step, auth.authReady, auth.authStatus, auth.error]);
+  if (!auth.authReady || auth.authStatus === "authenticated")
+    return (
+      <p role="status" className="p-8 text-center text-sm text-muted-foreground">
+        Restoring your session…
+      </p>
+    );
   return (
-    <div className="flex min-h-[80vh] items-center justify-center px-4 py-12 sm:px-6 lg:px-8">
-      <div className="w-full max-w-md space-y-6 rounded-2xl border bg-card p-6 shadow-sm sm:p-8">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground tracking-tight">Sign in / Register</h1>
-          <p className="mt-1.5 text-sm text-muted-foreground">
-            Enter your mobile number to receive a 6-digit verification code.
-          </p>
+    <section
+      aria-labelledby="signin-heading"
+      className="mx-auto w-full max-w-sm px-5 py-8 sm:px-0 sm:py-14"
+    >
+      <h1 id="signin-heading" className="text-3xl font-semibold tracking-tight text-balance">
+        {auth.step === "input" ? "Welcome to Fibio" : "Verify your number"}
+      </h1>
+      <p className="mt-3 text-sm leading-6 text-muted-foreground">
+        {auth.step === "input"
+          ? "Sign in or create an account with your mobile number."
+          : "Enter the 6-digit code sent to your mobile number."}
+      </p>
+      {auth.step === "otp" && (
+        <div className="mt-4 flex items-center justify-between gap-3 text-sm">
+          <span className="font-medium tabular-nums">
+            +91 {"\u2022".repeat(6)}
+            {auth.phone.slice(-4)}
+          </span>
+          <button
+            type="button"
+            onClick={auth.changeNumber}
+            disabled={Boolean(auth.pending)}
+            className="min-h-11 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 disabled:opacity-50"
+          >
+            Change number
+          </button>
         </div>
-
-        {error && (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive"
-          >
-            <AlertCircle className="size-4 shrink-0 mt-0.5" />
-            <div className="flex-1">{error}</div>
+      )}
+      {auth.error && (
+        <p id="signin-error" role="alert" className="mt-5 text-sm leading-6 text-destructive">
+          {auth.error}
+        </p>
+      )}
+      {auth.resendMessage && (
+        <p role="status" className="mt-4 text-sm text-muted-foreground">
+          {auth.resendMessage}
+        </p>
+      )}
+      {auth.step === "input" ? (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            auth.sendOtp(false);
+          }}
+          className="mt-8 space-y-5"
+          aria-busy={Boolean(auth.pending)}
+          noValidate
+        >
+          <div>
+            <label htmlFor="signin-phone" className="mb-2 block text-sm font-medium">
+              Mobile number
+            </label>
+            <div className="flex h-12 items-center rounded-lg border border-input focus-within:ring-2 focus-within:ring-foreground focus-within:ring-offset-2">
+              <span className="border-r px-3 text-sm tabular-nums">+91</span>
+              <Input
+                ref={phoneRef}
+                id="signin-phone"
+                name="phone"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="tel-national"
+                placeholder="Enter mobile number"
+                value={auth.phone}
+                onChange={auth.handlePhoneChange}
+                disabled={Boolean(auth.pending)}
+                aria-invalid={Boolean(auth.error)}
+                aria-describedby={auth.error ? "signin-error" : undefined}
+                className="h-full min-w-0 border-0 text-base shadow-none focus-visible:ring-0"
+              />
+            </div>
           </div>
-        )}
-
-        {resendMessage && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-700 dark:text-emerald-300"
+          <Button
+            type="submit"
+            disabled={Boolean(auth.pending) || auth.coolingDown}
+            className="h-12 w-full rounded-lg text-sm font-medium"
           >
-            <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
-            <span>{resendMessage}</span>
-          </div>
-        )}
-
-        {step === "input" ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              sendOtp(false);
-            }}
-            className="space-y-4"
-          >
-            <div>
-              <label
-                htmlFor="signin-phone"
-                className="block text-xs font-semibold text-foreground mb-1.5"
-              >
-                Mobile Number *
-              </label>
-              <div className="relative flex items-center rounded-md border border-input shadow-xs focus-within:ring-2 focus-within:ring-primary">
-                <span className="flex h-10 items-center justify-center border-r bg-muted px-3 text-sm font-semibold text-muted-foreground select-none">
-                  +91
-                </span>
-                <Input
-                  id="signin-phone"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="tel-national"
-                  placeholder="Enter 10-digit mobile number"
-                  className="border-0 shadow-none focus-visible:ring-0 text-sm font-medium"
-                  value={phone}
-                  onKeyDown={handlePhoneKeyDown}
-                  onChange={handlePhoneChange}
-                  maxLength={10}
-                  disabled={Boolean(pending)}
+            {auth.pending === "send" ? (
+              <>
+                <Loader2
+                  aria-hidden="true"
+                  className="size-4 animate-spin motion-reduce:animate-none"
                 />
-              </div>
-              <p className="mt-1.5 text-[11px] text-muted-foreground">
-                New users will be registered automatically upon verification.
-              </p>
-            </div>
-
-            <Button
-              type="submit"
-              className="w-full bg-primary text-primary-foreground font-semibold h-11"
-              disabled={Boolean(pending) || coolingDown || !/^[6-9]\d{9}$/.test(phone)}
+                Sending code…
+              </>
+            ) : auth.coolingDown ? (
+              `Continue in ${auth.secondsUntilSend}s`
+            ) : (
+              "Continue"
+            )}
+          </Button>
+          <p className="text-center text-xs leading-5 text-muted-foreground">
+            By continuing, you agree to our Terms and Privacy Policy.
+          </p>
+        </form>
+      ) : (
+        <form
+          onSubmit={auth.handleVerifyOtp}
+          className="mt-6 space-y-6"
+          aria-busy={Boolean(auth.pending)}
+        >
+          <div>
+            <label htmlFor="signin-otp" className="mb-3 block text-sm font-medium">
+              Verification code
+            </label>
+            <InputOTP
+              ref={otpRef}
+              id="signin-otp"
+              name="otp"
+              maxLength={6}
+              value={auth.otp}
+              onChange={auth.setOtp}
+              pattern={REGEXP_ONLY_DIGITS}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              spellCheck={false}
+              pasteTransformer={(value) => value.replace(/\D/g, "")}
+              disabled={Boolean(auth.pending)}
+              aria-invalid={Boolean(auth.error)}
+              aria-describedby={auth.error ? "signin-error" : undefined}
+              containerClassName="justify-start"
             >
-              {pending === "send" ? (
-                <>
-                  <Loader2 className="size-4 animate-spin mr-2" />
-                  Sending Code...
-                </>
-              ) : coolingDown ? (
-                `Send code in ${secondsUntilSend}s`
-              ) : (
-                "Send Verification Code"
-              )}
-            </Button>
-          </form>
-        ) : (
-          <form onSubmit={handleVerifyOtp} className="space-y-5">
-            <div className="flex items-center justify-between rounded-xl border bg-muted/40 p-3">
-              <div className="flex items-center gap-2 text-xs font-medium truncate pr-2">
-                <Phone className="size-4 text-primary shrink-0" />
-                <span>+91 {phone.replace(/(\d{5})(\d{5})/, "$1 $2")}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setStep("input");
-                  setError(null);
-                  setOtp("");
-                  setResendMessage(null);
-                }}
-                disabled={Boolean(pending)}
-                className="inline-flex items-center gap-1 text-xs text-primary hover:underline font-semibold shrink-0"
-              >
-                <ArrowLeft className="size-3" /> Change
-              </button>
-            </div>
-
-            <div className="space-y-2 text-center">
-              <label
-                htmlFor="signin-otp"
-                className="block text-xs font-semibold text-foreground text-left"
-              >
-                Enter 6-Digit OTP *
-              </label>
-              <div className="flex justify-center pt-1">
-                <InputOTP
-                  id="signin-otp"
-                  maxLength={6}
-                  autoComplete="one-time-code"
-                  disabled={Boolean(pending)}
-                  pattern={REGEXP_ONLY_DIGITS}
-                  value={otp}
-                  onChange={(val) => {
-                    const digitsOnly = val.replace(/\D/g, "");
-                    setOtp(digitsOnly);
-                  }}
-                >
-                  <InputOTPGroup>
-                    <InputOTPSlot index={0} />
-                    <InputOTPSlot index={1} />
-                    <InputOTPSlot index={2} />
-                    <InputOTPSlot index={3} />
-                    <InputOTPSlot index={4} />
-                    <InputOTPSlot index={5} />
-                  </InputOTPGroup>
-                </InputOTP>
-              </div>
-            </div>
-
-            <Button
-              type="submit"
-              className="w-full bg-primary text-primary-foreground font-semibold h-11"
-              disabled={Boolean(pending) || otp.length !== 6}
+              <InputOTPGroup>
+                {Array.from({ length: 6 }, (_, index) => (
+                  <InputOTPSlot
+                    key={index}
+                    index={index}
+                    className="size-11 rounded-lg sm:size-12"
+                  />
+                ))}
+              </InputOTPGroup>
+            </InputOTP>
+          </div>
+          <Button
+            type="submit"
+            disabled={Boolean(auth.pending) || auth.otp.length !== 6}
+            className="h-12 w-full rounded-lg text-sm font-medium"
+          >
+            {auth.pending === "verify" ? (
+              <>
+                <Loader2
+                  aria-hidden="true"
+                  className="size-4 animate-spin motion-reduce:animate-none"
+                />
+                Verifying…
+              </>
+            ) : (
+              "Verify and continue"
+            )}
+          </Button>
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => auth.sendOtp(true)}
+              disabled={Boolean(auth.pending) || auth.coolingDown}
+              className="min-h-11 text-sm underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4 disabled:no-underline disabled:text-muted-foreground"
             >
-              {pending === "verify" ? (
-                <>
-                  <Loader2 className="size-4 animate-spin mr-2" />
-                  Verifying...
-                </>
-              ) : (
-                "Verify Code & Continue"
-              )}
-            </Button>
-
-            <div className="text-center pt-1">
-              <button
-                type="button"
-                onClick={() => sendOtp(true)}
-                disabled={Boolean(pending) || coolingDown}
-                className="text-xs text-muted-foreground hover:text-foreground font-medium disabled:opacity-50"
-              >
-                {pending === "resend"
-                  ? "Resending..."
-                  : coolingDown
-                    ? `Resend in ${secondsUntilSend}s`
-                    : "Didn't receive the code? Resend OTP"}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
-    </div>
+              {auth.pending === "resend"
+                ? "Resending…"
+                : auth.coolingDown
+                  ? `Resend in ${auth.secondsUntilSend}s`
+                  : "Resend OTP"}
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
   );
 }

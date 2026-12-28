@@ -1,3 +1,5 @@
+import { config } from "../config/config.js";
+import { logger } from "../config/logger.js";
 import crypto from "node:crypto";
 import { cert, initializeApp, getApps } from "firebase-admin/app";
 import { getMessaging } from "firebase-admin/messaging";
@@ -15,11 +17,7 @@ const CLAIM_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
 const MARKETING_CAP_HOURS = 24;
 const activeSendingClaims = new Set();
 
-const allowlist = () =>
-  (process.env.PUSH_ALLOWLIST_CUSTOMER_IDS || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+const allowlist = () => config.notifications.allowlist;
 
 export const filterAllowed = (customerIds) => {
   const a = allowlist();
@@ -28,16 +26,16 @@ export const filterAllowed = (customerIds) => {
 
 function initFirebase() {
   if (!getApps().length) {
-    const b64 = process.env.FIREBASE_SERVICE_ACCOUNT_B64;
+    const b64 = config.notifications.serviceAccount;
     if (!b64) {
-      console.error("[firebase] NOT configured: FIREBASE_SERVICE_ACCOUNT_B64 is missing");
+      logger.warn("firebase.disabled", { reason: "credentials_missing" });
     } else {
       try {
         const json = Buffer.from(b64.trim(), "base64").toString("utf8");
         initializeApp({ credential: cert(JSON.parse(json)) });
-        console.log("[firebase] initialized");
+        logger.debug("firebase.initialized");
       } catch (e) {
-        console.error("[firebase] init failed:", e.message);
+        logger.error("firebase.init_failed", { error: e });
       }
     }
   }
@@ -46,8 +44,7 @@ function initFirebase() {
 initFirebase();
 
 const pushEnabled = () => getApps().length > 0;
-const pushStubEnabled = () =>
-  process.env.NODE_ENV !== "production" && process.env.ENABLE_PUSH_STUB === "true";
+const pushStubEnabled = () => config.notifications.pushStub;
 
 const isHttpsUrl = (u) => typeof u === "string" && /^https:\/\//i.test(u.trim());
 
@@ -56,7 +53,7 @@ export const pushImage = (url) => {
   if (typeof url !== "string") return "";
   const trimmed = url.trim();
   if (!trimmed || !/^https:\/\//i.test(trimmed)) return "";
-  const endpoint = (process.env.IMAGEKIT_URL_ENDPOINT || "").trim().replace(/\/+$/, "");
+  const endpoint = (config.imagekit.urlEndpoint || "").trim().replace(/\/+$/, "");
   if (endpoint && trimmed.startsWith(endpoint)) {
     return `${trimmed}${trimmed.includes("?") ? "&" : "?"}tr=w-800,h-400,fo-auto,q-70`;
   }
@@ -282,12 +279,12 @@ export async function sendPersonalBatch(items, { key, marketing = true, claimLea
   const allowedItems = items.filter((i) => allowedIds.has(String(i.customerId)));
   const skipped = items.length - allowedItems.length;
   if (skipped > 0) {
-    console.log("[allowlist] skipped", skipped, "customers in batch", key);
+    logger.debug("push.allowlist_batch_skipped", { count: skipped, campaign: key });
   }
   if (!allowedItems.length) return { targeted: 0, withDevice: 0, delivered: 0, failed: 0 };
   if (!pushEnabled()) {
     if (pushStubEnabled()) {
-      console.log("[push stub:batch]", key, allowedItems.length, "customers");
+      logger.debug("push.mock_batch", { campaign: key, count: allowedItems.length });
       return {
         targeted: allowedItems.length,
         withDevice: allowedItems.length,
@@ -366,7 +363,9 @@ export async function sendPersonalBatch(items, { key, marketing = true, claimLea
     }
   } catch (cleanupErr) {
     if (sendError) {
-      console.error("sendPersonalBatch cleanup error after send failure:", cleanupErr);
+      logger.error("operation.error", {
+        details: ["sendPersonalBatch cleanup error after send failure:", cleanupErr],
+      });
     } else {
       sendError = cleanupErr;
     }
@@ -384,7 +383,7 @@ export async function sendPersonalBatch(items, { key, marketing = true, claimLea
 async function sendToTopic(n) {
   if (!pushEnabled()) {
     if (pushStubEnabled()) {
-      console.log("[push stub:topic]", n.title, "|", n.body);
+      logger.debug("push.mock_topic");
       return { ok: true, stub: true };
     }
     throw new Error("Push notifications disabled: Firebase is not configured");
@@ -401,7 +400,7 @@ async function sendToTopic(n) {
 async function sendToCustomer(customerId, n) {
   const list = allowlist();
   if (list.length && !list.includes(String(customerId))) {
-    console.log("[allowlist] skipped", String(customerId));
+    logger.debug("push.allowlist_skipped");
     return;
   }
   const docs = await DeviceToken.find({ customer: customerId }).lean();
@@ -409,7 +408,7 @@ async function sendToCustomer(customerId, n) {
   if (!tokens.length) return;
   if (!pushEnabled()) {
     if (pushStubEnabled()) {
-      console.log("[push stub:customer]", String(customerId), n.title, "|", n.body);
+      logger.debug("push.mock_customer");
       return { ok: true, stub: true };
     }
     throw new Error("Push notifications disabled: Firebase is not configured");
@@ -781,15 +780,15 @@ export async function processScheduledNotifications(now = new Date()) {
 }
 
 function startNotificationScheduler() {
-  if (process.env.DISABLE_SCHEDULER === "true") {
-    console.log("[scheduler] disabled");
+  if (config.schedulerDisabled) {
+    logger.debug("scheduler.disabled");
     return;
   }
   cron.schedule("* * * * *", async () => {
     try {
       await processScheduledNotifications();
     } catch (e) {
-      console.error("notification scheduler error:", e.message);
+      logger.error("operation.error", { details: ["notification scheduler error:", e.message] });
     }
   });
 
@@ -801,7 +800,7 @@ function startNotificationScheduler() {
         if (h < 10 || h >= 20) return;
         await runCartReminders();
       } catch (e) {
-        console.error("cart reminder job error:", e.message);
+        logger.error("operation.error", { details: ["cart reminder job error:", e.message] });
       }
     },
     { timezone: "Asia/Kolkata" }

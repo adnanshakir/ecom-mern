@@ -1,3 +1,4 @@
+import { logger } from "../config/logger.js";
 import { jest } from "@jest/globals";
 import request from "supertest";
 import mongoose from "mongoose";
@@ -237,7 +238,7 @@ describe("Targeted push notifications", () => {
     });
     await DeviceToken.create({ customer: cust1Profile._id, token: "tok-c1" });
 
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
 
     const res = await request(app)
       .post("/api/admin/notifications")
@@ -260,7 +261,7 @@ describe("Targeted push notifications", () => {
       delivered: 1,
       failed: 0,
     });
-    expect(logSpy).toHaveBeenCalledWith("[push stub:batch]", "campaign", 1, "customers");
+    expect(logSpy).toHaveBeenCalledWith("push.mock_batch", { campaign: "campaign", count: 1 });
   });
 
   it("returns 400 when no customers in the audience have the app installed", async () => {
@@ -327,9 +328,9 @@ describe("Targeted push notifications", () => {
         { $set: { updatedAt: new Date(Date.now() - 2 * 3600 * 1000) } }
       );
 
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
     await runCartReminders();
-    expect(logSpy).toHaveBeenCalledWith("[push stub:batch]", "cart_reminder", 1, "customers");
+    expect(logSpy).toHaveBeenCalledWith("push.mock_batch", { campaign: "cart_reminder", count: 1 });
 
     // Disable template via PATCH and verify no send happens
     const tpl = await NotificationTemplate.findOne({ key: "cart_reminder" });
@@ -352,7 +353,7 @@ describe("Targeted push notifications", () => {
       products: [product._id],
     });
     const priceDropSpy = jest.spyOn(notificationTriggers, "notifyPriceDrop");
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
 
     // 3% drop -> should NOT notify
     const smallRes = await request(app)
@@ -365,7 +366,10 @@ describe("Targeted push notifications", () => {
       await Promise.all(priceDropSpy.mock.results.map((r) => r.value));
     }
     expect(priceDropSpy).not.toHaveBeenCalled();
-    expect(logSpy).not.toHaveBeenCalledWith("[push stub:batch]", "price_drop", 1, "customers");
+    expect(logSpy).not.toHaveBeenCalledWith("push.mock_batch", {
+      campaign: "price_drop",
+      count: 1,
+    });
 
     // >=5% drop via salePrice (1940 -> 1500) -> SHOULD notify
     const dropRes = await request(app)
@@ -378,7 +382,7 @@ describe("Targeted push notifications", () => {
     });
     await Promise.all(priceDropSpy.mock.results.map((r) => r.value));
     await waitFor(() => {
-      expect(logSpy).toHaveBeenCalledWith("[push stub:batch]", "price_drop", 1, "customers");
+      expect(logSpy).toHaveBeenCalledWith("push.mock_batch", { campaign: "price_drop", count: 1 });
     });
 
     // Disable restock & order_shipped templates -> should skip
@@ -414,7 +418,7 @@ describe("Targeted push notifications", () => {
     expect(res.body.notification.status).toBe("scheduled");
 
     const id = res.body.notification._id;
-    const log = jest.spyOn(console, "log").mockImplementation(() => {});
+    const log = jest.spyOn(logger, "debug").mockImplementation(() => {});
     await processScheduledNotifications();
     expect((await Notification.findById(id)).status).toBe("scheduled");
     await Notification.updateOne({ _id: id }, { scheduledAt: new Date(Date.now() - 1000) });
@@ -423,7 +427,7 @@ describe("Targeted push notifications", () => {
     const updated = await Notification.findById(id).lean();
     expect(updated.status).toBe("sent");
     expect(updated.stats.delivered).toBe(1);
-    expect(log.mock.calls.filter(([event]) => event === "[push stub:batch]")).toHaveLength(1);
+    expect(log.mock.calls.filter(([event]) => event === "push.mock_batch")).toHaveLength(1);
   });
 
   it("reserves notification and template access for administrators", async () => {
@@ -509,7 +513,7 @@ describe("Targeted push notifications", () => {
   });
 
   it("notifyPriceDropsBulk groups multiple drops per customer into 1 summary push, caps at 100, and skips when disabled", async () => {
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
 
     const prod2 = await Product.create({
       name: "Canvas Sneakers",
@@ -560,12 +564,15 @@ describe("Targeted push notifications", () => {
 
     // Disabled by default -> skips
     await notifyPriceDropsBulk(drops);
-    expect(logSpy).not.toHaveBeenCalledWith("[push stub:batch]", "price_drop", 2, "customers");
+    expect(logSpy).not.toHaveBeenCalledWith("push.mock_batch", {
+      campaign: "price_drop",
+      count: 2,
+    });
 
     // Enabled -> sends 1 summary push to cust1 (2 drops) + 1 single drop push to cust2 (1 drop)
     await NotificationTemplate.updateOne({ key: "price_drop" }, { enabled: true });
     await notifyPriceDropsBulk(drops);
-    expect(logSpy).toHaveBeenCalledWith("[push stub:batch]", "price_drop", 2, "customers");
+    expect(logSpy).toHaveBeenCalledWith("push.mock_batch", { campaign: "price_drop", count: 2 });
   });
 
   it("enforces PUSH_ALLOWLIST_CUSTOMER_IDS on personal pushes without affecting sendToTopic", async () => {
@@ -574,22 +581,16 @@ describe("Targeted push notifications", () => {
     await NotificationTemplate.updateOne({ key: "order_shipped" }, { enabled: true });
 
     process.env.PUSH_ALLOWLIST_CUSTOMER_IDS = String(cust1Profile._id);
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
 
     try {
       expect(filterAllowed([cust1Profile._id, cust2Profile._id])).toEqual([cust1Profile._id]);
 
       await sendTemplateToCustomer("order_shipped", cust2Profile._id, { orderNumber: "ORD-2" });
-      expect(logSpy).toHaveBeenCalledWith("[allowlist] skipped", String(cust2Profile._id));
+      expect(logSpy).toHaveBeenCalledWith("push.allowlist_skipped");
 
       await sendToCustomer(cust1Profile._id, { title: "Hi", body: "Allowed" });
-      expect(logSpy).toHaveBeenCalledWith(
-        "[push stub:customer]",
-        String(cust1Profile._id),
-        "Hi",
-        "|",
-        "Allowed"
-      );
+      expect(logSpy).toHaveBeenCalledWith("push.mock_customer");
 
       const batchStats = await sendPersonalBatch(
         [
@@ -599,16 +600,14 @@ describe("Targeted push notifications", () => {
         { key: "campaign" }
       );
       expect(batchStats).toEqual({ targeted: 1, withDevice: 1, delivered: 1, failed: 0 });
-      expect(logSpy).toHaveBeenCalledWith(
-        "[allowlist] skipped",
-        1,
-        "customers in batch",
-        "campaign"
-      );
+      expect(logSpy).toHaveBeenCalledWith("push.allowlist_batch_skipped", {
+        count: 1,
+        campaign: "campaign",
+      });
 
       const topicRes = await sendToTopic({ title: "Sale", body: "Live" });
       expect(topicRes).toEqual({ ok: true, stub: true });
-      expect(logSpy).toHaveBeenCalledWith("[push stub:topic]", "Sale", "|", "Live");
+      expect(logSpy).toHaveBeenCalledWith("push.mock_topic");
     } finally {
       delete process.env.PUSH_ALLOWLIST_CUSTOMER_IDS;
     }
@@ -616,10 +615,10 @@ describe("Targeted push notifications", () => {
 
   it("skips registering cron jobs when DISABLE_SCHEDULER is true", () => {
     process.env.DISABLE_SCHEDULER = "true";
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
     try {
       startNotificationScheduler();
-      expect(logSpy).toHaveBeenCalledWith("[scheduler] disabled");
+      expect(logSpy).toHaveBeenCalledWith("scheduler.disabled");
     } finally {
       delete process.env.DISABLE_SCHEDULER;
     }
@@ -688,7 +687,7 @@ describe("Targeted push notifications", () => {
     });
 
     const priceDropSpy = jest.spyOn(notificationTriggers, "notifyPriceDrop");
-    const logSpy = jest.spyOn(console, "log").mockImplementation(() => {});
+    const logSpy = jest.spyOn(logger, "debug").mockImplementation(() => {});
 
     // Drop variant (2000 -> 1500). Product min price stays 1000 (cheaperVariant), so only cust1 (cart with variant) should be notified.
     const dropRes = await request(app)
@@ -700,7 +699,7 @@ describe("Targeted push notifications", () => {
     await waitFor(() => expect(priceDropSpy).toHaveBeenCalledTimes(1));
     await Promise.all(priceDropSpy.mock.results.map((r) => r.value));
     await waitFor(() => {
-      expect(logSpy).toHaveBeenCalledWith("[push stub:batch]", "price_drop", 1, "customers");
+      expect(logSpy).toHaveBeenCalledWith("push.mock_batch", { campaign: "price_drop", count: 1 });
     });
   });
 

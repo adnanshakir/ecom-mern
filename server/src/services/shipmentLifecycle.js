@@ -1,3 +1,4 @@
+import { logger } from "../config/logger.js";
 import mongoose from "mongoose";
 import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
@@ -166,9 +167,7 @@ export async function synchronizeShipment(id, getUpdate) {
       const delivered = history.find(
         (event) => event.status === "delivered" && Number.isFinite(Date.parse(event.at))
       );
-      shipment.deliveredAt = delivered
-        ? new Date(delivered.at)
-        : (fields.lastSyncAt ?? new Date());
+      shipment.deliveredAt = delivered ? new Date(delivered.at) : (fields.lastSyncAt ?? new Date());
     }
     if (next === "cancelled") {
       shipment.cancelledAt ??= new Date();
@@ -239,7 +238,7 @@ export async function synchronizeShipment(id, getUpdate) {
           imageUrl,
         })
       )
-      .catch(console.error);
+      .catch((error) => logger.error("operation.failed", { error }));
   }
   return shipment;
 }

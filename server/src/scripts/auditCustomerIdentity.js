@@ -1,3 +1,4 @@
+import { runtimeEnv } from "../config/env.js";
 import mongoose from "mongoose";
 import { pathToFileURL } from "node:url";
 import { createHmac, randomBytes } from "node:crypto";
@@ -33,7 +34,9 @@ const validId = (id) =>
 async function authAliasIndex(db, inspectUser) {
   const aliases = new Map();
   const ambiguous = new Set();
-  const projection = inspectUser ? { id: 1, phoneNumber: 1, email: 1, emailVerified: 1 } : { id: 1 };
+  const projection = inspectUser
+    ? { id: 1, phoneNumber: 1, email: 1, emailVerified: 1 }
+    : { id: 1 };
   for await (const user of db.collection("customerUser").find({}, { projection })) {
     const id = String(user._id);
     const owner = {
@@ -57,7 +60,8 @@ export async function normalizeCustomerProfileKeys(db, client) {
   for await (const profile of collection.find({}, { projection: { authUserId: 1 } })) {
     const owner = validId(profile.authUserId) && aliases.get(String(profile.authUserId));
     if (!owner) continue;
-    if (matched.has(owner.key)) throw new Error("Resolve duplicate customer profiles before normalizing keys.");
+    if (matched.has(owner.key))
+      throw new Error("Resolve duplicate customer profiles before normalizing keys.");
     matched.set(owner.key, { profile, owner });
   }
 
@@ -65,27 +69,30 @@ export async function normalizeCustomerProfileKeys(db, client) {
   for (const { profile, owner } of matched.values()) {
     const raw = profile.authUserId;
     if (raw === owner.canonical) continue;
-    await client.withSession((session) => session.withTransaction(async () => {
-      const result = await collection.updateOne(
-        { _id: profile._id, authUserId: raw },
-        { $set: { authUserId: owner.canonical } },
-        { session }
-      );
-      if (!result.modifiedCount) throw new Error("A customer profile changed during normalization.");
-      const alias = String(raw);
-      if (alias !== owner.canonical) {
-        await db.collection("reviews").updateMany(
-          { customer: profile._id, customerAuthUserId: alias },
-          { $set: { customerAuthUserId: owner.canonical } },
+    await client.withSession((session) =>
+      session.withTransaction(async () => {
+        const result = await collection.updateOne(
+          { _id: profile._id, authUserId: raw },
+          { $set: { authUserId: owner.canonical } },
           { session }
         );
-        await db.collection("reviewimages").updateMany(
-          { owner: alias },
-          { $set: { owner: owner.canonical } },
-          { session }
-        );
-      }
-    }));
+        if (!result.modifiedCount)
+          throw new Error("A customer profile changed during normalization.");
+        const alias = String(raw);
+        if (alias !== owner.canonical) {
+          await db
+            .collection("reviews")
+            .updateMany(
+              { customer: profile._id, customerAuthUserId: alias },
+              { $set: { customerAuthUserId: owner.canonical } },
+              { session }
+            );
+          await db
+            .collection("reviewimages")
+            .updateMany({ owner: alias }, { $set: { owner: owner.canonical } }, { session });
+        }
+      })
+    );
     normalized++;
   }
   return { mode: "normalize-profile-keys", normalizedProfiles: normalized };
@@ -105,32 +112,39 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
   const duplicatePhones = new Set();
   const phoneFormats = { canonical: 0, compactLegacy: 0, other: 0, canonicalConflicts: 0 };
   const needsPhone = [];
-  const { aliases: users, ambiguous: ambiguousAuthIds } = await authAliasIndex(db, (user, ownerKey) => {
-    const canonical = normalizePhoneNumber(user.phoneNumber);
-    const compatible =
-      isCanonicalIndianPhoneNumber(canonical) &&
-      storedIndianPhoneVariants(canonical).includes(user.phoneNumber);
-    if (compatible) {
-      if (user.phoneNumber === canonical) phoneFormats.canonical++;
-      else phoneFormats.compactLegacy++;
-    } else {
-      const missingPhone = user.phoneNumber == null || user.phoneNumber === "";
-      if (user.phoneNumber != null) phoneFormats.other++;
-      const email = typeof user.email === "string" ? user.email.trim() : "";
-      const hasRealEmail =
-        /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/@customer\.local$/i.test(email);
-      needsPhone.push({
-        userId: String(user._id),
-        ownerKey,
-        phone: missingPhone ? "missing" : "unsupported",
-        email: hasRealEmail ? (user.emailVerified === true ? "verified" : "unverified") : "missing",
-      });
+  const { aliases: users, ambiguous: ambiguousAuthIds } = await authAliasIndex(
+    db,
+    (user, ownerKey) => {
+      const canonical = normalizePhoneNumber(user.phoneNumber);
+      const compatible =
+        isCanonicalIndianPhoneNumber(canonical) &&
+        storedIndianPhoneVariants(canonical).includes(user.phoneNumber);
+      if (compatible) {
+        if (user.phoneNumber === canonical) phoneFormats.canonical++;
+        else phoneFormats.compactLegacy++;
+      } else {
+        const missingPhone = user.phoneNumber == null || user.phoneNumber === "";
+        if (user.phoneNumber != null) phoneFormats.other++;
+        const email = typeof user.email === "string" ? user.email.trim() : "";
+        const hasRealEmail =
+          /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/@customer\.local$/i.test(email);
+        needsPhone.push({
+          userId: String(user._id),
+          ownerKey,
+          phone: missingPhone ? "missing" : "unsupported",
+          email: hasRealEmail
+            ? user.emailVerified === true
+              ? "verified"
+              : "unverified"
+            : "missing",
+        });
+      }
+      if (isCanonicalIndianPhoneNumber(canonical)) {
+        if (seenPhones.has(canonical)) duplicatePhones.add(canonical);
+        seenPhones.add(canonical);
+      }
     }
-    if (isCanonicalIndianPhoneNumber(canonical)) {
-      if (seenPhones.has(canonical)) duplicatePhones.add(canonical);
-      seenPhones.add(canonical);
-    }
-  });
+  );
   phoneFormats.canonicalConflicts = duplicatePhones.size;
 
   const profiles = new Map();
@@ -232,18 +246,21 @@ export async function auditCustomerIdentity(db, auditSalt = randomBytes(32)) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const mode = process.argv[2];
   if (process.argv.length !== 3 || !["--dry-run", "--normalize-profile-keys"].includes(mode)) {
-    console.error("Usage: node --env-file=.env src/scripts/auditCustomerIdentity.js --dry-run | --normalize-profile-keys");
+    console.error(
+      "Usage: node --env-file=.env src/scripts/auditCustomerIdentity.js --dry-run | --normalize-profile-keys"
+    );
     process.exitCode = 1;
   } else {
-    const uri = process.env.CUSTOMER_AUDIT_MONGO_URI || process.env.MONGO_URI;
+    const uri = runtimeEnv.CUSTOMER_AUDIT_MONGO_URI || runtimeEnv.MONGO_URI;
     let client;
     try {
       if (!uri) throw new Error("Missing database connection");
       client = new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 5000 });
       await client.connect();
-      const result = mode === "--dry-run"
-        ? await auditCustomerIdentity(client.db())
-        : await normalizeCustomerProfileKeys(client.db(), client);
+      const result =
+        mode === "--dry-run"
+          ? await auditCustomerIdentity(client.db())
+          : await normalizeCustomerProfileKeys(client.db(), client);
       console.log(JSON.stringify(result, null, 2));
     } catch (error) {
       console.error("Customer identity command failed", {
