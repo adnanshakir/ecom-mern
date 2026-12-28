@@ -9,7 +9,7 @@ pnpm test:auth --headed
 pnpm test:report
 ```
 
-The first local run may download MongoDB. The local runner launches Next and an Express listener on loopback, uses the existing mock SMS fixture and a disposable MongoDB replica set, then closes both. It checks invalid input, cooldown UI, wrong code, registration, return login, record counts, sessions, cart and wishlist navigation and logout. The cart check does not add items or check guest merging. HTML reports and failure recordings are local. CI retains local failures for three days.
+The first local run may download MongoDB. The local runner launches Next and an Express listener on loopback, uses the existing mock SMS fixture and a disposable MongoDB replica set, then closes both. It checks invalid input, cooldown UI, wrong code, registration, return login, record counts, sessions, cart and wishlist navigation and logout. The isolated scenarios also check OTP expiry, HTTP 429 and recovery, replaced and reused codes, guest cart and wishlist synchronization, protected resources after logout and isolation between two accounts. They seed guest storage directly and advance only fixture timestamps. Real delivery timing and clicking product buttons remain manual checks. HTML reports and failure recordings are local. CI retains local failures for three days.
 
 ## Deployed smoke
 
@@ -22,3 +22,11 @@ Run `pnpm test:auth:live` outside CI. Use an authorized test phone. Enter the nu
 ## Railway origins
 
 Only after the origin config tests pass, set the backend variable `FRONTEND_URL=https://www.fibio.in,https://fibio.in` and remove `TRUSTED_ORIGINS` in the same deployment if it contains no other origins. Keep `BETTER_AUTH_URL=https://www.fibio.in` for the same-origin proxy. The first frontend URL is canonical. Explicit legacy origins remain supported during migration.
+
+## Railway handoff
+
+- Using an authorized test account, check real SMS arrival and OTP autofill in Safari on iPhone. Close and reopen a regular browser, then confirm the account survives.
+- While signed out, use the product buttons to add two units to the cart and a product to the wishlist. Start checkout, sign in and check that checkout resumes with the right quantity. Stop before placing an order.
+- Check account separation on the deployed site after switching test numbers, especially the back button and cached pages.
+- Check admin sign-in and logout separately. Look for provider errors and unexpected private values in Railway logs without sharing credentials.
+- No real OTP stress tests, payment attempts or shipments are needed for this suite.
