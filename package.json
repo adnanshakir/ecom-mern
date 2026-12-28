@@ -10,7 +10,14 @@
     "format": "prettier . --write",
     "format:check": "prettier . --check",
     "db:storefront:audit": "pnpm --dir server run db:storefront:audit",
-    "db:storefront:reset": "pnpm --dir server run db:storefront:reset"
+    "db:storefront:reset": "pnpm --dir server run db:storefront:reset",
+    "test:e2e:setup": "pnpm --dir e2e install --frozen-lockfile && pnpm --dir e2e exec playwright install chromium",
+    "test:e2e": "pnpm --dir e2e exec playwright test",
+    "test:auth": "pnpm --dir e2e exec playwright test auth.spec.mjs",
+    "test:auth:live": "pnpm --dir e2e exec playwright test --project=railway --headed",
+    "test:report": "pnpm --dir e2e exec playwright show-report",
+    "test:shipping": "pnpm --dir client run test:shipping",
+    "test:checkout": "pnpm --dir server run test --testPathPatterns=\"checkout|razorpay|cartPricing\""
   },
   "devDependencies": {
     "husky": "^9.1.7",
