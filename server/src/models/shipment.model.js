@@ -43,6 +43,8 @@ const shipmentSchema = new mongoose.Schema(
     cancellationPending: Boolean,
     cancellationIntent: String,
     cancellationConflict: String,
+    cancellationRequestedAt: Date,
+    cancellationAcceptedAt: Date,
     mockFault: String,
     mockNdrFault: String,
     mockCancelOutcome: String,

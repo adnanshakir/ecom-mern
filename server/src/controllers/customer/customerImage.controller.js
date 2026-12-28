@@ -1,5 +1,6 @@
 import imagekit from "../../utils/imagekit.js";
 import ApiError from "../../utils/apiError.js";
+import { recordReviewUploads } from "../../services/reviewImages.js";
 import { randomUUID } from "node:crypto";
 
 function imageExtension(buffer) {
@@ -46,6 +47,16 @@ export const uploadCustomerImage = async (req, res, next) => {
       );
 
       throw new ApiError(502, "One or more image uploads failed");
+    }
+
+    try {
+      await recordReviewUploads(
+        req.customer.id,
+        fulfilled.map(({ value }) => value)
+      );
+    } catch (error) {
+      await Promise.allSettled(fulfilled.map(({ value }) => imagekit.deleteFile(value.fileId)));
+      throw error;
     }
 
     res.status(201).json({

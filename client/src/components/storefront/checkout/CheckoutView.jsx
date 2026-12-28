@@ -363,7 +363,9 @@ function Checkout() {
         name: "Fibio Wholesale",
         description: `${checkoutCount} item${checkoutCount === 1 ? "" : "s"}`,
         order_id: order.razorpayOrderId,
-        prefill: { name: selectedAddress?.fullName || user?.name || "" },
+        prefill: {
+          name: quote.shippingAddress?.fullName || selectedAddress?.fullName || user?.name || "",
+        },
         theme: { color: "#033936" },
         handler: async (payment) => {
           reconcilingRef.current = true;
@@ -515,7 +517,13 @@ function Checkout() {
       </div>
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="rounded-lg border bg-card p-6">
-          <SavedAddresses user={user} selectedId={selectedAddressId} checkout disabled={isPaying} />
+          <SavedAddresses
+            user={user}
+            selectedId={selectedAddressId}
+            quotedAddress={quote?.shippingAddress}
+            checkout
+            disabled={isPaying}
+          />
         </div>
 
         <div className="h-fit rounded-lg border bg-card p-6">

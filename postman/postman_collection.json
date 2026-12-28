@@ -2302,7 +2302,7 @@
               "host": ["{{baseUrl}}"],
               "path": ["api", "v1", "customers", "auth", "phone-number", "send-otp"]
             },
-            "description": "Sends a 6-digit OTP to an Indian phone number (`+91XXXXXXXXXX` or 10 digits starting with 6-9).\n\nIn development mode, check the server terminal for `[Local SMS verification code]` to read the OTP code (or use `MASTER_OTP_CODE` if `ALLOW_MASTER_OTP=true`).\n\n**Rate limit:** 10 requests per 15-minute window."
+            "description": "Sends a 6-digit OTP to an Indian phone number (`+91XXXXXXXXXX` or 10 digits starting with 6-9).\n\nIn development mode, set `LOG_DEVELOPMENT_OTP=true` (default: `false`) to see `[Local SMS verification code]` in the server terminal (or use `MASTER_OTP_CODE` if `ALLOW_MASTER_OTP=true`).\n\n**Rate limit:** 10 requests per 15-minute window."
           },
           "response": [
             {

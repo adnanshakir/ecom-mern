@@ -212,7 +212,8 @@ const computeMergedCartState = async (baseItems, incomingItems) => {
       const desired = existingItem.quantity + requestedQuantity;
       existingItem.quantity = Math.min(desired, Math.floor(variant.stock), 1_000_000);
     } else {
-      if (nextItems.length >= MAX_CART_MERGE_ITEMS) throw new ApiError(400, "Your cart is full");
+      if (nextItems.length >= MAX_CART_MERGE_ITEMS)
+        throw new ApiError(409, "Your cart is full", "CART_MERGE_CAPACITY");
       const clamped = Math.min(requestedQuantity, Math.floor(variant.stock));
       if (clamped > 0) {
         nextItems.push({ variant: item.variantId, quantity: clamped });

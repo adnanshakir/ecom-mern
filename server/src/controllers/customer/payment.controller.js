@@ -93,15 +93,18 @@ export const quoteCheckout = async (req, res, next) => {
     const address = req.body.addressId && checkoutAddress(req.customerProfile, req.body.addressId);
     res.json({
       success: true,
-      data: await getCheckoutQuote(
-        req.customerProfile._id,
-        req.body,
-        address && {
-          address,
-          method: req.body.paymentMethod || "prepaid",
-          includeEligibility: true,
-        }
-      ),
+      data: {
+        ...(await getCheckoutQuote(
+          req.customerProfile._id,
+          req.body,
+          address && {
+            address,
+            method: req.body.paymentMethod || "prepaid",
+            includeEligibility: true,
+          }
+        )),
+        ...(address && { shippingAddress: address }),
+      },
     });
   } catch (error) {
     next(error);
@@ -280,7 +283,7 @@ export const createPaymentOrder = async (req, res, next) => {
     if (quoteId && quoteId !== quote.pricing.quoteId) {
       throw new ApiError(
         409,
-        "Cart prices or availability changed. Review your updated checkout.",
+        "Prices, availability, or the delivery address changed. Review your updated checkout.",
         "QUOTE_CHANGED"
       );
     }

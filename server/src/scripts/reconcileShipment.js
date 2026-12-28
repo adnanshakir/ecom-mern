@@ -4,21 +4,36 @@ import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
 import { synchronizeShipment } from "../services/shipmentLifecycle.js";
 import { provider } from "../services/shippingQuotes.js";
+import { reconcileShipmentCancellation } from "../services/shipping.js";
 
 // Run after checking the current booking reference with iThink. This command never books a parcel.
-const [orderId, action, awb] = process.argv.slice(2);
+const [orderId, action, awb, requestedAt] = process.argv.slice(2);
 class ReconciliationError extends Error {}
 
 async function reconcile() {
   if (
     !mongoose.isObjectIdOrHexString(orderId) ||
-    !["--confirmed-absent", "--attach-awb"].includes(action) ||
-    (action === "--attach-awb" && !/^[a-z\d-]{1,80}$/i.test(awb || ""))
+    ![
+      "--confirmed-absent",
+      "--attach-awb",
+      "--confirm-cancel-not-submitted",
+      "--confirm-cancel-rejected",
+    ].includes(action) ||
+    (action !== "--confirmed-absent" && !/^[a-z\d-]{1,80}$/i.test(awb || "")) ||
+    (action === "--confirm-cancel-rejected" &&
+      !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(requestedAt || ""))
   )
     throw new ReconciliationError(
-      "Usage: node src/scripts/reconcileShipment.js ORDER_ID --confirmed-absent | --attach-awb AWB"
+      "Usage: node src/scripts/reconcileShipment.js ORDER_ID --confirmed-absent | --attach-awb AWB | --confirm-cancel-not-submitted AWB | --confirm-cancel-rejected AWB REQUESTED_AT"
     );
   await mongoose.connect(config.mongodbUri);
+  if (["--confirm-cancel-not-submitted", "--confirm-cancel-rejected"].includes(action)) {
+    await reconcileShipmentCancellation(orderId, awb, {
+      rejectedAt: action === "--confirm-cancel-rejected" ? requestedAt : null,
+    });
+    console.info("Cancellation claim cleared. Shipment cancellation can be requested again.");
+    return;
+  }
   const shipment = await Shipment.findOne({
     _id: orderId,
     mode: config.shipping.mode,
@@ -71,11 +86,14 @@ async function reconcile() {
   });
   console.info("Shipping reconciliation completed", { status: shipment.status });
 }
+
 try {
   await reconcile();
 } catch (error) {
   console.error(
-    error instanceof ReconciliationError ? error.message : "Shipping reconciliation failed"
+    error instanceof ReconciliationError || error?.statusCode === 409
+      ? error.message
+      : "Shipping reconciliation failed"
   );
   process.exitCode = 1;
 } finally {

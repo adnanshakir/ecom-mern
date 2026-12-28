@@ -199,7 +199,7 @@ describe("Customer Profile Single-Route API (/api/customers/profile)", () => {
       phoneNumber: "+919876543210",
     });
     expect(authUser.email).toMatch(/@customer\.local$/);
-    expect(authUser.name).toBe("+919876543210");
+    expect(authUser.name).toBe("Adnan Shakir");
   });
 
   it("rejects an existing session on customer routes after the profile is deactivated", async () => {

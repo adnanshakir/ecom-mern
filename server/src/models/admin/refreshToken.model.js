@@ -1,5 +1,7 @@
 import mongoose from "mongoose";
 
+export const REFRESH_GRACE_MS = 10_000;
+
 const refreshTokenSchema = new mongoose.Schema(
   {
     user: {
@@ -28,6 +30,7 @@ const refreshTokenSchema = new mongoose.Schema(
     revokedAt: {
       type: Date,
     },
+    rotationPending: Boolean,
     replacedBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "RefreshToken",

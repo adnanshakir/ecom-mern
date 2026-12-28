@@ -1,6 +1,6 @@
 import mongoose from "mongoose";
 import User from "../../models/admin/user.model.js";
-import RefreshToken from "../../models/admin/refreshToken.model.js";
+import RefreshToken, { REFRESH_GRACE_MS } from "../../models/admin/refreshToken.model.js";
 import {
   generateAccessToken,
   generateRefreshToken,
@@ -11,7 +11,6 @@ import ApiError from "../../utils/apiError.js";
 import { config } from "../../config/config.js";
 
 const ADMIN_COOKIE_NAME = "refreshToken";
-const REFRESH_GRACE_MS = 10_000; // only covers duplicate refreshes from the same browser (two tabs, StrictMode)
 const publicUser = ({ _id, name, email, role }) => ({ id: _id, name, email, role });
 
 const isNonEmptyString = (val) => typeof val === "string" && val.trim().length > 0;
@@ -42,7 +41,10 @@ const findLaterRevocation = (userId, tokenDoc, reasons) =>
 const restoreClaimedToken = (tokenId, candidateId) =>
   RefreshToken.updateOne(
     { _id: tokenId, revoked: true, revokedReason: "rotated", replacedBy: candidateId },
-    { $set: { revoked: false }, $unset: { revokedReason: "", revokedAt: "", replacedBy: "" } }
+    {
+      $set: { revoked: false },
+      $unset: { revokedReason: "", revokedAt: "", replacedBy: "", rotationPending: "" },
+    }
   ).catch(() => {});
 
 const getClearCookieOptions = () => {
@@ -168,10 +170,19 @@ export const logout = async (req, res, next) => {
         if (existing?.revokedReason === "rotated" && existing.revokedAt) {
           const replacedSince = await findLaterRevocation(existing.user, existing, ["replaced"]);
           if (!replacedSince && existing.replacedBy) {
+            let previousId = existing._id;
             let nextId = existing.replacedBy;
             const visited = new Set([existing._id.toString()]);
             while (nextId && !visited.has(nextId.toString())) {
               visited.add(nextId.toString());
+              // Prevent standalone rotation from publishing its successor during logout.
+              await RefreshToken.updateOne(
+                { _id: previousId, rotationPending: true, revokedReason: "rotated" },
+                {
+                  $set: { revokedReason: "logout", revokedAt: now },
+                  $unset: { rotationPending: "" },
+                }
+              );
               const successor = await RefreshToken.findOneAndUpdate(
                 { _id: nextId, user: existing.user, revoked: false },
                 { $set: { revoked: true, revokedReason: "logout", revokedAt: now } }
@@ -185,9 +196,8 @@ export const logout = async (req, res, next) => {
                 .select("revokedReason replacedBy")
                 .lean();
 
-              if (!nextDoc || nextDoc.revokedReason !== "rotated") {
-                break;
-              }
+              if (nextDoc?.revokedReason !== "rotated") break;
+              previousId = nextId;
               nextId = nextDoc.replacedBy;
             }
           }
@@ -293,6 +303,7 @@ export const refresh = async (req, res, next) => {
             revokedReason: "rotated",
             revokedAt: new Date(),
             replacedBy: candidateId,
+            rotationPending: true,
           },
         }
       );
@@ -318,6 +329,17 @@ export const refresh = async (req, res, next) => {
             token: hashToken(candidateRawToken),
             expiresAt: getRefreshTokenExpiryDate(),
           });
+          const finished = await RefreshToken.updateOne(
+            { _id: claimed._id, rotationPending: true, revokedReason: "rotated" },
+            { $unset: { rotationPending: "" } }
+          );
+          if (!finished.modifiedCount) {
+            await RefreshToken.updateOne(
+              { _id: candidateId, revoked: false },
+              { $set: { revoked: true, revokedReason: "logout", revokedAt: new Date() } }
+            );
+            return rejectSession(res, "SESSION_INVALID");
+          }
           user = foundUser;
           newRefreshToken = candidateRawToken;
         } catch (createErr) {

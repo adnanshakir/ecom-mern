@@ -8,7 +8,7 @@ import { useCustomerProfile } from "@/hooks/storefront/useCustomerProfile";
 import { DeliveryAddress } from "@/components/orders/OrderSections";
 import { AddressForm } from "./AddressForm";
 
-export function SavedAddresses({ user, selectedId, disabled, checkout = false }) {
+export function SavedAddresses({ user, selectedId, quotedAddress, disabled, checkout = false }) {
   const { update, selectAddress } = useCustomerProfile();
   const [editing, setEditing] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -86,7 +86,9 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false })
                     <span className="ml-2 text-xs font-normal text-muted-foreground">Primary</span>
                   )}
                 </p>
-                <DeliveryAddress address={address} />
+                <DeliveryAddress
+                  address={selectedId === address._id ? { ...address, ...quotedAddress } : address}
+                />
               </div>
             </div>
             <div className="mt-2 flex flex-wrap gap-2">

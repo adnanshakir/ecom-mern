@@ -10,12 +10,15 @@ import {
   updateGuestCart,
   loadGuestCart,
   refreshCustomerCart,
+  fetchCart,
   selectCartCount,
 } from "@/redux/slices/cartSlice";
 
 export function useCart() {
   const dispatch = useDispatch();
-  const { items, pricing, status, error, requests } = useSelector((state) => state.cart);
+  const { items, pricing, status, error, requests, mergeBlocked } = useSelector(
+    (state) => state.cart
+  );
   const count = useSelector(selectCartCount);
   const isAuthenticated = useSelector((state) => state.customerAuth.status === "authenticated");
 
@@ -46,7 +49,8 @@ export function useCart() {
   const clear = () => mutate(isAuthenticated ? clearCart() : updateGuestCart({ type: "clear" }));
   const refresh = () => dispatch(isAuthenticated ? refreshCustomerCart() : loadGuestCart());
   const isPending = (variantId) =>
-    status === "loading" || Object.values(requests).includes(variantId);
+    status === "loading" ||
+    Object.values(requests).some((request) => request.variantId === variantId);
 
   return {
     items,
@@ -55,6 +59,8 @@ export function useCart() {
     status,
     error,
     refresh,
+    mergeBlocked,
+    retryGuestMerge: () => dispatch(fetchCart()),
     addItem,
     updateItem,
     removeItem,
