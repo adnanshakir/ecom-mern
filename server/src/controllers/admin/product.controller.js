@@ -192,10 +192,6 @@ export const updateProduct = async (req, res, next) => {
       if (!brandExists) throw new ApiError(400, "Brand not found");
     }
 
-    if (updates.name) {
-      updates.slug = await generateUniqueSlug(Product, updates.name);
-    }
-
     const product = await Product.findByIdAndUpdate(req.params.id, updates, {
       returnDocument: "after",
       runValidators: true,

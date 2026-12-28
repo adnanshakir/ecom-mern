@@ -182,7 +182,7 @@ The frontend separates static SEO content from interactive client views:
 
 - **Server Components** (`product/[slug]/page.js`, category pages): Fetch data on the server during request time, generating complete HTML for search engines and ensuring zero client-side fetching delay on entry.
 - **Client Components** (`ProductCatalogFilterView.jsx`, `ProductInteractiveSection.jsx`): Manage interactive UI states (price sliders, active category selection, variant selection, cart additions).
-- **SEO Automation**: `robots.js` generates a `robots.txt` at runtime disallowing `/admin`, `/cart`, `/account`, `/orders`, `/wishlist`, etc. `sitemap.js` generates a `sitemap.xml` from the live product & category catalog.
+- **SEO** uses canonical route metadata, indexing directives and a catalog sitemap with failure recovery. See [SEO.md](../SEO.md) for configuration and deployment checks.
 
 ---
 

@@ -64,6 +64,7 @@ export async function createCustomerAuth({ smsFetch } = {}) {
 
   const baseURL = config.betterAuth.url;
   const allowedOrigins = config.betterAuth.trustedOrigins;
+  const cookieAttributes = config.betterAuth.cookieAttributes;
   const smsConfig = config.sms;
   if (config.isTest && smsConfig.provider === "msg91" && !smsFetch) {
     throw new Error("MSG91 tests must supply a stubbed SMS transport");
@@ -144,12 +145,9 @@ export async function createCustomerAuth({ smsFetch } = {}) {
       modelName: "customerVerification",
     },
     advanced: {
-      useSecureCookies: config.isProduction,
+      useSecureCookies: cookieAttributes.secure,
       ipAddress: { ipAddressHeaders: ["x-storefront-client-ip"] },
-      defaultCookieAttributes: {
-        sameSite: config.isProduction ? "none" : "lax",
-        secure: config.isProduction,
-      },
+      defaultCookieAttributes: cookieAttributes,
     },
     hooks: {
       before: async (ctx) => {

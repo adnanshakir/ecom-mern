@@ -75,8 +75,8 @@ export const getPublicProducts = async (req, res, next) => {
     if (sort && !["newest", "featured"].includes(sort)) {
       throw new ApiError(400, "Invalid sort option. Supported options: newest, featured");
     }
-    let sortOption = { createdAt: -1 }; // default: newest
-    if (sort === "featured") sortOption = { featured: -1, createdAt: -1 };
+    let sortOption = { createdAt: -1, _id: -1 }; // default: newest
+    if (sort === "featured") sortOption = { featured: -1, createdAt: -1, _id: -1 };
     // "newest" is already the default above
 
     const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 20, 1), 100);
@@ -121,9 +121,9 @@ export const getPublicProducts = async (req, res, next) => {
         name: obj.name,
         slug: obj.slug,
         description: obj.description,
-        images: (obj.images || []).map((img) => ({ url: img.url })),
+        images: (obj.images || []).map(({ url, altText }) => ({ url, altText })),
         brand: obj.brand ? { name: obj.brand.name } : null,
-        category: obj.category ? { name: obj.category.name } : null,
+        category: obj.category ? { _id: obj.category._id, name: obj.category.name } : null,
         featured: obj.featured,
         variants: variantMap[obj._id.toString()] || [],
       };
@@ -149,7 +149,7 @@ export const getPublicProductBySlug = async (req, res, next) => {
   try {
     const product = await Product.findOne({ slug: req.params.slug })
       .populate("brand", "name")
-      .populate("category", "_id name");
+      .populate("category", "_id name slug isActive");
 
     // 404 for missing or non-active products (don't leak draft/archived)
     if (!product || product.status !== "active") {
@@ -183,15 +183,50 @@ export const getPublicProductBySlug = async (req, res, next) => {
       description: obj.description,
       keyFeatures: obj.keyFeatures || "",
       productDimensions: obj.productDimensions || "",
-      images: (obj.images || []).map((img) => ({ url: img.url })),
+      images: (obj.images || []).map(({ url, altText }) => ({ url, altText })),
       brand: obj.brand ? { name: obj.brand.name } : null,
-      category: obj.category ? { _id: obj.category._id, name: obj.category.name } : null,
+      category: obj.category
+        ? {
+            _id: obj.category._id,
+            name: obj.category.name,
+            slug: obj.category.slug,
+            isActive: obj.category.isActive,
+          }
+        : null,
+      seo: { metaTitle: obj.seo?.metaTitle, metaDescription: obj.seo?.metaDescription },
       featured: obj.featured,
       optionTypes: obj.optionTypes,
       variants: trimmedVariants,
     };
 
     res.status(200).json({ success: true, data });
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Small, cursor-ordered batches of public product URLs for sitemap generation.
+export const getPublicSitemapProducts = async (req, res, next) => {
+  try {
+    const { after } = req.query;
+    if (
+      after !== undefined &&
+      (typeof after !== "string" || !mongoose.isObjectIdOrHexString(after))
+    ) {
+      throw new ApiError(400, "Invalid sitemap cursor");
+    }
+    const limit = 1000;
+    const rows = await Product.find({ status: "active", ...(after && { _id: { $gt: after } }) })
+      .select("slug updatedAt")
+      .sort({ _id: 1 })
+      .limit(limit + 1)
+      .lean();
+    const batch = rows.slice(0, limit);
+    res.json({
+      success: true,
+      data: batch.map(({ slug, updatedAt }) => ({ slug, updatedAt })),
+      nextCursor: rows.length > limit ? String(batch.at(-1)._id) : null,
+    });
   } catch (err) {
     next(err);
   }
@@ -215,6 +250,7 @@ export const getPublicCategories = async (req, res, next) => {
         name: cat.name,
         slug: cat.slug,
         description: cat.description || "",
+        updatedAt: cat.updatedAt,
         image: {
           url: cat.image?.url || "",
         },

@@ -1,16 +1,11 @@
-import { getSiteUrl } from "@/lib/seo";
+import { canIndex, siteOrigin } from "@/lib/siteConfig.mjs";
 
 export default function robots() {
-  const siteUrl = getSiteUrl();
-
+  if (process.env.NODE_ENV === "development") {
+    return { rules: { userAgent: "*", disallow: "/" } };
+  }
   return {
-    rules: [
-      {
-        userAgent: "*",
-        allow: "/",
-        disallow: ["/cart", "/checkout", "/account", "/admin", "/login", "/profile", "/wishlist"],
-      },
-    ],
-    sitemap: `${siteUrl}/sitemap.xml`,
+    rules: { userAgent: "*", allow: "/", disallow: "/api/" },
+    ...(canIndex && { sitemap: `${siteOrigin}/sitemap.xml` }),
   };
 }

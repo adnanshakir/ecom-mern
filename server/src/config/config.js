@@ -1,7 +1,7 @@
 ﻿import { shippingConfig } from "./shipping.js";
 import dotenv from "dotenv";
-import { loadSmsConfig } from "../services/sms/sms.config.js";
 import { fileURLToPath } from "node:url";
+import { loadSmsConfig } from "../services/sms/sms.config.js";
 
 // Development loads server/.env. Tests inject isolated values and production uses deployment secrets.
 if (!["test", "production"].includes(process.env.NODE_ENV)) {
@@ -104,6 +104,14 @@ export function loadConfig(env = process.env) {
       secret: required("BETTER_AUTH_SECRET"),
       get trustedOrigins() {
         return allowedOrigins();
+      },
+      get cookieAttributes() {
+        return {
+          sameSite: production() ? "lax" : "none",
+          secure: true,
+          httpOnly: true,
+          path: "/",
+        };
       },
     },
     jwtSecret: {

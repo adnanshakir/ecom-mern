@@ -9,7 +9,7 @@ import { ProductCard } from "@/components/storefront/products/ProductCard";
 import { ProductCardSkeleton } from "@/components/storefront/products/ProductCardSkeleton";
 import { Button } from "@/components/ui/button";
 
-export function PopularProductsSection() {
+export function PopularProductsSection({ initialCategories, initialProducts }) {
   const [selectedCategory, setSelectedCategory] = useState(null);
   const pillsRef = useRef(null);
 
@@ -17,12 +17,15 @@ export function PopularProductsSection() {
   const [showPillsLeftMask, setShowPillsLeftMask] = useState(false);
   const [showPillsRightMask, setShowPillsRightMask] = useState(true);
 
-  const { categories } = usePublicCategories();
+  const { categories } = usePublicCategories(undefined, initialCategories);
 
-  const { products, loading, error } = usePublicProducts({
-    category: selectedCategory,
-    limit: 12,
-  });
+  const { products, loading, error } = usePublicProducts(
+    {
+      category: selectedCategory,
+      limit: 12,
+    },
+    selectedCategory ? null : initialProducts
+  );
 
   const topCategories = (categories || []).filter((cat) => !cat.parent);
 
@@ -60,7 +63,12 @@ export function PopularProductsSection() {
           </p>
         </div>
 
-        <Button variant="outline" size="sm" asChild className="self-start rounded-full border-[#033936] text-[#033936] hover:bg-[#033936] hover:text-white sm:self-auto">
+        <Button
+          variant="outline"
+          size="sm"
+          asChild
+          className="self-start rounded-full border-[#033936] text-[#033936] hover:bg-[#033936] hover:text-white sm:self-auto"
+        >
           <Link href="/category/all" className="flex items-center gap-1">
             <span>View All Products</span>
             <ChevronRight className="size-4" />

@@ -5,6 +5,7 @@ import {
   getPublicCategories,
   getPublicSearchSuggestions,
   getPublicBanners,
+  getPublicSitemapProducts,
 } from "../../controllers/customer/public.controller.js";
 import {
   getProductReviews,
@@ -20,6 +21,7 @@ router.get("/search/suggestions", getPublicSearchSuggestions);
 router.get("/products", getPublicProducts);
 router.get("/products/:slug", getPublicProductBySlug);
 router.get("/categories", getPublicCategories);
+router.get("/sitemap/products", getPublicSitemapProducts);
 router.get("/banners", getPublicBanners);
 
 // Product reviews (public — no auth needed)

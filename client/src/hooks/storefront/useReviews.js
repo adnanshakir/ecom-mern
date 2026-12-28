@@ -17,20 +17,24 @@ import {
  * @param {string} productId
  * @param {boolean} isAuthenticated — whether the customer is logged in
  */
-export function useReviews(productId, isAuthenticated = false) {
-  const [reviews, setReviews] = useState([]);
-  const [summary, setSummary] = useState({
-    averageRating: 0,
-    totalReviews: 0,
-    distribution: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
-  });
+export function useReviews(productId, isAuthenticated = false, initialData = null) {
+  const [reviews, setReviews] = useState(initialData?.reviews || []);
+  const [summary, setSummary] = useState(
+    initialData?.summary || {
+      averageRating: 0,
+      totalReviews: 0,
+      distribution: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
+    }
+  );
   const [myReview, setMyReview] = useState(null); // the current customer's review (or null)
-  const [loading, setLoading] = useState(Boolean(productId));
+  const [loading, setLoading] = useState(Boolean(productId && !initialData));
   const [myReviewLoading, setMyReviewLoading] = useState(Boolean(productId && isAuthenticated));
   const [error, setError] = useState(null);
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState("most_recent");
-  const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 0 });
+  const [pagination, setPagination] = useState(
+    initialData?.pagination || { total: 0, page: 1, pages: 0 }
+  );
   const [submitting, setSubmitting] = useState(false);
 
   const limit = 10;
@@ -53,7 +57,7 @@ export function useReviews(productId, isAuthenticated = false) {
         setError(err.response?.data?.message || "Failed to load reviews");
       }
     },
-    [productId]
+    [productId, limit]
   );
 
   // ─── Fetch summary ─────────────────────────────────────────────────
@@ -86,14 +90,11 @@ export function useReviews(productId, isAuthenticated = false) {
   // ─── Load public reviews and summary when productId changes ─────────
 
   useEffect(() => {
-    if (!productId) return;
+    if (!productId || initialData) return;
 
     let cancelled = false;
 
     const loadPublic = async () => {
-      setLoading(true);
-      setPage(1);
-      setSort("most_recent");
       await Promise.allSettled([fetchReviews(1, "most_recent"), fetchSummary()]);
       if (!cancelled) setLoading(false);
     };
@@ -102,7 +103,7 @@ export function useReviews(productId, isAuthenticated = false) {
     return () => {
       cancelled = true;
     };
-  }, [productId, fetchReviews, fetchSummary]);
+  }, [productId, initialData, fetchReviews, fetchSummary]);
 
   // ─── Load customer's own review independently of public loading state ──
 
@@ -170,8 +171,7 @@ export function useReviews(productId, isAuthenticated = false) {
         await refetchAll();
         return { success: true };
       } catch (err) {
-        const message =
-          err.response?.data?.message || "Failed to submit review";
+        const message = err.response?.data?.message || "Failed to submit review";
         return { success: false, error: message };
       } finally {
         setSubmitting(false);
@@ -188,8 +188,7 @@ export function useReviews(productId, isAuthenticated = false) {
         await refetchAll();
         return { success: true };
       } catch (err) {
-        const message =
-          err.response?.data?.message || "Failed to update review";
+        const message = err.response?.data?.message || "Failed to update review";
         return { success: false, error: message };
       } finally {
         setSubmitting(false);
@@ -206,8 +205,7 @@ export function useReviews(productId, isAuthenticated = false) {
         await refetchAll();
         return { success: true };
       } catch (err) {
-        const message =
-          err.response?.data?.message || "Failed to delete review";
+        const message = err.response?.data?.message || "Failed to delete review";
         return { success: false, error: message };
       } finally {
         setSubmitting(false);

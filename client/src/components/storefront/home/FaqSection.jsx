@@ -45,7 +45,7 @@ export function FaqSection() {
   };
 
   return (
-    <section className="py-8 border-t border-border/50">
+    <section id="faq" className="py-8 border-t border-border/50">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
         {/* Left Column: Huge Light Heading & Caption */}
         <div className="lg:col-span-5 flex flex-col justify-between space-y-6 lg:sticky lg:top-24">
@@ -58,7 +58,8 @@ export function FaqSection() {
               questions.
             </h2>
             <p className="text-sm text-muted-foreground font-medium max-w-sm pt-2">
-              Transparent answers about factory-direct pricing, pan-India delivery, COD options, and returns.
+              Transparent answers about factory-direct pricing, pan-India delivery, COD options, and
+              returns.
             </p>
           </div>
 
@@ -88,7 +89,9 @@ export function FaqSection() {
                     className="w-full flex items-center justify-between p-4 sm:p-5 text-left gap-4 cursor-pointer select-none"
                     aria-expanded={isOpen}
                   >
-                    <h3 className="text-base sm:text-lg font-bold text-foreground leading-snug">{faq.question}</h3>
+                    <h3 className="text-base sm:text-lg font-bold text-foreground leading-snug">
+                      {faq.question}
+                    </h3>
                     <div
                       className={`flex size-8 shrink-0 items-center justify-center rounded-full bg-muted/70 transition-transform duration-200 ${
                         isOpen

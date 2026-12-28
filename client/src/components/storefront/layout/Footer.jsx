@@ -4,25 +4,22 @@ const FOOTER_SECTIONS = [
   {
     title: "Shop",
     links: [
-      { label: "All Products", href: "/products" },
+      { label: "All Products", href: "/category/all" },
       { label: "Categories", href: "/category" },
-      { label: "Deals", href: "/deals" },
     ],
   },
   {
     title: "Support",
     links: [
       { label: "Contact Us", href: "/contact-us" },
-      { label: "Track Your Order", href: "/track-order" },
-      { label: "Returns & Refunds", href: "/returns" },
-      { label: "FAQ", href: "/faq" },
+      { label: "Track Your Order", href: "/account/orders" },
+      { label: "FAQ", href: "/#faq" },
     ],
   },
   {
     title: "Company",
     links: [
       { label: "About Us", href: "/about" },
-      { label: "Privacy Policy", href: "/privacy" },
       { label: "Delete account", href: "/account/delete" },
     ],
   },
@@ -44,7 +41,10 @@ export function Footer() {
             <ul className="mt-3 grid gap-2">
               {section.links.map((link) => (
                 <li key={link.href}>
-                  <Link href={link.href} className="text-sm text-muted-foreground hover:text-foreground">
+                  <Link
+                    href={link.href}
+                    className="text-sm text-muted-foreground hover:text-foreground"
+                  >
                     {link.label}
                   </Link>
                 </li>

@@ -1,20 +1,16 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
+import { SlidersHorizontal, ChevronDown, X, PackageX, RotateCcw, Check } from "lucide-react";
+import { buildChildrenMap } from "@/lib/categoryTree";
 import {
-  SlidersHorizontal,
-  ChevronDown,
-  X,
-  Loader2,
-  PackageX,
-  RotateCcw,
-  Check,
-} from "lucide-react";
-import { usePublicProducts } from "@/hooks/storefront/usePublicProducts";
-import { usePublicCategories } from "@/hooks/storefront/usePublicCategories";
-import { buildChildrenMap, flattenCategories } from "@/lib/categoryTree";
+  catalogPageSize,
+  categoryPath,
+  maxCatalogPage,
+  readPriceFilter,
+} from "@/lib/storefrontQuery";
 import { ProductCard } from "@/components/storefront/products/ProductCard";
 import { Breadcrumbs } from "@/components/storefront/layout/Breadcrumbs";
 import { Button } from "@/components/ui/button";
@@ -35,51 +31,35 @@ import {
 } from "@/components/ui/dialog";
 
 export function ProductCatalogFilterView({
-  initialCategory = null,
-  initialSearch = "",
-  titleOverride = null,
-  breadcrumbs = [],
+  path,
+  category,
+  categories,
+  listing,
+  query,
+  search = "",
+  breadcrumbs,
 }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const { categories } = usePublicCategories();
+  const { page, minPrice, maxPrice, sort } = query;
+  const { data: products, pagination } = listing;
+  const [tempMinPrice, setTempMinPrice] = useState(minPrice);
+  const [tempMaxPrice, setTempMaxPrice] = useState(maxPrice);
 
-  const urlMinPrice = searchParams?.get("minPrice") || "";
-  const urlMaxPrice = searchParams?.get("maxPrice") || "";
+  function filterUrl(destination, filters = query, targetPage = 1) {
+    const params = new URLSearchParams();
+    if (destination === "/search" && search) params.set("q", search);
+    if (filters.minPrice) params.set("minPrice", filters.minPrice);
+    if (filters.maxPrice) params.set("maxPrice", filters.maxPrice);
+    if (filters.sort === "featured") params.set("sort", "featured");
+    if (targetPage > 1) params.set("page", String(targetPage));
+    return params.size ? `${destination}?${params}` : destination;
+  }
 
-  // Filters State
-  const [selectedCategory, setSelectedCategory] = useState(initialCategory);
-  const [sort, setSort] = useState("newest");
-
-  // Confirmed Filter State (used for API calls)
-  const [minPrice, setMinPrice] = useState(urlMinPrice);
-  const [maxPrice, setMaxPrice] = useState(urlMaxPrice);
-
-  // Temporary Input State for Price Filter (Only submitted on "Apply" click)
-  const [tempMinPrice, setTempMinPrice] = useState(urlMinPrice);
-  const [tempMaxPrice, setTempMaxPrice] = useState(urlMaxPrice);
-
-  useEffect(() => {
-    const qpMin = searchParams?.get("minPrice") || "";
-    const qpMax = searchParams?.get("maxPrice") || "";
-    setMinPrice(qpMin);
-    setMaxPrice(qpMax);
-    setTempMinPrice(qpMin);
-    setTempMaxPrice(qpMax);
-  }, [searchParams]);
-
-  const updateUrlWithFilters = (newMin, newMax) => {
-    const params = new URLSearchParams(searchParams ? searchParams.toString() : "");
-    if (newMin) params.set("minPrice", newMin);
-    else params.delete("minPrice");
-
-    if (newMax) params.set("maxPrice", newMax);
-    else params.delete("maxPrice");
-
-    const queryString = params.toString();
-    const basePath = typeof window !== "undefined" ? window.location.pathname : "/category/all";
-    router.push(queryString ? `${basePath}?${queryString}` : basePath);
-  };
+  function updatePrice(min, max) {
+    router.push(
+      filterUrl(path, { ...query, minPrice: readPriceFilter(min), maxPrice: readPriceFilter(max) })
+    );
+  }
 
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
@@ -88,67 +68,11 @@ export function ProductCatalogFilterView({
   const [priceSectionOpen, setPriceSectionOpen] = useState(true);
   const [expandedParents, setExpandedParents] = useState({});
 
-  // Pagination & Cumulative Product Storage
-  const [allProducts, setAllProducts] = useState([]);
-  const [page, setPage] = useState(1);
-  const LIMIT = 50; // Batch size of 50 products
-
-  // Sentinel ref for automatic infinite scroll
-  const loadMoreRef = useRef(null);
-
-  // Fetch filtered products
-  const { products, pagination, loading, error } = usePublicProducts({
-    category: selectedCategory,
-    search: initialSearch,
-    sort,
-    minPrice,
-    maxPrice,
-    page,
-    limit: LIMIT,
-  });
-
-  // Whenever filter parameters change, reset page and clear cumulative list
-  useEffect(() => {
-    setPage(1);
-    setAllProducts([]);
-  }, [selectedCategory, initialSearch, sort, minPrice, maxPrice]);
-
-  // Append incoming products to allProducts when fetched
-  useEffect(() => {
-    if (products && products.length > 0) {
-      setAllProducts((prev) => {
-        if (page === 1) return products;
-        // Avoid duplicate items when paginating
-        const existingIds = new Set(prev.map((p) => p._id));
-        const newItems = products.filter((p) => !existingIds.has(p._id));
-        return [...prev, ...newItems];
-      });
-    } else if (page === 1 && !loading) {
-      setAllProducts([]);
-    }
-  }, [products, page, loading]);
-
-  const totalCount = pagination.total || allProducts.length;
-  const progressPercent = totalCount > 0 ? Math.min(100, Math.round((allProducts.length / totalCount) * 100)) : 0;
-
-  // Automatic infinite scroll when user scrolls near the end
-  useEffect(() => {
-    const target = loadMoreRef.current;
-    if (!target) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const first = entries[0];
-        if (first.isIntersecting && !loading && allProducts.length < totalCount) {
-          setPage((prev) => prev + 1);
-        }
-      },
-      { threshold: 0.1, rootMargin: "250px" }
-    );
-
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [loading, allProducts.length, totalCount]);
+  const totalCount = pagination.total;
+  const firstItem = (page - 1) * catalogPageSize + 1;
+  const lastItem = firstItem + products.length - 1;
+  const progressPercent = totalCount ? Math.min(100, Math.round((lastItem / totalCount) * 100)) : 0;
+  const hasNextPage = page < Math.min(pagination.pages, maxCatalogPage);
 
   const toggleParent = (catId) => {
     setExpandedParents((prev) => ({
@@ -157,48 +81,10 @@ export function ProductCatalogFilterView({
     }));
   };
 
-  const handleCategorySelect = (slugOrId) => {
-    setSelectedCategory(slugOrId);
-    const params = new URLSearchParams(searchParams ? searchParams.toString() : "");
-    const queryString = params.toString();
-    const basePath = !slugOrId ? "/category/all" : `/category/${slugOrId}`;
-    router.push(queryString ? `${basePath}?${queryString}` : basePath);
-  };
-
-  // Submit price filter on button click
-  const handleApplyPriceFilter = () => {
-    setMinPrice(tempMinPrice);
-    setMaxPrice(tempMaxPrice);
-    updateUrlWithFilters(tempMinPrice, tempMaxPrice);
-  };
-
-  const handleQuickPricePreset = (min, max) => {
-    setTempMinPrice(min);
-    setTempMaxPrice(max);
-    setMinPrice(min);
-    setMaxPrice(max);
-    updateUrlWithFilters(min, max);
-  };
-
-  const handleResetFilters = () => {
-    setSelectedCategory(null);
-    setTempMinPrice("");
-    setTempMaxPrice("");
-    setMinPrice("");
-    setMaxPrice("");
-    setSort("newest");
-    router.push("/category/all");
-  };
-
-  const flatCategoryList = flattenCategories(categories || []);
-  const childrenMap = buildChildrenMap(categories || []);
-  const topCategories = (categories || []).filter((c) => !c.parent);
-
-  const currentCategoryObj = flatCategoryList.find(
-    (c) => c.slug === selectedCategory || c._id === selectedCategory
-  );
-
-  const hasActiveFilters = !!selectedCategory || !!minPrice || !!maxPrice || sort !== "newest";
+  const handleResetFilters = () => router.push("/category/all");
+  const childrenMap = buildChildrenMap(categories);
+  const topCategories = childrenMap.get(null) || [];
+  const hasActiveFilters = Boolean(category || minPrice || maxPrice || sort !== "newest");
 
   // Sidebar Filter Content helper (Render function to preserve input focus)
   const renderFilterSidebar = () => (
@@ -236,18 +122,18 @@ export function ProductCatalogFilterView({
 
         {categoriesSectionOpen && (
           <div className="space-y-1 pt-1">
-            <button
-              type="button"
-              onClick={() => handleCategorySelect(null)}
+            <Link
+              href={filterUrl(categoryPath())}
+              prefetch={false}
               className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left font-medium transition-colors ${
-                !selectedCategory
+                !category
                   ? "bg-[#033936] text-white"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground"
               }`}
             >
               <span>All Categories</span>
-              {!selectedCategory && <Check className="size-3.5" />}
-            </button>
+              {!category && <Check className="size-3.5" />}
+            </Link>
 
             {(() => {
               const renderCategoryNode = (cat, depth = 0, visited = new Set()) => {
@@ -256,16 +142,15 @@ export function ProductCatalogFilterView({
                 nextVisited.add(cat._id);
 
                 const subcats = childrenMap.get(cat._id) || [];
-                const isSelected =
-                  selectedCategory === cat.slug || selectedCategory === cat._id;
+                const isSelected = category?._id === cat._id;
                 const isExpanded = expandedParents[cat._id] !== false;
 
                 return (
                   <div key={cat._id} className="space-y-0.5">
                     <div className="flex items-center justify-between gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleCategorySelect(cat.slug || cat._id)}
+                      <Link
+                        href={filterUrl(categoryPath(cat))}
+                        prefetch={false}
                         className={`flex flex-1 items-center justify-between rounded-md px-2.5 text-left transition-colors ${
                           depth === 0 ? "py-1.5 font-medium" : "py-1 text-xs"
                         } ${
@@ -274,15 +159,15 @@ export function ProductCatalogFilterView({
                               ? "bg-[#033936] text-white"
                               : "font-bold text-[#033936] bg-[#033936]/10"
                             : depth === 0
-                            ? "text-muted-foreground hover:bg-accent hover:text-foreground"
-                            : "text-muted-foreground hover:text-foreground"
+                              ? "text-muted-foreground hover:bg-accent hover:text-foreground"
+                              : "text-muted-foreground hover:text-foreground"
                         }`}
                       >
                         <span className="truncate">{cat.name}</span>
                         {subcats.length > 0 && (
                           <span className="text-[10px] opacity-75">({subcats.length})</span>
                         )}
-                      </button>
+                      </Link>
 
                       {subcats.length > 0 && (
                         <button
@@ -381,7 +266,7 @@ export function ProductCatalogFilterView({
             <Button
               type="button"
               size="sm"
-              onClick={handleApplyPriceFilter}
+              onClick={() => updatePrice(tempMinPrice, tempMaxPrice)}
               className="w-full bg-[#033936] text-white hover:bg-[#022826] text-xs h-8 rounded-md font-semibold"
             >
               Apply Filter
@@ -391,28 +276,28 @@ export function ProductCatalogFilterView({
             <div className="grid grid-cols-2 gap-1.5 pt-1">
               <button
                 type="button"
-                onClick={() => handleQuickPricePreset("", "500")}
+                onClick={() => updatePrice("", "500")}
                 className="rounded-md border border-border bg-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#033936] hover:text-foreground"
               >
                 Under ₹500
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickPricePreset("500", "2000")}
+                onClick={() => updatePrice("500", "2000")}
                 className="rounded-md border border-border bg-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#033936] hover:text-foreground"
               >
                 ₹500 - ₹2,000
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickPricePreset("2000", "5000")}
+                onClick={() => updatePrice("2000", "5000")}
                 className="rounded-md border border-border bg-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#033936] hover:text-foreground"
               >
                 ₹2,000 - ₹5,000
               </button>
               <button
                 type="button"
-                onClick={() => handleQuickPricePreset("5000", "")}
+                onClick={() => updatePrice("5000", "")}
                 className="rounded-md border border-border bg-transparent px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#033936] hover:text-foreground"
               >
                 Above ₹5,000
@@ -424,52 +309,37 @@ export function ProductCatalogFilterView({
     </div>
   );
 
-  // Dynamic Title & Breadcrumbs based on active selectedCategory
   const pageTitle =
-    selectedCategory === null
-      ? "All Wholesale Products"
-      : currentCategoryObj
-      ? currentCategoryObj.name
-      : initialSearch
-      ? `${totalCount} Results found for "${initialSearch}"`
-      : titleOverride || "All Wholesale Products";
-
-  const activeBreadcrumbs = [
-    { label: "Home", href: "/" },
-    { label: "Categories", href: "/category" },
-    ...(selectedCategory && currentCategoryObj
-      ? [{ label: currentCategoryObj.name }]
-      : selectedCategory
-      ? [{ label: selectedCategory }]
-      : initialSearch
-      ? [{ label: `Search: "${initialSearch}"` }]
-      : []),
-  ];
+    category?.name || (search ? `Results for “${search}”` : "All Wholesale Products");
 
   return (
     <div className="mx-auto max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8 space-y-6">
       {/* Breadcrumbs */}
-      <Breadcrumbs items={breadcrumbs.length > 0 && selectedCategory !== null ? breadcrumbs : activeBreadcrumbs} />
+      <Breadcrumbs items={breadcrumbs} />
 
       {/* Main Area Layout: Left Sidebar + Right Gallery Grid */}
       <div className="flex flex-col lg:flex-row gap-8">
         {/* Left Desktop Sidebar */}
         <aside className="hidden lg:block w-64 xl:w-72 shrink-0 space-y-6">
-          <div className="space-y-6 pr-2">
-            {renderFilterSidebar()}
-          </div>
+          <div className="space-y-6 pr-2">{renderFilterSidebar()}</div>
         </aside>
 
         {/* Right Content Column */}
-        <main className="flex-1 space-y-6">
+        <section className="min-w-0 flex-1 space-y-6" aria-labelledby="catalog-title">
           {/* Header Row: Title, Mobile Filter Toggle & Simplified Sort Dropdown */}
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b pb-4">
             <div>
-              <h1 className="text-2xl font-black tracking-tight text-foreground sm:text-3xl">
+              <h1
+                id="catalog-title"
+                className="text-2xl font-black tracking-tight text-foreground sm:text-3xl"
+              >
                 {pageTitle}
               </h1>
+              {category?.description && (
+                <p className="mt-1 text-sm text-muted-foreground">{category.description}</p>
+              )}
               <p className="text-xs text-muted-foreground mt-1">
-                Showing {allProducts.length} of {totalCount} products
+                Showing {products.length} of {totalCount} products
               </p>
             </div>
 
@@ -477,12 +347,14 @@ export function ProductCatalogFilterView({
               {/* Mobile Filter Button */}
               <Dialog open={mobileFilterOpen} onOpenChange={setMobileFilterOpen}>
                 <DialogTrigger asChild>
-                  <Button variant="outline" size="sm" className="lg:hidden flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="lg:hidden flex items-center gap-1.5"
+                  >
                     <SlidersHorizontal className="size-4" />
                     <span>Filters</span>
-                    {hasActiveFilters && (
-                      <span className="flex size-2 rounded-full bg-[#033936]" />
-                    )}
+                    {hasActiveFilters && <span className="flex size-2 rounded-full bg-[#033936]" />}
                   </Button>
                 </DialogTrigger>
                 <DialogContent className="max-w-xs max-h-[85vh] overflow-y-auto p-5">
@@ -498,7 +370,10 @@ export function ProductCatalogFilterView({
                 <span className="text-xs font-semibold text-muted-foreground shrink-0">
                   Sort By:
                 </span>
-                <Select value={sort} onValueChange={setSort}>
+                <Select
+                  value={sort}
+                  onValueChange={(value) => router.push(filterUrl(path, { ...query, sort: value }))}
+                >
                   <SelectTrigger className="w-44 text-xs h-9">
                     <SelectValue>
                       {sort === "featured" ? "Featured Products" : "Newest First"}
@@ -518,10 +393,14 @@ export function ProductCatalogFilterView({
             <div className="flex flex-wrap items-center gap-2 bg-muted/30 p-2.5 rounded-lg border text-xs">
               <span className="font-semibold text-muted-foreground">Active:</span>
 
-              {selectedCategory && (
+              {category && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#033936] px-3 py-1 text-white text-[11px] font-medium">
-                  Category: {currentCategoryObj?.name || selectedCategory}
-                  <button type="button" onClick={() => setSelectedCategory(null)}>
+                  Category: {category.name}
+                  <button
+                    type="button"
+                    aria-label="Clear category"
+                    onClick={() => router.push(filterUrl(categoryPath()))}
+                  >
                     <X className="size-3 hover:opacity-75" />
                   </button>
                 </span>
@@ -530,15 +409,7 @@ export function ProductCatalogFilterView({
               {(minPrice || maxPrice) && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#033936] px-3 py-1 text-white text-[11px] font-medium">
                   Price: ₹{minPrice || 0} - ₹{maxPrice || "Max"}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTempMinPrice("");
-                      setTempMaxPrice("");
-                      setMinPrice("");
-                      setMaxPrice("");
-                    }}
-                  >
+                  <button type="button" onClick={() => updatePrice("", "")}>
                     <X className="size-3 hover:opacity-75" />
                   </button>
                 </span>
@@ -547,7 +418,10 @@ export function ProductCatalogFilterView({
               {sort !== "newest" && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#033936] px-3 py-1 text-white text-[11px] font-medium">
                   Sort: Featured Products
-                  <button type="button" onClick={() => setSort("newest")}>
+                  <button
+                    type="button"
+                    onClick={() => router.push(filterUrl(path, { ...query, sort: "newest" }))}
+                  >
                     <X className="size-3 hover:opacity-75" />
                   </button>
                 </span>
@@ -564,18 +438,13 @@ export function ProductCatalogFilterView({
           )}
 
           {/* Product Gallery Grid */}
-          {loading && page === 1 ? (
-            <div className="flex flex-col items-center justify-center gap-3 py-20 text-muted-foreground">
-              <Loader2 className="size-8 animate-spin text-[#033936]" />
-              <p className="text-sm font-medium">Loading catalog products...</p>
-            </div>
-          ) : error || allProducts.length === 0 ? (
+          {products.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed py-20 text-center text-muted-foreground">
               <PackageX className="mb-3 size-12 text-muted-foreground/50" />
-              <h3 className="text-base font-bold text-foreground">No products found</h3>
+              <h2 className="text-base font-bold text-foreground">No products found</h2>
               <p className="mt-1 text-xs text-muted-foreground max-w-sm">
-                {selectedCategory
-                  ? `No items found under "${currentCategoryObj?.name || selectedCategory}". Try exploring other categories or clearing your filters.`
+                {category
+                  ? `No items found under "${category.name}". Try exploring other categories or clearing your filters.`
                   : "No items match your current filter criteria. Try adjusting your search term or price filters."}
               </p>
               {hasActiveFilters && (
@@ -592,16 +461,14 @@ export function ProductCatalogFilterView({
           ) : (
             <div className="space-y-10">
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-4">
-                {allProducts.map((product) => (
-                  <ProductCard key={product._id} product={product} showCartOnHover />
+                {products.map((product) => (
+                  <ProductCard key={product._id} product={product} showCartOnHover heading="h2" />
                 ))}
               </div>
 
-              {/* Product Gallery Thinner Progress Line & Automatic Infinite Scroll Sentinel */}
               <div className="flex flex-col items-center justify-center gap-3 pt-6 border-t">
-                {/* Count Indicator Header (e.g. Showing 1 - 50 of 116 total) */}
                 <p className="text-xs font-medium text-muted-foreground tracking-wide">
-                  Showing 1 - {allProducts.length} of {totalCount} total
+                  Showing {firstItem}–{lastItem} of {totalCount} total
                 </p>
 
                 {/* Thin Red Progress Line */}
@@ -612,19 +479,34 @@ export function ProductCatalogFilterView({
                   />
                 </div>
 
-                {/* Automatic Infinite Scroll Trigger Sentinel */}
-                <div ref={loadMoreRef} className="h-8 flex items-center justify-center pt-2">
-                  {loading && page > 1 && (
-                    <div className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">
-                      <Loader2 className="size-4 animate-spin text-[#033936]" />
-                      <span>Loading more products...</span>
-                    </div>
-                  )}
-                </div>
+                {(page > 1 || hasNextPage) && (
+                  <nav
+                    aria-label="Catalog pagination"
+                    className="flex flex-wrap items-center justify-center gap-4 text-sm"
+                  >
+                    {page > 1 && (
+                      <Link
+                        href={filterUrl(path, query, page - 1)}
+                        className="font-semibold text-primary underline"
+                      >
+                        Previous page
+                      </Link>
+                    )}
+                    <span aria-current="page">Page {page}</span>
+                    {hasNextPage && (
+                      <Link
+                        href={filterUrl(path, query, page + 1)}
+                        className="font-semibold text-primary underline"
+                      >
+                        Next page
+                      </Link>
+                    )}
+                  </nav>
+                )}
               </div>
             </div>
           )}
-        </main>
+        </section>
       </div>
     </div>
   );

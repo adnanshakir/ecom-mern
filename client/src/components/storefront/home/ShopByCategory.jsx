@@ -14,8 +14,8 @@ const FALLBACK_IMAGES = [
   "https://images.unsplash.com/photo-1553062407-98eeb64c6a62?auto=format&fit=crop&w=600&q=80",
 ];
 
-export function ShopByCategory() {
-  const { categories, loading } = usePublicCategories();
+export function ShopByCategory({ initialCategories }) {
+  const { categories, loading } = usePublicCategories(undefined, initialCategories);
 
   // Top level categories from database API
   const topCategories = categories.filter((cat) => !cat.parent);
@@ -35,7 +35,8 @@ export function ShopByCategory() {
     };
   });
 
-  const remainingCount = sourceCategories.length > 7 ? sourceCategories.length - 7 : sourceCategories.length;
+  const remainingCount =
+    sourceCategories.length > 7 ? sourceCategories.length - 7 : sourceCategories.length;
 
   if (loading) {
     return (
@@ -48,7 +49,10 @@ export function ShopByCategory() {
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="min-h-48.75 sm:min-h-52.5 rounded-xl bg-muted/60 animate-pulse" />
+            <div
+              key={i}
+              className="min-h-48.75 sm:min-h-52.5 rounded-xl bg-muted/60 animate-pulse"
+            />
           ))}
         </div>
       </section>
@@ -60,7 +64,9 @@ export function ShopByCategory() {
       {/* Section Header */}
       <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">SHOP BY CATEGORY</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            SHOP BY CATEGORY
+          </p>
           <h2 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
             Curated for retailers and shoppers
           </h2>

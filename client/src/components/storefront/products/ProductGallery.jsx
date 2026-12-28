@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { ImageIcon, Maximize2, X, ChevronLeft, ChevronRight } from "lucide-react";
 import { cn } from "@/lib/utils";
-import Image from "next/image";
+import { StorefrontImage } from "@/components/storefront/layout/StorefrontImage";
 
 const extractUrl = (item) => {
   if (!item) return null;
@@ -12,7 +12,7 @@ const extractUrl = (item) => {
   return null;
 };
 
-export function ProductGallery({ productImages, variantImages, allVariants }) {
+export function ProductGallery({ productName, productImages, variantImages, allVariants }) {
   const images = useMemo(() => {
     const list = [];
     const seen = new Set();
@@ -24,7 +24,12 @@ export function ProductGallery({ productImages, variantImages, allVariants }) {
         const url = extractUrl(item);
         if (url && !seen.has(url)) {
           seen.add(url);
-          list.push({ url });
+          const authoredAlt = typeof item === "object" ? item.altText : "";
+          const productAlt = productImages?.find((image) => extractUrl(image) === url)?.altText;
+          list.push({
+            url,
+            alt: authoredAlt || productAlt || `${productName} – image ${list.length + 1}`,
+          });
         }
       });
     };
@@ -43,7 +48,7 @@ export function ProductGallery({ productImages, variantImages, allVariants }) {
     }
 
     return list;
-  }, [productImages, variantImages, allVariants]);
+  }, [productName, productImages, variantImages, allVariants]);
 
   // Compute unique key for the active variant's images
   const variantKey = useMemo(() => {
@@ -106,7 +111,7 @@ export function ProductGallery({ productImages, variantImages, allVariants }) {
                 key={img.url + i}
                 type="button"
                 onClick={() => setActive(i)}
-                aria-label={`Select product image ${i + 1}`}
+                aria-label={`Select image ${i + 1} of ${productName}`}
                 className={cn(
                   "relative size-16 sm:size-18 shrink-0 rounded-xl p-0.5 bg-background transition-all duration-200 focus:outline-hidden cursor-pointer group",
                   active === i
@@ -115,9 +120,9 @@ export function ProductGallery({ productImages, variantImages, allVariants }) {
                 )}
               >
                 <div className="relative size-full rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-800">
-                  <Image
+                  <StorefrontImage
                     src={img.url}
-                    alt={`Product thumbnail ${i + 1}`}
+                    alt=""
                     fill
                     sizes="72px"
                     className="object-cover transition-transform duration-300 group-hover:scale-105"
@@ -131,13 +136,14 @@ export function ProductGallery({ productImages, variantImages, allVariants }) {
         {/* Main Display Image */}
         <div className="relative flex-1 aspect-square max-w-[500px] w-full mx-auto overflow-hidden bg-muted border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs group/main">
           {images[active] ? (
-            <Image
+            <StorefrontImage
               src={images[active].url}
-              alt={`Product image ${active + 1}`}
+              alt={images[active].alt}
               fill
               sizes="(max-width: 768px) 100vw, 500px"
               className="object-cover transition-transform duration-300 group-hover/main:scale-105"
-              priority
+              fetchPriority={active === 0 ? "high" : "auto"}
+              loading="eager"
             />
           ) : (
             <div className="flex size-full items-center justify-center">
@@ -194,7 +200,7 @@ export function ProductGallery({ productImages, variantImages, allVariants }) {
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={images[active].url}
-                alt={`Product fullscreen image ${active + 1}`}
+                alt={images[active].alt}
                 className="max-h-[75vh] max-w-full object-contain rounded-md shadow-2xl select-none"
               />
             </div>
@@ -219,6 +225,7 @@ export function ProductGallery({ productImages, variantImages, allVariants }) {
                   key={"modal-" + img.url + i}
                   type="button"
                   onClick={() => setActive(i)}
+                  aria-label={`Select image ${i + 1} of ${productName}`}
                   className={cn(
                     "relative size-14 shrink-0 overflow-hidden rounded-md border-2 transition-all duration-200",
                     active === i
@@ -226,8 +233,13 @@ export function ProductGallery({ productImages, variantImages, allVariants }) {
                       : "border-transparent opacity-50 hover:opacity-80"
                   )}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={img.url} alt={`Thumbnail ${i + 1}`} className="size-full object-cover" />
+                  <StorefrontImage
+                    src={img.url}
+                    alt=""
+                    fill
+                    sizes="56px"
+                    className="object-cover"
+                  />
                 </button>
               ))}
             </div>

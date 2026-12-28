@@ -4,8 +4,8 @@ import { usePublicProducts } from "@/hooks/storefront/usePublicProducts";
 import { ProductCard } from "@/components/storefront/products/ProductCard";
 import { Loader2 } from "lucide-react";
 
-export function RelatedProducts({ categoryId, excludeProductId }) {
-  const { products, loading } = usePublicProducts({ category: categoryId, limit: 16 });
+export function RelatedProducts({ categoryId, excludeProductId, initialData }) {
+  const { products, loading } = usePublicProducts({ category: categoryId, limit: 16 }, initialData);
   const related = products.filter((p) => p._id !== excludeProductId).slice(0, 12);
 
   if (!loading && related.length === 0) return null;
@@ -36,4 +36,3 @@ export function RelatedProducts({ categoryId, excludeProductId }) {
     </div>
   );
 }
-
