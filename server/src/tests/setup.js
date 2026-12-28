@@ -26,10 +26,8 @@ Object.assign(process.env, {
   SMS_MOCK_LOG_OTP: "false",
   MSG91_AUTH_KEY: "",
   MSG91_OTP_TEMPLATE_ID: "",
-  MSG91_TIMEOUT_MS: "",
+  MSG91_TIMEOUT_MS: "10000",
   LOG_DEVELOPMENT_OTP: "false",
-  ALLOW_MASTER_OTP: "",
-  MASTER_OTP_CODE: "",
   RAZORPAY_KEY_ID: "",
   RAZORPAY_KEY_SECRET: "",
 });
@@ -41,6 +39,14 @@ export const getTestPhoneOtp = async (phoneNumber) => {
     identifier: `phone-number-otp-${normalizePhoneNumber(phoneNumber)}`,
   });
   return doc?.value?.split(":")[0];
+};
+
+export const elapseSmsCooldown = async () => {
+  await mongoose.connection.db.collection("customerSmsLimits").updateMany({}, [
+    {
+      $set: { requests: { $map: { input: "$requests", in: { $subtract: ["$$this", 61_000] } } } },
+    },
+  ]);
 };
 
 export const connectTestDB = async () => {

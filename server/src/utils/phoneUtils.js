@@ -8,7 +8,7 @@ export function isCanonicalIndianPhoneNumber(phone) {
  * If the input is not a valid Indian 10-digit number, returns the original input unchanged.
  */
 export function normalizePhoneNumber(phone) {
-  if (!phone || typeof phone !== "string") return phone;
+  if (typeof phone !== "string" || !/^\+?\d[\d ()-]{0,30}$/.test(phone.trim())) return phone;
   const digits = phone.replace(/\D/g, "");
   let localDigits = "";
   if (digits.length === 10) {
@@ -19,4 +19,9 @@ export function normalizePhoneNumber(phone) {
     return phone;
   }
   return /^[6-9]\d{9}$/.test(localDigits) ? `+91${localDigits}` : phone;
+}
+
+export function storedIndianPhoneVariants(canonical) {
+  const local = canonical.slice(3);
+  return [canonical, `91${local}`, local, `+${local}`];
 }

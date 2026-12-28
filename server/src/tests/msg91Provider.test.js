@@ -38,12 +38,7 @@ it("validates MSG91 configuration at process startup while mock needs no MSG91 c
       MSG91_SMS_TEMPLATE_ID: "old-flow-template",
     })
   ).toThrow(/MSG91_OTP_TEMPLATE_ID/);
-  expect(loadConfig({ ...production, SMS_PROVIDER: "mock", SMS_MOCK_LOG_OTP: "true" }).sms).toEqual(
-    {
-      provider: "mock",
-      logMockOtp: false,
-    }
-  );
+  expect(() => loadConfig({ ...production, SMS_PROVIDER: "mock" })).toThrow(/forbidden/);
   expect(() => loadConfig({ ...production, MSG91_AUTH_KEY: "x\r\ny" })).toThrow(/MSG91_AUTH_KEY/);
   for (const timeout of ["500", "30001", "1e4", "invalid"]) {
     expect(() => loadSmsConfig({ ...env, MSG91_TIMEOUT_MS: timeout }, "test")).toThrow(

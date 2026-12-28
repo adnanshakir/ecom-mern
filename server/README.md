@@ -651,6 +651,7 @@ Create a `.env` file in the `server/` root directory:
 ```env
 PORT=5000
 NODE_ENV=development
+SMS_PROVIDER=mock
 MONGO_URI=mongodb://localhost:27017/fibio-ecom?replicaSet=rs0
 FRONTEND_URL=http://localhost:3000
 BETTER_AUTH_SECRET=replace_with_a_secret_at_least_32_characters_long

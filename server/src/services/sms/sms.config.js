@@ -1,12 +1,21 @@
 export function loadSmsConfig(env, nodeEnv) {
-  const provider = String(env.SMS_PROVIDER ?? "").trim() || "mock";
+  const provider = String(env.SMS_PROVIDER ?? "").trim();
   if (!["mock", "msg91"].includes(provider)) {
-    throw new Error("SMS_PROVIDER must be mock or msg91");
+    throw new Error("SMS_PROVIDER must be explicitly set to mock or msg91");
   }
-  if (provider === "mock") {
-    const inspect = String(env.SMS_MOCK_LOG_OTP ?? env.LOG_DEVELOPMENT_OTP ?? "false").trim();
-    return Object.freeze({ provider, logMockOtp: nodeEnv === "development" && inspect === "true" });
+  if (nodeEnv === "production" && provider === "mock") {
+    throw new Error("SMS_PROVIDER=mock is forbidden in production");
   }
+
+  const inspect = String(env.SMS_MOCK_LOG_OTP ?? "false").trim();
+  if (!["true", "false"].includes(inspect)) {
+    throw new Error("SMS_MOCK_LOG_OTP must be true or false");
+  }
+  if (inspect === "true" && (nodeEnv !== "development" || provider !== "mock")) {
+    throw new Error("SMS_MOCK_LOG_OTP requires the mock provider in development");
+  }
+
+  if (provider === "mock") return Object.freeze({ provider, logMockOtp: inspect === "true" });
 
   const authKey = String(env.MSG91_AUTH_KEY ?? "").trim();
   if (!/^[!-~]+$/.test(authKey)) throw new Error("Set a valid MSG91_AUTH_KEY for MSG91 SMS");

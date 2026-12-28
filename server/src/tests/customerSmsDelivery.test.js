@@ -47,7 +47,6 @@ it.each([
   async (nodeEnv, sameSite) => {
     process.env.NODE_ENV = nodeEnv;
     if (nodeEnv === "development") {
-      process.env.SMS_MOCK_LOG_OTP = "true";
       process.env.LOG_DEVELOPMENT_OTP = "true";
     }
     const network = jest
@@ -67,7 +66,12 @@ it.each([
     const code = url.searchParams.get("otp");
     expect(code).toMatch(/^\d{6}$/);
     expect(await getTestPhoneOtp(phoneNumber)).toBe(code);
-    expect(log.mock.calls).toEqual([["Customer SMS accepted by MSG91"]]);
+    expect(log.mock.calls).toEqual([
+      [
+        "Customer SMS accepted",
+        { provider: "msg91", requestId: "34676b6d426b303131363537" },
+      ],
+    ]);
 
     const verified = await postAuth(auth, "phone-number/verify", { phoneNumber, code });
     expect(verified.status).toBe(200);
@@ -103,18 +107,19 @@ it("reports an MSG91 failure without logging request data or leaving an undelive
   ]);
 });
 
-it("keeps mock phone OTP and email OTP unavailable in production", async () => {
+it("refuses production mock SMS and keeps email sign-in disabled", async () => {
   process.env.SMS_PROVIDER = "mock";
   const network = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected fetch"));
+  await expect(createCustomerAuth()).rejects.toThrow(/mock is forbidden in production/);
+
+  process.env.SMS_PROVIDER = "msg91";
   const auth = await createCustomerAuth();
 
-  const phone = await postAuth(auth, "phone-number/send-otp", { phoneNumber });
   const email = await postAuth(auth, "email-otp/send-verification-otp", {
     email: "customer@example.com",
     type: "sign-in",
   });
-  expect(phone.status).toBe(503);
-  expect(email.status).toBe(503);
+  expect(email.status).toBe(404);
   expect(await getTestPhoneOtp(phoneNumber)).toBeUndefined();
   expect(network).not.toHaveBeenCalled();
 });

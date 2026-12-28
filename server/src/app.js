@@ -67,6 +67,7 @@ app.use(
       return callback(new ApiError(403, "Origin is not allowed"));
     },
     credentials: true,
+    exposedHeaders: ["Retry-After", "X-Retry-After", "X-OTP-Resend-After"],
   })
 );
 app.use(
@@ -96,7 +97,7 @@ app.use(
   }
 );
 
-// Rate limiter for customer auth endpoints — 10 attempts per 15-minute window
+// Preserve the existing Express limit for account email changes.
 const customerAuthLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 10,
@@ -106,11 +107,6 @@ const customerAuthLimiter = rateLimit({
   message: { success: false, message: "Too many authentication attempts, please try again later" },
 });
 
-// Apply rate limiting to critical customer auth entrypoints
-app.use("/api/v1/customers/auth/phone-number/send-otp", customerAuthLimiter);
-app.use("/api/v1/customers/auth/phone-number/verify", customerAuthLimiter);
-app.use("/api/v1/customers/auth/email-otp/send-verification-otp", customerAuthLimiter);
-app.use("/api/v1/customers/auth/sign-in/email-otp", customerAuthLimiter);
 app.use("/api/v1/customers/auth/email-otp/request-email-change", customerAuthLimiter);
 app.use("/api/v1/customers/auth/email-otp/change-email", customerAuthLimiter);
 

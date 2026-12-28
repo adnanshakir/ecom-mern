@@ -6,9 +6,8 @@ import DeviceToken from "../../models/customer/deviceToken.model.js";
 import Review from "../../models/customer/review.model.js";
 import ApiError from "../../utils/apiError.js";
 import { identityVariants } from "../../services/customerIdentity.js";
-import { getCustomerAuth } from "../../config/customerAuth.js";
+import { consumeCustomerPhoneOtp } from "../../config/customerAuth.js";
 import { config } from "../../config/config.js";
-import { isMasterOtpMatch } from "../../utils/masterOtp.js";
 
 const getCustomerUserFilter = (authUserId) => {
   return { $or: [{ id: authUserId }, { _id: { $in: identityVariants(authUserId) } }] };
@@ -27,19 +26,7 @@ export const deleteMyAccount = async (req, res, next) => {
     }
 
     try {
-      const auth = getCustomerAuth();
-      const code = req.body.otp;
-      if (isMasterOtpMatch(code, phoneNumber)) {
-        const { internalAdapter } = await auth.$context;
-        const identifier = `phone-number-otp-${phoneNumber}`;
-        const challenge = await internalAdapter.findVerificationValue(identifier);
-        if (challenge?.expiresAt > new Date()) {
-          await internalAdapter.updateVerificationByIdentifier(identifier, { value: `${code}:0` });
-        }
-      }
-      await auth.api.consumePhoneNumberOTP({
-        body: { phoneNumber, code },
-      });
+      await consumeCustomerPhoneOtp(phoneNumber, req.body.otp);
     } catch (error) {
       if ([400, 403].includes(error.statusCode))
         throw new ApiError(401, "Incorrect or expired verification code", "OTP_INVALID");

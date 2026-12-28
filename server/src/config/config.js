@@ -122,14 +122,6 @@ export function loadConfig(env = process.env) {
     get sms() {
       return loadSmsConfig(env, this.nodeEnv);
     },
-    masterOtp: {
-      get isAllowed() {
-        return !production() && value("ALLOW_MASTER_OTP") === "true";
-      },
-      get masterCode() {
-        return value("MASTER_OTP_CODE");
-      },
-    },
     get logDevelopmentOtp() {
       return this.nodeEnv === "development" && value("LOG_DEVELOPMENT_OTP") === "true";
     },

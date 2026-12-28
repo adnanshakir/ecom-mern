@@ -7,6 +7,12 @@ const publicApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "")
 const apiOrigin = process.env.SERVER_API_URL?.trim().replace(/\/+$/, "");
 
 const nextConfig = {
+  agentRules: false,
+
+  experimental: {
+    agentUpgrade: false,
+  },
+
   turbopack: {
     root: path.dirname(fileURLToPath(import.meta.url)),
   },
