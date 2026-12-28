@@ -162,12 +162,7 @@ export async function planStorefrontReset(snapshot, { includeDummyTransactions =
         `Financial/fulfillment review required: ${name} (${docs(name).length}); no automatic deletion`
       );
   }
-  if (
-    !includeDummyTransactions &&
-    docs(models.InventoryMovement).some(
-      (row) => row.order || (["sale", "return"].includes(row.type) && !row.historicalOrderId)
-    )
-  )
+  if (!includeDummyTransactions && docs(models.InventoryMovement).some((row) => row.order != null))
     blockers.push("Inventory movements contain order-related activity");
   if (includeDummyTransactions) {
     const customerPaths = new Set([

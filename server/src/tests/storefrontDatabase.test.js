@@ -70,6 +70,17 @@ describe("storefront cleanup safeguards", () => {
     expect(await snapshotDatabase(db)).toEqual(before);
     expect(JSON.stringify(plan.deletion)).not.toContain("fixture-session");
   });
+  it("preserves historical sale/return movements without inventing dangling order references", async () => {
+    await fixtures();
+    await db
+      .collection("inventorymovements")
+      .insertOne({ type: "sale", quantityChange: -1, previousStock: 43, newStock: 42 });
+    const before = await snapshotDatabase(db);
+    const plan = await planStorefrontReset(before);
+    expect(plan.blockers).toEqual([]);
+    expect(plan.filters.inventorymovements).toBeUndefined();
+    expect(await snapshotDatabase(db)).toEqual(before);
+  });
   it("blocks financial activity, shared ownership and orphaned references", async () => {
     await fixtures();
     await db
