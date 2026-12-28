@@ -1,0 +1,31 @@
+name: Storefront auth
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-auth:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+      - run: pnpm --dir server install --frozen-lockfile
+      - run: pnpm --dir client install --frozen-lockfile
+      - run: pnpm --dir e2e install --frozen-lockfile
+      - run: pnpm --dir e2e exec playwright install --with-deps chromium
+      - run: pnpm --dir server run test --runTestsByPath src/tests/environment.test.js
+      - run: pnpm test:auth
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: local-auth-report
+          path: e2e/playwright-report
+          retention-days: 3
