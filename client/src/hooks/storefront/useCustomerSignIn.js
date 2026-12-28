@@ -38,13 +38,13 @@ export function useCustomerSignIn() {
     return () => clearInterval(timer);
   }, [coolingDown]);
 
-  // If already authenticated, redirect safely
+  // Redirect once, after verification and any guest cart sync have settled.
   useEffect(() => {
-    if (authReady && authStatus === "authenticated") {
+    if (authReady && authStatus === "authenticated" && pending !== "verify") {
       const from = searchParams.get("from");
       router.replace(getSafeRedirectUrl(from));
     }
-  }, [authReady, authStatus, router, searchParams]);
+  }, [authReady, authStatus, pending, router, searchParams]);
 
   const handlePhoneChange = (e) => {
     const raw = e.target.value.replace(/\D/g, "");
@@ -134,7 +134,6 @@ export function useCustomerSignIn() {
         const cart = dispatch(fetchCart());
         dispatch(fetchWishlist());
         if (hasGuestItems) await cart;
-        router.push(getSafeRedirectUrl(searchParams.get("from")));
       } else {
         setError("Signed in but failed to restore session. Please try again.");
       }
