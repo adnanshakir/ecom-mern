@@ -836,10 +836,13 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
 
   it("reviews prepaid returns after physical receipt and refunds once without cancelling the order", async () => {
     const order = await seedPaidOrder();
-    const shipping = (method, path) =>
-      request(app)
-        [method]("/api/shipping/" + path)
-        .set("Authorization", "Bearer " + adminToken);
+    const shipping = (method, path) => {
+      const shippingRequest = request(app);
+      return shippingRequest[method]("/api/shipping/" + path).set(
+        "Authorization",
+        "Bearer " + adminToken
+      );
+    };
     const refund = () => shipping("post", order.id + "/rto/refund").send({ confirmed: true });
     expect((await shipping("post", "create").send({ orderId: order.id })).status).toBe(201);
     for (const status of [
@@ -898,10 +901,13 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
   it("resumes a confirmed prepaid cancellation with a restarted worker without issuing a second refund", async () => {
     const order = await seedPaidOrder();
     await Order.updateOne({ _id: order._id }, { $set: { shippingMode: "mock" } });
-    const shipping = (method, path) =>
-      request(app)
-        [method]("/api/shipping/" + path)
-        .set("Authorization", "Bearer " + adminToken);
+    const shipping = (method, path) => {
+      const shippingRequest = request(app);
+      return shippingRequest[method]("/api/shipping/" + path).set(
+        "Authorization",
+        "Bearer " + adminToken
+      );
+    };
     expect((await shipping("post", "create").send({ orderId: order.id })).status).toBe(201);
     expect(
       (await shipping("patch", `mock/${order.id}/status`).send({ cancelOutcome: "pending" })).status
