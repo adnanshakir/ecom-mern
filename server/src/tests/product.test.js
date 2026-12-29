@@ -258,3 +258,21 @@ it("preserves public product and category URLs when their names change", async (
     category: { slug: "clothing", name: "Apparel" },
   });
 });
+
+it("keeps one active variant during concurrent deactivation and nested deletion", async () => {
+  const product = await Product.create({
+    name: "Cap", slug: "cap", category: categoryId, brand: brandId, status: "active",
+  });
+  const variants = await ProductVariant.create(
+    ["CAP-A", "CAP-B"].map((sku) => ({ sku, product: product._id, price: 100, stock: 0 }))
+  );
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const url = (id) => `/api/products/${product._id}/variants/${id}`;
+  const results = await Promise.all(
+    variants.map((v) => request(app).put(url(v._id)).set(headers).send({ isActive: false }))
+  );
+  expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+  const active = await ProductVariant.findOne({ product: product._id, isActive: true });
+  expect((await request(app).delete(url(active._id)).set(headers)).status).toBe(400);
+  expect(await ProductVariant.countDocuments({ product: product._id, isActive: true })).toBe(1);
+});
