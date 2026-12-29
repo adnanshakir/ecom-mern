@@ -98,7 +98,7 @@ export const getPublicProducts = async (req, res, next) => {
     const productIds = products.map((p) => p._id);
     const allVariants = await ProductVariant.find(
       { product: { $in: productIds }, isActive: true },
-      "product price salePrice stock"
+      "product price salePrice stock minPurchaseQuantity maxPurchaseQuantity"
     );
 
     // Group variants by product id
@@ -111,6 +111,8 @@ export const getPublicProducts = async (req, res, next) => {
         price: v.price,
         salePrice: v.salePrice,
         stock: v.stock,
+        minPurchaseQuantity: v.minPurchaseQuantity,
+        maxPurchaseQuantity: v.maxPurchaseQuantity,
       });
     }
 
