@@ -65,6 +65,24 @@ describe("POST /api/products/import/preview", () => {
     expect(res.body.data.products[0].valid).toBe(true);
   });
 
+  it.each([
+    ["short title", validCsv.replace("Red Cap,", "X,")],
+    [
+      "duplicate option names",
+      validCsv
+        .replace("Option1 value,", "Option1 value,Option2 name,Option2 value,")
+        .replace("Color,Red,", "Color,Red,COLOR,Blue,"),
+    ],
+  ])("rejects %s during preview", async (_, csv) => {
+    const res = await request(app)
+      .post("/api/products/import/preview")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .attach("file", Buffer.from(csv), "test.csv");
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.products[0].valid).toBe(false);
+  });
+
   it("rejects a CSV missing required columns", async () => {
     const res = await request(app)
       .post("/api/products/import/preview")

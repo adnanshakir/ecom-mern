@@ -73,8 +73,16 @@ export async function catalogReadinessReport(filter = {}) {
     if (ids.length === 100) await processBatch();
   }
   if (ids.length) await processBatch();
-  for (const group of skuGroups.values()) {
-    if (group.length < 2) continue;
+  const counts = new Map();
+  if (Object.keys(filter).length && skuGroups.size) {
+    // Count only matches in the report, but check uniqueness across the entire catalog.
+    for await (const row of ProductVariant.find().select("sku").lean().cursor()) {
+      const sku = normalizeSku(row.sku);
+      if (skuGroups.has(sku)) counts.set(sku, (counts.get(sku) ?? 0) + 1);
+    }
+  }
+  for (const [sku, group] of skuGroups) {
+    if ((counts.get(sku) ?? group.length) < 2) continue;
     result.duplicateSku += group.length;
     for (const detail of group) detail.reasons.push("DUPLICATE_SKU");
   }

@@ -125,7 +125,7 @@ describe("POST /api/products", () => {
     ).toBe(400);
     const edited = await edit({
       variantChanges: {
-        update: [{ id: variant._id, changes: { salePrice: 249.99, stock: 1000 } }],
+        update: [{ id: variant._id.toUpperCase(), changes: { salePrice: 249.99, stock: 1000 } }],
       },
     });
     expect(edited.status).toBe(200);

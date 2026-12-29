@@ -195,6 +195,10 @@ export function CsvColumnGuideModal({ open, onOpenChange }) {
                   3-Price System, Category Images &amp; Rich HTML Description Rules
                 </span>
                 <p className="leading-relaxed text-emerald-700/90 dark:text-emerald-300/90">
+                  Export includes only the first product and variant images. For spreadsheet safety,
+                  text starting with =, +, - or @ after whitespace gets a leading apostrophe. Import
+                  keeps that apostrophe. Review those cells before importing.
+                  <br />
                   1. <strong>Prices Supported:</strong> Selling Price (<code>Price</code>), Regular
                   Price (<code>Compare-at price</code>), and Wholesale Cost (
                   <code>Cost per item</code> — seller only).

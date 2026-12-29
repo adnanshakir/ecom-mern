@@ -87,6 +87,8 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
         price: variant.price,
         salePrice: variant.salePrice,
         stock: variant.stock,
+        minPurchaseQuantity: variant.minPurchaseQuantity ?? 1,
+        maxPurchaseQuantity: variant.maxPurchaseQuantity ?? null,
         images: publicImages(variant.images),
         options: variant.options,
         product: { ...variant.product, images: publicImages(variant.product.images) },

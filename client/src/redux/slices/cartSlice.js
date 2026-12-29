@@ -239,6 +239,7 @@ const cartSlice = createSlice({
         const previous = new Map(state.items.map((item) => [item.variantId, item]));
         state.items = stored.map((item) => ({ ...previous.get(item.variantId), ...item }));
         state.pricing = null;
+        state.eligibilityReasons = {};
       })
       .addCase(quoteGuestCart.fulfilled, (state, action) => {
         if (state.guestRequest !== action.meta.requestId) return;

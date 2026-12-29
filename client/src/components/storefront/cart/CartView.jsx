@@ -134,6 +134,8 @@ export function CartView() {
               const hasSale = item.listLineTotal > item.lineTotal;
               const thumbnail = variant?.images?.[0]?.url || product?.images?.[0]?.url;
               const pending = isPending(item.variantId);
+              const minimum = variant?.minPurchaseQuantity ?? 1;
+              const maximum = Math.min(variant?.stock ?? 0, variant?.maxPurchaseQuantity ?? Infinity);
 
               return (
                 <div
@@ -179,6 +181,13 @@ export function CartView() {
                     {variant?.sku && (
                       <p className="text-xs text-muted-foreground">SKU: {variant.sku}</p>
                     )}
+                    {item.quantityLimits && (
+                      <p className="text-xs text-destructive">
+                        {maximum < minimum
+                          ? "Not enough stock for the minimum quantity. Remove this item to continue."
+                          : `Choose a quantity between ${minimum} and ${maximum}.`}
+                      </p>
+                    )}
                     {item.availability === "insufficient_stock" && (
                       <p className="text-xs text-destructive">Available stock: {variant.stock}</p>
                     )}
@@ -188,7 +197,7 @@ export function CartView() {
                         <button
                           className="flex size-9 items-center justify-center rounded-l-md hover:bg-muted disabled:opacity-40"
                           aria-label="Decrease quantity"
-                          disabled={pending || !variant || item.quantity <= 1}
+                          disabled={pending || !variant || item.quantity <= minimum}
                           onClick={() => updateItem(item.variantId, item.quantity - 1)}
                         >
                           <Minus className="size-3" />
@@ -199,7 +208,7 @@ export function CartView() {
                         <button
                           className="flex size-9 items-center justify-center rounded-r-md hover:bg-muted disabled:opacity-40"
                           aria-label="Increase quantity"
-                          disabled={pending || !variant || item.quantity >= variant.stock}
+                          disabled={pending || !variant || item.quantity >= maximum}
                           onClick={() => updateItem(item.variantId, item.quantity + 1)}
                         >
                           <Plus className="size-3" />

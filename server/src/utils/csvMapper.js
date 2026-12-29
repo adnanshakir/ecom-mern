@@ -313,6 +313,11 @@ export const mapGroupToProduct = async (group) => {
   for (const variant of variants.filter(
     (entry) => entry.isActive !== false && entry.options.length
   )) {
+    const names = variant.options.map(({ name }) => name.trim().toLowerCase());
+    if (new Set(names).size !== names.length) {
+      variant.valid = false;
+      variant.errors.push("Duplicate option name within a variant");
+    }
     const key = combinationKey(variant.options);
     if (combinations.has(key)) {
       variant.valid = false;
@@ -371,11 +376,6 @@ export const mapGroupToProduct = async (group) => {
         : undefined,
     },
   };
-  const productValidation = updateProductSchema.safeParse(catalogFields);
-  if (!productValidation.success)
-    errors.push(
-      ...productValidation.error.issues.map(({ path, message }) => path.join(".") + ": " + message)
-    );
   for (const variant of variants)
     variant.warnings = shippingReadiness(variant, catalogFields).reasons;
   const productData = {
@@ -397,6 +397,11 @@ export const mapGroupToProduct = async (group) => {
     },
   };
 
+  const productValidation = updateProductSchema.safeParse(productData);
+  if (!productValidation.success)
+    errors.push(
+      ...productValidation.error.issues.map(({ path, message }) => path.join(".") + ": " + message)
+    );
   const allVariantsValid = variants.every((v) => v.valid);
 
   return {

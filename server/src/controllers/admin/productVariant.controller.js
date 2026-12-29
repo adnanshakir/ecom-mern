@@ -15,7 +15,11 @@ export const createVariant = async (req, res, next) => {
   session.startTransaction();
 
   try {
-    const product = await Product.findById(req.params.productId).session(session);
+    const product = await Product.findByIdAndUpdate(
+      req.params.productId,
+      { $inc: { __v: 1 } },
+      { session, new: true }
+    );
     if (!product) throw new ApiError(404, "Product not found");
     const variantsBefore = await ProductVariant.find({ product: product._id }).session(session);
     const totalStockBefore = variantsBefore.reduce((sum, v) => sum + (v.stock || 0), 0);
@@ -107,7 +111,7 @@ export const updateVariant = async (req, res, next) => {
       const siblings = await ProductVariant.find({ product: req.params.productId }).session(
         session
       );
-      const existing = siblings.find((variant) => String(variant._id) === req.params.id);
+      const existing = siblings.find((variant) => variant._id.equals(req.params.id));
       if (!existing) throw new ApiError(404, "Variant not found");
       if (req.body.isActive === false && existing.isActive) {
         await guardRemoval(existing.product, existing._id, session);

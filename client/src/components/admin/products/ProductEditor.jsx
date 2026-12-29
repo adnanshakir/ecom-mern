@@ -106,6 +106,7 @@ function initialForm(product) {
     ? p.optionTypes
     : [...seen].map(([name, values]) => ({ name, values: [...values] }));
   return {
+    canonicalSlugLocked: Boolean(p.canonicalSlugLocked),
     name: p.name ?? "",
     slug: p.slug ?? "",
     description: p.description ?? "",
@@ -219,15 +220,14 @@ export function ProductEditor({ product }) {
         const key = combinationKey(options);
         const prior = existing.get(key);
         existing.delete(key);
-        return (
-          prior ?? {
-            ...variantRow(),
-            price: template?.price ?? "",
-            salePrice: template?.salePrice ?? "",
-            costPrice: template?.costPrice ?? "",
-            options,
-          }
-        );
+        if (prior) return { ...prior, options };
+        return {
+          ...variantRow(),
+          price: template?.price ?? "",
+          salePrice: template?.salePrice ?? "",
+          costPrice: template?.costPrice ?? "",
+          options,
+        };
       });
       update("variants", [
         ...rows,
@@ -345,7 +345,7 @@ export function ProductEditor({ product }) {
         if (row.price === "" && !previous) {
           if (status === "active" && row.isActive)
             throw new Error("Enter an MRP for every active variant.");
-          if (row.options.length || row.openingStock !== "" || row.salePrice !== "")
+          if (!same(row, variantRow()))
             throw new Error("Enter an MRP before saving this variant or its opening stock.");
           continue;
         }
@@ -688,7 +688,14 @@ export function ProductEditor({ product }) {
                           value={row.images[0]?.url ?? ""}
                           onChange={(e) => {
                             const selected = form.images.find(({ url }) => url === e.target.value);
-                            updateRow(index, "images", selected ? [selected] : []);
+                            const rest = row.images.slice(1);
+                            updateRow(
+                              index,
+                              "images",
+                              selected
+                                ? [selected, ...rest.filter((image) => image.url !== selected.url)]
+                                : rest
+                            );
                           }}
                         >
                           <option value="">Use product gallery</option>
@@ -704,6 +711,11 @@ export function ProductEditor({ product }) {
                         </select>
                       </EditorField>
                     </div>
+                    <ImageUploader
+                      label="Variant images"
+                      images={row.images}
+                      onChange={(value) => updateRow(index, "images", value)}
+                    />
                   </details>
                 ))}
               </div>
@@ -717,6 +729,11 @@ export function ProductEditor({ product }) {
                 Pricing
               </h2>
               <PriceFields row={activeRow} update={updateSimple} />
+              <ImageUploader
+                label="Variant images"
+                images={activeRow.images}
+                onChange={(value) => updateSimple("images", value)}
+              />
             </section>
             <section className={layout} aria-labelledby="inventory-heading">
               <h2 id="inventory-heading" className={heading}>
@@ -801,7 +818,7 @@ export function ProductEditor({ product }) {
             onChange={(value) => update("slug", value)}
             pattern="[a-z0-9]+(-[a-z0-9]+)*"
             disabled={Boolean(
-              product && (original.status !== "draft" || product.canonicalSlugLocked)
+              product && (original.status !== "draft" || original.canonicalSlugLocked)
             )}
           />
           <details className="text-sm">

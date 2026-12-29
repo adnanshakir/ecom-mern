@@ -581,9 +581,10 @@ function Checkout() {
               eligibility &&
               !eligibility.prepaid &&
               !eligibility.cod &&
-              !Object.values(quote?.eligibilityReasons ?? {}).some(
-                (reason) => reason.code !== "DELIVERY_UNAVAILABLE"
-              ) && (
+              (!Object.keys(quote?.eligibilityReasons ?? {}).length ||
+                Object.values(quote.eligibilityReasons).some(
+                  (reason) => reason.code === "DELIVERY_UNAVAILABLE"
+                )) && (
                 <p role="status" className="text-sm">
                   Delivery is unavailable for this pincode. Please select another address.
                 </p>

@@ -110,7 +110,10 @@ export async function addCatalogVariant(product, data, { session, userId, reason
 
 export async function editCatalogVariant(existing, changes, { session, siblings }) {
   assertVariantValues({ ...existing.toObject(), ...changes });
-  if (changes.isActive !== false && (changes.options || changes.isActive === true)) {
+  if (
+    (changes.isActive ?? existing.isActive) !== false &&
+    (changes.options || changes.isActive === true)
+  ) {
     assertCombination(changes.options ?? existing.options, siblings, existing._id);
   }
   if (changes.sku && changes.sku !== existing.sku) {

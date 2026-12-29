@@ -342,6 +342,7 @@ function InventoryOverview() {
           onSaved={() => {
             setNotice("Stock adjustment saved.");
             setSheet(null);
+            setSelected([]);
             setRevision((value) => value + 1);
           }}
         />

@@ -12,7 +12,11 @@ import {
   validateReferences,
   withShippingReadiness,
 } from "../../services/catalogProducts.js";
-import { notifyRestock } from "../../services/notificationTriggers.js";
+import {
+  getEffectiveVariantPrice,
+  notifyPriceDrop,
+  notifyRestock,
+} from "../../services/notificationTriggers.js";
 import mongoose from "mongoose";
 import { catalogReadinessReport } from "../../services/catalogReadiness.js";
 import { updateProductSchema } from "../../validations/admin/product.validation.js";
@@ -185,13 +189,15 @@ export const getProductById = async (req, res, next) => {
 };
 
 // ---------------- UPDATE ----------------
-// updates product fields only — variants are managed via separate variant endpoints
 export const updateProduct = async (req, res, next) => {
   try {
     const { variantChanges, ...updates } = req.body;
     delete updates.variants;
-    const { product, variants } = await mongoose.connection.transaction(async (session) => {
-      const product = await Product.findById(req.params.id).session(session);
+    const result = await mongoose.connection.transaction(async (session) => {
+      // Serialize sibling changes with other edits and CSV rollback on this parent.
+      const product = variantChanges
+        ? await Product.findByIdAndUpdate(req.params.id, { $inc: { __v: 1 } }, { session, new: true })
+        : await Product.findById(req.params.id).session(session);
       if (!product) throw new ApiError(404, "Product not found");
       if (
         updates.slug &&
@@ -212,14 +218,21 @@ export const updateProduct = async (req, res, next) => {
       }
       if (wasActive || product.status === "active") product.canonicalSlugLocked = true;
       const variants = await ProductVariant.find({ product: product._id }).session(session);
+      const hadStock = variants.some((variant) => variant.stock > 0);
+      const drops = [];
       const changedIds = new Set();
       for (const { id, changes } of variantChanges?.update ?? []) {
-        const existing = variants.find((variant) => String(variant._id) === id);
+        const existing = variants.find((variant) => variant._id.equals(id));
         if (!existing) throw new ApiError(404, "Variant not found for this product");
-        if (changedIds.has(id))
+        if (changedIds.has(String(existing._id)))
           throw new ApiError(400, "A variant can only be updated once per request");
-        changedIds.add(id);
+        changedIds.add(String(existing._id));
+        const oldPrice = getEffectiveVariantPrice(existing);
         await editCatalogVariant(existing, changes, { session, siblings: variants });
+        const newPrice = getEffectiveVariantPrice(existing);
+        if (oldPrice > 0 && newPrice <= oldPrice * 0.95) {
+          drops.push({ oldPrice, newPrice, variantId: existing._id });
+        }
       }
       for (const variant of variantChanges?.create ?? []) {
         variants.push(
@@ -246,8 +259,16 @@ export const updateProduct = async (req, res, next) => {
         }
       }
       await product.save({ session, validateModifiedOnly: true });
-      return { product, variants };
+      const restocked = !hadStock && variants.some((variant) => variant.stock > 0);
+      return { product, variants, drops, restocked };
     });
+
+    const { product, variants, drops, restocked } = result;
+    const logFailure = (error) => logger.error("operation.failed", { error });
+    if (restocked) notifyRestock(product).catch(logFailure);
+    for (const { oldPrice, newPrice, variantId } of drops) {
+      notifyPriceDrop(product, oldPrice, newPrice, variantId).catch(logFailure);
+    }
 
     await logActivity({
       userId: req.user.id,
