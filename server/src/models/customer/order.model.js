@@ -35,6 +35,7 @@ const orderSchema = new mongoose.Schema(
     orderNumber: { type: String, required: true, unique: true, index: true },
     idempotencyKey: { type: String, trim: true },
     quoteId: String,
+    paymentTestShippingApplied: { type: Boolean, select: false },
     shippingBookingActive: Boolean,
     shippingCancellationRequested: Boolean,
     shippingCancellationAdmin: mongoose.Schema.Types.ObjectId,

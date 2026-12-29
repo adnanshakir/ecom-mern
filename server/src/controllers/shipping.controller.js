@@ -1,11 +1,43 @@
 import * as shipping from "../services/shipping.js";
-import { provider, customerRates } from "../services/shippingQuotes.js";
+import { provider, shippingRates } from "../services/shippingQuotes.js";
 import { config } from "../config/config.js";
+import { customerCartRates } from "../services/cartPricing.js";
+import Order from "../models/customer/order.model.js";
+import ApiError from "../utils/apiError.js";
 const send = (res, data) => res.json({ success: true, mode: config.shipping.mode, data });
 export const serviceability = async (req, res) =>
   send(res, await provider.checkServiceability(req.body.pincode));
-export const rates = async (req, res) =>
-  send(res, await customerRates(req.customerProfile, req.body));
+export const rates = async (req, res) => {
+  const { orderId, addressId, paymentMethod } = req.body;
+  const profile = req.customerProfile;
+  if (orderId) {
+    const order = await Order.findOne({ _id: orderId, customer: profile._id }).select(
+      "+paymentTestShippingApplied"
+    );
+    if (!order) throw new ApiError(404, "Order not found");
+    const method = order.payment.method === "cod" ? "cod" : "prepaid";
+    if (
+      order.paymentTestShippingApplied &&
+      order.shippingMode === config.shipping.mode &&
+      order.shippingPackage &&
+      order.shippingOption &&
+      (!paymentMethod || paymentMethod === method)
+    ) {
+      return send(res, {
+        mode: order.shippingMode,
+        parcel: order.shippingPackage,
+        options: [order.shippingOption],
+      });
+    }
+    return send(
+      res,
+      await shippingRates(order.items, order.shippingAddress, paymentMethod || method)
+    );
+  }
+  const address = profile.addresses.id(addressId);
+  if (!address) throw new ApiError(404, "Address not found");
+  return send(res, await customerCartRates(profile, address, paymentMethod || "prepaid"));
+};
 export const book = async (req, res) =>
   send(res.status(201), await shipping.createShipment(req.body.orderId, req.body.fault));
 export const warehouses = async (req, res) => send(res, await provider.getWarehouses());

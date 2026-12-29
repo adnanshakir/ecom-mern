@@ -38,6 +38,9 @@ Object.assign(process.env, {
   RAZORPAY_MODE: "test",
   RAZORPAY_KEY_ID: "",
   RAZORPAY_KEY_SECRET: "",
+  PAYMENT_TEST_ENABLED: "false",
+  PAYMENT_TEST_USER_ID: "",
+  PAYMENT_TEST_PRODUCT_ID: "",
 });
 
 // Default-deny HTTP in Jest. Tests may explicitly replace this with a stub transport.

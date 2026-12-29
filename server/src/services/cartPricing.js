@@ -2,10 +2,14 @@ import { checkoutEligibility, shippingRates } from "./shippingQuotes.js";
 import crypto from "node:crypto";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { config } from "../config/config.js";
+import { logger } from "../config/logger.js";
+import Cart from "../models/customer/cart.model.js";
+import { qualifiesForPaymentTestShipping } from "./paymentTestShipping.js";
+import { normalizeShippingAddress } from "../utils/shippingAddress.js";
 
 const publicImages = (images) => (images || []).map(({ url }) => ({ url }));
 
-export async function priceCart(requestedItems, delivery) {
+export async function priceCart(requestedItems, delivery, customerProfile) {
   const variants = await ProductVariant.find(
     { _id: { $in: requestedItems.map((item) => item.variantId ?? item.variant) }, isActive: true },
     "sku hsnCode price salePrice stock images options product"
@@ -74,9 +78,30 @@ export async function priceCart(requestedItems, delivery) {
     : null;
   let deliveryQuote;
   let deliveryError;
-  if (delivery && items.length && !hasUnavailableItems && (!eligibility || eligibility[delivery.method])) {
+  let paymentTestShippingApplied = false;
+  if (
+    delivery &&
+    items.length &&
+    !hasUnavailableItems &&
+    (!eligibility || eligibility[delivery.method])
+  ) {
     try {
       deliveryQuote = await shippingRates(items, delivery.address, delivery.method, eligibility);
+      paymentTestShippingApplied = qualifiesForPaymentTestShipping({
+        customerProfile,
+        items,
+        method: delivery.method,
+        subtotalPaise,
+      });
+      if (paymentTestShippingApplied) {
+        normalizeShippingAddress(delivery.address);
+        const selected = { ...deliveryQuote.options[0], chargePaise: 0 };
+        deliveryQuote = {
+          ...deliveryQuote,
+          options: [selected, ...deliveryQuote.options.slice(1)],
+        };
+        logger.info("checkout.shipping_exemption_applied", { shippingMode: deliveryQuote.mode });
+      }
     } catch (error) {
       if (!eligibility || error.code !== "NO_ELIGIBLE_COURIER") throw error;
       deliveryError = { message: error.message, code: error.code };
@@ -99,6 +124,7 @@ export async function priceCart(requestedItems, delivery) {
         shippingPaise,
         codFeePaise,
         discountPaise,
+        ...(paymentTestShippingApplied ? ["payment-test-shipping"] : []),
         ...(delivery ? [delivery.address, delivery.method] : []),
         ...(deliveryQuote
           ? [
@@ -121,6 +147,7 @@ export async function priceCart(requestedItems, delivery) {
     .digest("hex");
   return {
     items,
+    ...(paymentTestShippingApplied && { paymentTestShippingApplied }),
     ...(eligibility && { eligibility }),
     ...(deliveryQuote && { delivery: deliveryQuote }),
     ...(deliveryError && { deliveryError }),
@@ -136,7 +163,32 @@ export async function priceCart(requestedItems, delivery) {
       total: hasSafeTotal ? totalPaise / 100 : null,
       totalPaise: hasSafeTotal ? totalPaise : null,
       canCheckout:
-        items.length > 0 && !hasUnavailableItems && hasSafeTotal && (!delivery || Boolean(deliveryQuote)),
+        items.length > 0 &&
+        !hasUnavailableItems &&
+        hasSafeTotal &&
+        (!delivery || Boolean(deliveryQuote)),
     },
   };
+}
+
+async function customerCartItems(profile) {
+  const cart = await Cart.findOne({ customer: profile._id }).select("items").lean();
+  return cart?.items ?? [];
+}
+
+export async function priceCustomerCart(profile, delivery) {
+  return priceCart(await customerCartItems(profile), delivery, profile);
+}
+
+export async function customerCartRates(profile, address, method) {
+  const items = await customerCartItems(profile);
+  const quote = await priceCart(items, { address, method }, profile);
+  return (
+    quote.delivery ??
+    shippingRates(
+      items.map(({ variant, quantity }) => ({ variantId: variant, quantity })),
+      address,
+      method
+    )
+  );
 }
