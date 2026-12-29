@@ -8,24 +8,30 @@ import ImportJob from "../../models/admin/importJob.model.js";
 
 export const getDashboardStats = async (req, res, next) => {
   try {
-    const [totalProducts, totalCategories, totalBrands, lowStockVariants, latestActivity, recentImports] =
-      await Promise.all([
-        Product.countDocuments(),
-        Category.countDocuments(),
-        Brand.countDocuments(),
-        ProductVariant.find({ stock: { $lt: config.lowStockThreshold } })
-          .populate("product", "name")
-          .select("sku stock product"),
-        ActivityLog.find()
-          .populate("user", "name role")
-          .sort({ createdAt: -1 })
-          .limit(10),
-        ImportJob.find()
-          .select("fileName status successCount skippedCount totalProducts createdAt user")
-          .populate("user", "name role")
-          .sort({ createdAt: -1 })
-          .limit(5),
-      ]);
+    const [
+      totalProducts,
+      totalCategories,
+      totalBrands,
+      lowStockVariants,
+      latestActivity,
+      recentImports,
+    ] = await Promise.all([
+      Product.countDocuments(),
+      Category.countDocuments(),
+      Brand.countDocuments(),
+      ProductVariant.find({
+        isActive: { $ne: false },
+        $expr: { $lt: ["$stock", { $ifNull: ["$lowStockThreshold", config.lowStockThreshold] }] },
+      })
+        .populate("product", "name")
+        .select("sku stock product"),
+      ActivityLog.find().populate("user", "name role").sort({ createdAt: -1 }).limit(10),
+      ImportJob.find()
+        .select("fileName status successCount skippedCount totalProducts createdAt user")
+        .populate("user", "name role")
+        .sort({ createdAt: -1 })
+        .limit(5),
+    ]);
 
     res.status(200).json({
       success: true,

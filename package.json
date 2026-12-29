@@ -20,7 +20,11 @@
     "test:shipping:e2e": "pnpm --dir e2e exec playwright test -c shipping.config.mjs",
     "test:shipping:smoke": "pnpm test:shipping:e2e --grep @smoke",
     "test:shipping:report": "pnpm --dir e2e exec playwright show-report shipping-report",
-    "test:checkout": "pnpm --dir server run test --testPathPatterns=\"checkout|razorpay|cartPricing\""
+    "test:checkout": "pnpm --dir server run test --testPathPatterns=ordersAndPayments",
+    "test:products": "pnpm --dir server test --testPathPatterns=\"product|catalogAndGuestMerge|csvImport\"",
+    "test:inventory": "pnpm --dir server test --testPathPatterns=\"inventory|ordersAndPayments\"",
+    "test:catalog": "pnpm test:products && pnpm test:inventory && pnpm --dir server test --testPathPatterns=shippingProvider && pnpm --dir client test && pnpm test:shipping:e2e catalog.spec.mjs",
+    "catalog:readiness": "node server/src/scripts/catalogReadiness.js"
   },
   "devDependencies": {
     "husky": "^9.1.7",

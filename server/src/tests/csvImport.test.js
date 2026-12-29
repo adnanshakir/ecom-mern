@@ -668,6 +668,44 @@ describe("POST /api/products/import/confirm", () => {
   });
 });
 
+it("exports the current template and validates explicit prices and shipping fields before import", async () => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const template = await request(app).get("/api/products/import/template").set(headers);
+  expect(template.status).toBe(200);
+  expect(template.text).toContain('"MRP","Selling price"');
+  const csv = [
+    "Title,URL handle,Vendor,Product category,SKU,MRP,Selling price,HSN code,GST rate (%),Shared packed weight,Shared weight unit,Shared length (cm),Shared width (cm),Shared height (cm),Payment policy,Shipping policy",
+    "Catalog pouch,catalog-pouch,Fixture brand,Fixture category,csv-new,49.99,39.99,1234,0,2,oz,20,10,4,prepaid_only,free",
+    "Invalid product,invalid-product,Fixture brand,Fixture category,csv-bad,10,11,,,,,,,,,",
+  ].join("\n");
+  const preview = await request(app)
+    .post("/api/products/import/preview")
+    .set(headers)
+    .attach("file", Buffer.from(csv), "catalog.csv");
+  expect(preview.status).toBe(200);
+  expect(preview.body.data).toMatchObject({ validCount: 1, invalidCount: 1 });
+  expect(preview.body.data.products[0].variants[0].warnings).toEqual([]);
+  expect(preview.body.data.products[1].variants[0].errors.join(" ")).toMatch(/sale price/i);
+  const confirmed = await request(app)
+    .post("/api/products/import/confirm")
+    .set(headers)
+    .send({ fileName: "catalog.csv", products: preview.body.data.products });
+  expect(confirmed.status).toBe(201);
+  expect(await ProductVariant.findOne({ sku: "CSV-NEW" }).lean()).toMatchObject({
+    price: 49.99,
+    salePrice: 39.99,
+    gstRate: 0,
+  });
+  expect(await Product.findOne({ name: "Catalog pouch" }).lean()).toMatchObject({
+    status: "draft",
+    paymentPolicy: "prepaid_only",
+    shippingPolicy: "free",
+  });
+  const exported = await request(app).get("/api/products/export").set(headers);
+  expect(exported.text).toContain('"CSV-NEW"');
+  expect(exported.text).toContain('"prepaid_only","free"');
+});
+
 describe("POST /api/products/import/:id/rollback", () => {
   it("rejects rollback once an imported variant has later inventory movements", async () => {
     const headers = { Authorization: `Bearer ${adminToken}` };

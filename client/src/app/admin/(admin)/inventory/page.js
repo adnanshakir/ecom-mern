@@ -1,360 +1,359 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useSelector } from "react-redux";
-import { Loader2, Plus, Search } from "lucide-react";
-
-import { getVariants } from "@/services/admin/variants";
-import { useProductPicker } from "@/hooks/admin/useProductPicker";
-import { useInventoryMovements } from "@/hooks/admin/useInventoryMovements";
-import { movementTypes } from "@/schemas/admin/inventory";
-import { ApiErrorSummary } from "@/components/shared/ApiErrorSummary";
+import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
-import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
-import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "@/components/ui/dialog";
-import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { InventorySheet, displayDate } from "@/components/admin/inventory/InventorySheet";
+import {
+  EditorField,
+  EditorInput,
+  editorSelect,
+} from "@/components/admin/products/ProductEditorFields";
+import { ShippingPagination } from "@/components/admin/orders/ShippingPagination";
+import { useBrands } from "@/hooks/admin/useBrands";
+import { useCategories } from "@/hooks/admin/useCategories";
+import { exportInventory, getInventory } from "@/services/admin/inventory";
 
-const CAN_WRITE_ROLES = ["super_admin", "admin"];
-const CAN_RECONCILE_ROLES = ["super_admin", "admin"];
+const stockLabel = (row) =>
+  !row.active
+    ? "Inactive"
+    : row.stock <= 0
+      ? "Out of stock"
+      : row.stock < row.threshold
+        ? "Low stock"
+        : "In stock";
+const failureText = (error) => error.response?.data?.message ?? error.message;
+const status = [
+  ["", "All stock"],
+  ["in", "In stock"],
+  ["low", "Low stock"],
+  ["out", "Out of stock"],
+  ["inactive", "Inactive variants"],
+];
+const ordering = [
+  ["name:asc", "Product name"],
+  ["sku:asc", "SKU"],
+  ["stock:asc", "Stock, low to high"],
+  ["stock:desc", "Stock, high to low"],
+];
 
-export default function InventoryPage() {
-  const role = useSelector((state) => state.auth.user?.role);
-  const canWrite = CAN_WRITE_ROLES.includes(role);
-  const canReconcile = CAN_RECONCILE_ROLES.includes(role);
+function InventoryOverview() {
+  const variant = useSearchParams().get("variant") || undefined;
+  const canWrite = ["super_admin", "admin"].includes(useSelector((state) => state.auth.user?.role));
+  const { categories } = useCategories();
+  const { brands } = useBrands();
+  const [filters, setFilters] = useState({
+    search: "",
+    stock: "",
+    category: "",
+    brand: "",
+    order: "name:asc",
+    page: 1,
+  });
+  const [selected, setSelected] = useState([]);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [sheet, setSheet] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const directOpened = useRef(null);
 
-  const { products, pagination, loading, search, setSearch, page, setPage } = useProductPicker();
+  useEffect(() => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      const { order, ...query } = filters;
+      const [sort, direction] = order.split(":");
+      getInventory({ ...query, variant, sort, direction }, controller.signal)
+        .then(({ data }) => {
+          setError(null);
+          setResult(data);
+          if (
+            variant &&
+            canWrite &&
+            directOpened.current !== variant &&
+            data.data[0]?._id === variant
+          ) {
+            directOpened.current = variant;
+            setSheet({ row: data.data[0], mode: "adjust" });
+          }
+        })
+        .catch((failure) => {
+          if (!controller.signal.aborted) setError(failureText(failure));
+        });
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [filters, revision, variant, canWrite]);
 
-  const [selectedProduct, setSelectedProduct] = useState(null);
-  const [variants, setVariants] = useState([]);
-  const [variantsLoading, setVariantsLoading] = useState(false);
-  const [selectedVariantId, setSelectedVariantId] = useState("");
-
-  const selectProduct = (product) => {
-    setSelectedProduct(product);
-    setSelectedVariantId("");
-    setVariantsLoading(true);
-    getVariants(product._id)
-      .then(({ data }) => setVariants(data.data))
-      .finally(() => setVariantsLoading(false));
+  const setFilter = (field, value) => {
+    setSelected([]);
+    setFilters((previous) => ({ ...previous, page: 1, [field]: value }));
   };
 
+  async function download() {
+    setExporting(true);
+    setError(null);
+    try {
+      const { order, ...query } = filters;
+      const [sort, direction] = order.split(":");
+      const { data } = await exportInventory({
+        ...query,
+        variant,
+        sort,
+        direction,
+        ...(selected.length && { ids: selected.join(",") }),
+      });
+      const url = URL.createObjectURL(data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "fibio-inventory.csv";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (failure) {
+      setError(failureText(failure));
+    } finally {
+      setExporting(false);
+    }
+  }
+  const rows = result?.data ?? [];
+  const selectedAll = rows.length > 0 && rows.every((row) => selected.includes(row._id));
+
   return (
-    <div className="grid gap-4">
-      <h1 className="text-xl font-semibold">Inventory</h1>
-
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-medium">Select a product</CardTitle>
-        </CardHeader>
-        <CardContent className="grid gap-3">
-          <div className="relative w-full max-w-sm">
-            <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-            <Input
-              className="pl-8"
-              placeholder="Search products..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-
-          {loading ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              Loading products...
-            </div>
-          ) : (
-            <>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {products.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={2} className="text-muted-foreground">
-                        No products found.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                  {products.map((p) => (
-                    <TableRow
-                      key={p._id}
-                      onClick={() => selectProduct(p)}
-                      className={"cursor-pointer" + (selectedProduct?._id === p._id ? " bg-accent" : "")}
-                    >
-                      <TableCell>{p.name}</TableCell>
-                      <TableCell className="capitalize text-muted-foreground">{p.status}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-
-              <div className="flex items-center justify-between text-sm text-muted-foreground">
-                <span>
-                  Page {pagination.page} of {pagination.pages || 1} ({pagination.total} total)
-                </span>
-                <div className="flex gap-2">
-                  <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                    Previous
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page >= (pagination.pages || 1)}
-                    onClick={() => setPage(page + 1)}
-                  >
-                    Next
-                  </Button>
-                </div>
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      {selectedProduct && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-sm font-medium">Variant — {selectedProduct.name}</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {variantsLoading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="size-4 animate-spin" />
-                Loading variants...
-              </div>
-            ) : (
-              <Select value={selectedVariantId} onValueChange={setSelectedVariantId}>
-                <SelectTrigger className="w-full max-w-xs">
-                  <SelectValue placeholder="Select variant">
-                    {variants.find((v) => v._id === selectedVariantId)?.sku}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {variants.map((v) => (
-                    <SelectItem key={v._id} value={v._id}>
-                      {v.sku} — stock: {v.stock}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </CardContent>
-        </Card>
+    <div className="grid min-w-0 gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-semibold">Inventory</h1>
+        <Button variant="outline" disabled={exporting} onClick={download}>
+          <Download />
+          {exporting
+            ? "Exporting..."
+            : selected.length
+              ? "Export selected (" + selected.length + ")"
+              : "Export CSV"}
+        </Button>
+      </header>
+      {variant && (
+        <Link href="/admin/inventory" className="w-fit text-sm underline underline-offset-4">
+          Show all inventory
+        </Link>
       )}
-
-      {selectedVariantId && (
-        <VariantMovements variantId={selectedVariantId} canWrite={canWrite} canReconcile={canReconcile} />
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <EditorInput
+          label="Search inventory"
+          type="search"
+          className="min-w-0"
+          placeholder="Product or SKU"
+          value={filters.search}
+          onChange={(value) => setFilter("search", value)}
+        />
+        <EditorField label="Stock status">
+          <select
+            className={editorSelect}
+            value={filters.stock}
+            onChange={(e) => setFilter("stock", e.target.value)}
+          >
+            {status.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </EditorField>
+        {[
+          ["category", "Category", categories],
+          ["brand", "Brand", brands],
+        ].map(([key, label, options]) => (
+          <EditorField key={key} label={label}>
+            <select
+              className={editorSelect}
+              value={filters[key]}
+              onChange={(e) => setFilter(key, e.target.value)}
+            >
+              <option value="">All</option>
+              {options.map(({ _id, name }) => (
+                <option key={_id} value={_id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </EditorField>
+        ))}
+        <EditorField label="Sort by">
+          <select
+            className={editorSelect}
+            value={filters.order}
+            onChange={(e) => setFilter("order", e.target.value)}
+          >
+            {ordering.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </EditorField>
+      </div>
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm">
+          {notice}
+        </p>
+      )}
+      {!result && !error && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading inventory...
+        </p>
+      )}
+      {result && (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-8">
+                <input
+                  type="checkbox"
+                  aria-label="Select all rows on this page"
+                  checked={selectedAll}
+                  onChange={(e) => setSelected(e.target.checked ? rows.map(({ _id }) => _id) : [])}
+                />
+              </TableHead>
+              <TableHead>Product and variant</TableHead>
+              <TableHead className="text-right">Available</TableHead>
+              <TableHead className="hidden md:table-cell">Status</TableHead>
+              <TableHead className="hidden lg:table-cell">Last stock change</TableHead>
+              <TableHead>
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {!rows.length && (
+              <TableRow>
+                <TableCell colSpan={6} className="text-muted-foreground">
+                  No matching inventory.
+                </TableCell>
+              </TableRow>
+            )}
+            {rows.map((row) => (
+              <TableRow key={row._id}>
+                <TableCell className="align-top">
+                  <input
+                    type="checkbox"
+                    aria-label={"Select " + row.sku}
+                    checked={selected.includes(row._id)}
+                    onChange={(e) =>
+                      setSelected((ids) =>
+                        e.target.checked ? [...ids, row._id] : ids.filter((id) => id !== row._id)
+                      )
+                    }
+                  />
+                </TableCell>
+                <TableCell className="max-w-52 whitespace-normal">
+                  <div className="flex items-start gap-2">
+                    {row.product.thumbnail && (
+                      <span
+                        aria-hidden="true"
+                        className="hidden size-9 shrink-0 rounded-md bg-muted bg-cover bg-center sm:block"
+                        style={{
+                          backgroundImage: "url(" + JSON.stringify(row.product.thumbnail) + ")",
+                        }}
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <Link
+                        href={"/admin/products/" + row.product._id}
+                        className="font-medium underline-offset-4 hover:underline"
+                      >
+                        {row.product.name}
+                      </Link>
+                      <p className="break-words text-xs text-muted-foreground">
+                        {row.options?.map(({ value }) => value).join(" / ") || "Default variant"} ·{" "}
+                        {row.sku || "SKU unavailable"}
+                      </p>
+                      <p className="text-xs text-muted-foreground md:hidden">
+                        {stockLabel(row)} · Alert below {row.threshold}
+                      </p>
+                    </div>
+                  </div>
+                </TableCell>
+                <TableCell className="text-right font-medium tabular-nums">{row.stock}</TableCell>
+                <TableCell className="hidden md:table-cell">
+                  {stockLabel(row)}
+                  <p className="text-xs text-muted-foreground">Alert below {row.threshold}</p>
+                </TableCell>
+                <TableCell className="hidden lg:table-cell">
+                  {displayDate(row.lastInventoryUpdate)}
+                </TableCell>
+                <TableCell>
+                  <div className="flex flex-col items-end gap-0.5 sm:flex-row sm:justify-end">
+                    {canWrite && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setSheet({ row, mode: "adjust" })}
+                        aria-label={"Adjust " + row.sku}
+                      >
+                        Adjust
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setSheet({ row, mode: "history" })}
+                      aria-label={"History for " + row.sku}
+                    >
+                      History
+                    </Button>
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {result && (
+        <ShippingPagination
+          page={filters.page}
+          onPage={(page) => setFilter("page", page)}
+          hasMore={filters.page < result.pagination.pages}
+        />
+      )}
+      {sheet && (
+        <InventorySheet
+          key={sheet.row._id + sheet.mode}
+          {...sheet}
+          canWrite={canWrite}
+          onClose={() => setSheet(null)}
+          onSaved={() => {
+            setNotice("Stock adjustment saved.");
+            setSheet(null);
+            setRevision((value) => value + 1);
+          }}
+        />
       )}
     </div>
   );
 }
 
-function VariantMovements({ variantId, canWrite, canReconcile }) {
-  const {
-    movements,
-    page,
-    setPage,
-    pagination,
-    loading,
-    error,
-    dialogOpen,
-    setDialogOpen,
-    form,
-    formError,
-    submitting,
-    openCreateDialog,
-    submit,
-    reconcileResult,
-    reconciling,
-    reconcile,
-  } = useInventoryMovements(variantId);
-
+export default function InventoryPage() {
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-center justify-between">
-        <CardTitle>Movement history</CardTitle>
-        <div className="flex gap-2">
-          {canReconcile && (
-            <Button variant="outline" size="sm" onClick={reconcile} disabled={reconciling}>
-              {reconciling && <Loader2 className="size-4 animate-spin" />}
-              Reconcile
-            </Button>
-          )}
-          {canWrite && (
-            <Button size="sm" onClick={openCreateDialog}>
-              <Plus className="size-4" />
-              Record movement
-            </Button>
-          )}
-        </div>
-      </CardHeader>
-      <CardContent className="grid gap-4">
-        {reconcileResult && (
-          <p className={reconcileResult.hasDrift ? "text-sm text-destructive" : "text-sm text-emerald-500"}>
-            {reconcileResult.sku}: ledger says {reconcileResult.computedStock}, variant shows{" "}
-            {reconcileResult.currentStock}
-            {reconcileResult.hasDrift ? " — drift detected." : " — in sync."}
-          </p>
-        )}
-
-        {loading && (
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />
-            Loading history...
-          </div>
-        )}
-
-        {!loading && error && <p className="text-sm text-destructive">{error}</p>}
-
-        {!loading && !error && (
-          <>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Change</TableHead>
-                  <TableHead>Stock</TableHead>
-                  <TableHead>By</TableHead>
-                  <TableHead>Date</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {movements.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={5} className="text-muted-foreground">
-                      No movements recorded yet.
-                    </TableCell>
-                  </TableRow>
-                )}
-                {movements.map((m) => (
-                  <TableRow key={m._id}>
-                    <TableCell className="capitalize">{m.type}</TableCell>
-                    <TableCell className={m.quantityChange >= 0 ? "text-emerald-500" : "text-destructive"}>
-                      {m.quantityChange >= 0 ? "+" : ""}
-                      {m.quantityChange}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {m.previousStock} → {m.newStock}
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">{m.user?.name || "—"}</TableCell>
-                    <TableCell className="text-muted-foreground">{new Date(m.createdAt).toLocaleString()}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-            <div className="flex items-center justify-between pt-2 text-sm text-muted-foreground">
-              <span>
-                Page {pagination.page} of {pagination.pages || 1} ({pagination.total} total)
-              </span>
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
-                  Previous
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={page >= (pagination.pages || 1)}
-                  onClick={() => setPage(page + 1)}
-                >
-                  Next
-                </Button>
-              </div>
-            </div>
-          </>
-        )}
-      </CardContent>
-
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Record movement</DialogTitle>
-            <DialogDescription>
-              Correction takes a signed delta (e.g. -3 to reduce stock). All other types must be a positive quantity.
-              History shows the signed change, before/after stock, and the user who recorded it.
-            </DialogDescription>
-          </DialogHeader>
-
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(submit)} className="grid gap-4" noValidate>
-              <FormField
-                control={form.control}
-                name="type"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Type</FormLabel>
-                    <Select value={field.value} onValueChange={field.onChange}>
-                      <FormControl>
-                        <SelectTrigger className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        {movementTypes.map((t) => (
-                          <SelectItem key={t} value={t} className="capitalize">
-                            {t}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="quantity"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Quantity</FormLabel>
-                    <FormControl>
-                      <Input type="number" {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={form.control}
-                name="reason"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Reason (optional)</FormLabel>
-                    <FormControl>
-                      <Input {...field} />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <ApiErrorSummary message={formError} />
-
-              <DialogFooter>
-                <Button type="submit" disabled={submitting}>
-                  {submitting && <Loader2 className="animate-spin" />}
-                  Record
-                </Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        </DialogContent>
-      </Dialog>
-    </Card>
+    <Suspense fallback={<p role="status">Loading inventory...</p>}>
+      <InventoryOverview />
+    </Suspense>
   );
 }
