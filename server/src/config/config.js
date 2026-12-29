@@ -16,6 +16,10 @@ export function loadConfig(env = runtimeEnv) {
   const production = () => environment(env).appEnv !== "development";
   const integer = (key, fallback, min, max) => integerSetting(env, key, fallback, min, max);
   const flag = (key, fallback = false) => booleanSetting(env, key, fallback);
+  const objectId = (key) => {
+    const id = value(key);
+    return /^[a-f\d]{24}$/i.test(id) ? id.toLowerCase() : null;
+  };
   const origin = (key, raw) => {
     let url;
     try {
@@ -196,6 +200,15 @@ export function loadConfig(env = runtimeEnv) {
       mode: value("RAZORPAY_MODE", selected.profile.paymentMode),
       timeoutMs: integer("RAZORPAY_TIMEOUT_MS", 10000, 100, 120000),
     },
+    get paymentTest() {
+      const userId = objectId("PAYMENT_TEST_USER_ID");
+      const productId = objectId("PAYMENT_TEST_PRODUCT_ID");
+      return {
+        enabled: value("PAYMENT_TEST_ENABLED") === "true" && Boolean(userId && productId),
+        userId,
+        productId,
+      };
+    },
 
     get cookieOptions() {
       return {
@@ -210,7 +223,8 @@ export function loadConfig(env = runtimeEnv) {
 
   if (!["development", "test", "production"].includes(config.nodeEnv))
     throw new Error("Invalid NODE_ENV");
-  if (!frontendOrigins().length) throw new Error("Missing required environment variable: FRONTEND_URL");
+  if (!frontendOrigins().length)
+    throw new Error("Missing required environment variable: FRONTEND_URL");
   void config.allowedOrigins;
   void config.betterAuth.url;
   const { keyId, keySecret, webhookSecret, mode } = config.razorpay;
