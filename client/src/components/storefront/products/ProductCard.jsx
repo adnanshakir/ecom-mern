@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ImageIcon, Heart, Loader2, ShoppingCart, Check } from "lucide-react";
 import { useSelector } from "react-redux";
 import { toast } from "sonner";
-import { getDisplayPrice, isInStock } from "@/lib/productPrice";
+import { getDisplayPrice } from "@/lib/productPrice";
 import { formatPrice } from "@/lib/formatCurrency";
 import { cn } from "@/lib/utils";
 import { useWishlist } from "@/hooks/storefront/useWishlist";
@@ -22,8 +22,6 @@ import { productPath } from "@/lib/storefrontQuery";
  */
 export function ProductCard({ product, showCartOnHover = false, heading: Heading = "h3" }) {
   const thumbnail = product.images?.[0]?.url;
-  const price = getDisplayPrice(product.variants);
-  const inStock = isInStock(product.variants);
 
   // ----- Wishlist -----
   const isCustomerAuthed = useSelector((state) => state.customerAuth.status === "authenticated");
@@ -32,13 +30,14 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
   // ----- Cart -----
   const { items, addItem, isVariantPending: isCartPending } = useCart();
 
-  // Pick the first in-stock variant (cheapest effective price)
-  const defaultVariant =
-    product.variants
-      ?.filter((v) => v.stock > 0)
-      .sort((a, b) => (a.salePrice || a.price) - (b.salePrice || b.price))[0] ||
-    product.variants?.[0];
-
+  // Price and add the same purchasable SKU, including wholesale minimums.
+  const available = product.variants?.filter((v) => v.stock >= (v.minPurchaseQuantity ?? 1));
+  const inStock = Boolean(available?.length);
+  const defaultVariant = [...(inStock ? available : product.variants ?? [])].sort(
+    (a, b) => (a.salePrice ?? a.price) - (b.salePrice ?? b.price)
+  )[0];
+  const minimum = defaultVariant?.minPurchaseQuantity ?? 1;
+  const price = defaultVariant ? getDisplayPrice([defaultVariant]) : 0;
   const variantId = defaultVariant?._id;
   const isAddingToCart = variantId ? isCartPending(variantId) : false;
   const isAlreadyInCart = variantId
@@ -48,7 +47,10 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
     : false;
 
   // Discount badge
-  const discountedVariant = product.variants?.find((v) => v.salePrice && v.salePrice < v.price);
+  const discountedVariant =
+    defaultVariant?.salePrice != null && defaultVariant.salePrice < defaultVariant.price
+      ? defaultVariant
+      : null;
   const discountPercent = discountedVariant
     ? Math.round((1 - discountedVariant.salePrice / discountedVariant.price) * 100)
     : null;
@@ -78,17 +80,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
       toast.info("Already in your cart.");
       return;
     }
-    const result = await addItem(variantId, 1, {
-      variant: {
-        ...defaultVariant,
-        product: {
-          _id: product._id,
-          name: product.name,
-          slug: product.slug,
-          images: product.images,
-        },
-      },
-    });
+    const result = await addItem(variantId, minimum);
     if (result?.error || result.payload?.cancelled) return;
     toast.success(`${product.name} added to cart`);
   };
@@ -157,7 +149,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
               ) : (
                 <>
                   <ShoppingCart className="size-3.5" />
-                  <span>Add to Cart</span>
+                  <span>{minimum > 1 ? `Add ${minimum} to Cart` : "Add to Cart"}</span>
                 </>
               )}
             </button>
@@ -221,7 +213,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
             ) : (
               <>
                 <ShoppingCart className="size-3.5" />
-                <span>Add to Cart</span>
+                <span>{minimum > 1 ? `Add ${minimum} to Cart` : "Add to Cart"}</span>
               </>
             )}
           </button>
