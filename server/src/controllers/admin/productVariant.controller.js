@@ -79,6 +79,27 @@ export const getVariantById = async (req, res, next) => {
   }
 };
 
+// Serialize changes to sellability on the parent, even when two admins edit different SKUs.
+async function guardRemoval(productId, variantId, session) {
+  const product = await Product.findByIdAndUpdate(
+    productId,
+    { $inc: { __v: 1 } },
+    { session }
+  ).select("status");
+  if (!product) throw new ApiError(404, "Product not found");
+  if (
+    product.status === "active" &&
+    !(await ProductVariant.exists({
+      product: productId,
+      _id: { $ne: variantId },
+      isActive: true,
+      price: { $type: "number" },
+    }).session(session))
+  ) {
+    throw new ApiError(400, "An active product requires a sellable variant", "PRODUCT_INCOMPLETE");
+  }
+}
+
 // ---------------- UPDATE a variant ----------------
 export const updateVariant = async (req, res, next) => {
   try {
@@ -88,6 +109,9 @@ export const updateVariant = async (req, res, next) => {
       );
       const existing = siblings.find((variant) => String(variant._id) === req.params.id);
       if (!existing) throw new ApiError(404, "Variant not found");
+      if (req.body.isActive === false && existing.isActive) {
+        await guardRemoval(existing.product, existing._id, session);
+      }
       const oldPrice = getEffectiveVariantPrice(existing);
       const variant = await editCatalogVariant(existing, { ...req.body }, { session, siblings });
       return { variant, oldPrice };
@@ -114,21 +138,18 @@ export const updateVariant = async (req, res, next) => {
 // ---------------- DELETE a variant ----------------
 export const deleteVariant = async (req, res, next) => {
   try {
-    const variant = await ProductVariant.findOne({
-      _id: req.params.id,
-      product: req.params.productId,
+    await mongoose.connection.transaction(async (session) => {
+      const variant = await ProductVariant.findOne({
+        _id: req.params.id,
+        product: req.params.productId,
+      }).session(session);
+      if (!variant) throw new ApiError(404, "Variant not found");
+      await guardRemoval(variant.product, variant._id, session);
+      if ((await ProductVariant.countDocuments({ product: variant.product }).session(session)) === 1) {
+        throw new ApiError(400, "Cannot delete the only variant of a product. Delete the product instead.");
+      }
+      await variant.deleteOne({ session });
     });
-    if (!variant) throw new ApiError(404, "Variant not found");
-
-    const variantCount = await ProductVariant.countDocuments({ product: variant.product });
-    if (variantCount === 1) {
-      throw new ApiError(
-        400,
-        "Cannot delete the only variant of a product. Delete the product instead."
-      );
-    }
-
-    await variant.deleteOne();
 
     res.status(200).json({ success: true, message: "Variant deleted" });
   } catch (err) {
