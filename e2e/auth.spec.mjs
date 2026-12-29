@@ -247,4 +247,57 @@ test.describe("isolated storefront", () => {
     expect((await original.verify(await original.issue())).status()).toBe(200);
     expect(await contents()).toEqual(expected);
   });
+
+  test("mobile product cards align and only the tapped item spins", async ({ page }) => {
+    const { default: Category } = await import("../server/src/models/admin/category.model.js");
+    const { default: Brand } = await import("../server/src/models/admin/brand.model.js");
+    const { default: Product } = await import("../server/src/models/admin/product.model.js");
+    const { default: Variant } = await import("../server/src/models/admin/productVariant.model.js");
+    const category = await Category.create({ name: "Clothing", slug: "clothing" });
+    const brand = await Brand.create({ name: "Sample", slug: "sample" });
+    for (const [name, slug, price, salePrice] of [
+      ["Compact Sewing Kit", "compact-sewing-kit", 1999, 1349],
+      ["Travel Comb", "travel-comb", 699, 199],
+    ]) {
+      const product = await Product.create({
+        name, slug, category: category._id, brand: brand._id, status: "active",
+      });
+      await Variant.create({ product: product._id, sku: slug, price, salePrice, stock: 10 });
+    }
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/");
+    const card = name => page.locator("div.group").filter({
+      has: page.getByRole("link", { name, exact: true }),
+    }).first();
+    const kit = card("Compact Sewing Kit");
+    const comb = card("Travel Comb");
+    const button = item => item.locator("button[aria-busy]");
+    await expect(button(comb)).toBeVisible();
+    await expect(button(kit)).toBeVisible();
+    for (const width of [320, 375, 390, 430]) {
+      await page.setViewportSize({ width, height: 844 });
+      const a = await button(kit).boundingBox();
+      const b = await button(comb).boundingBox();
+      expect(Math.abs(a.y - b.y)).toBeLessThan(1);
+      expect(Math.abs(a.height - b.height)).toBeLessThan(1);
+      expect(Math.abs((await kit.boundingBox()).height - (await comb.boundingBox()).height)).toBeLessThan(1);
+    }
+    let release;
+    const hold = new Promise(resolve => { release = resolve; });
+    await page.route("**/api/customers/cart/quote", async route => {
+      await hold;
+      await route.continue();
+    });
+    try {
+      await button(comb).click();
+      await expect(button(comb)).toBeDisabled();
+      await expect(button(comb).locator(".animate-spin")).toHaveCount(1);
+      await expect(button(kit)).toBeEnabled();
+      await expect(button(kit)).toHaveText(/Add to Cart/i);
+    } finally {
+      release();
+    }
+    await expect(button(comb)).toHaveText(/In Cart/i);
+    await expect(button(kit)).toBeEnabled();
+  });
 });
