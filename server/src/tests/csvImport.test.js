@@ -669,7 +669,31 @@ describe("POST /api/products/import/confirm", () => {
 });
 
 describe("POST /api/products/import/:id/rollback", () => {
-  it("removes everything a completed import created", async () => {
+  it("rejects rollback once an imported variant has later inventory movements", async () => {
+    const headers = { Authorization: `Bearer ${adminToken}` };
+    const preview = await request(app)
+      .post("/api/products/import/preview")
+      .set(headers)
+      .attach("file", Buffer.from(validCsv), "opening-stock.csv");
+    const imported = await request(app)
+      .post("/api/products/import/confirm")
+      .set(headers)
+      .send({ fileName: "opening-stock.csv", products: preview.body.data.products });
+    expect(imported.status).toBe(201);
+    const job = await ImportJob.findById(imported.body.data.importJobId);
+    const [id] = job.createdVariantIds;
+    const adjusted = await request(app)
+      .post("/api/inventory/movements")
+      .set(headers)
+      .send({ variantId: id, type: "restock", quantity: 3, reason: "Later stock receipt" });
+    expect(adjusted.status).toBe(201);
+    const blocked = await request(app).post(`/api/products/import/${job.id}/rollback`).set(headers);
+    expect(blocked.body.code).toBe("IMPORT_CHANGED");
+    expect((await ProductVariant.findById(id)).stock).toBe(adjusted.body.data.variant.stock);
+    expect((await ImportJob.findById(job.id)).status).toBe("completed");
+  });
+
+  it("archives imported products and reverses opening stock", async () => {
     const previewRes = await request(app)
       .post("/api/products/import/preview")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -689,7 +713,13 @@ describe("POST /api/products/import/:id/rollback", () => {
     expect(rollbackRes.status).toBe(200);
 
     const products = await Product.find();
-    expect(products).toHaveLength(0);
+    expect(products).toHaveLength(1);
+    expect(products[0].status).toBe("archived");
+    expect(
+      (await ProductVariant.find({ product: products[0]._id })).every(
+        (variant) => variant.stock === 0 && !variant.isActive
+      )
+    ).toBe(true);
 
     const job = await ImportJob.findById(importJobId);
     expect(job.status).toBe("rolled_back");
@@ -719,7 +749,7 @@ describe("POST /api/products/import/:id/rollback", () => {
     expect(secondAttempt.status).toBe(400);
   });
 
-  it("deletes uploaded category and product images from ImageKit during rollback", async () => {
+  it("preserves uploaded images when archiving an import", async () => {
     const fetchSpy = jest
       .spyOn(global, "fetch")
       .mockImplementation(
@@ -758,7 +788,7 @@ describe("POST /api/products/import/:id/rollback", () => {
       .set("Authorization", `Bearer ${adminToken}`);
 
     expect(rollbackRes.status).toBe(200);
-    expect(deleteSpy).toHaveBeenCalledWith("file_ik_to_delete_001");
+    expect(deleteSpy).not.toHaveBeenCalled();
 
     fetchSpy.mockRestore();
     uploadSpy.mockRestore();

@@ -3,6 +3,7 @@ import { parse } from "csv-parse/sync";
 export const parseCsvBuffer = (buffer) => {
   const records = parse(buffer, {
     columns: true, // use the first row as object keys
+    bom: true,
     skip_empty_lines: true,
     trim: true,
   });

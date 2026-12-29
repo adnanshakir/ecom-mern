@@ -158,7 +158,7 @@ export const getPublicProductBySlug = async (req, res, next) => {
 
     const variants = await ProductVariant.find(
       { product: product._id, isActive: true },
-      "sku price salePrice stock images options"
+      "sku price salePrice stock images options minPurchaseQuantity maxPurchaseQuantity"
     );
 
     // Strip fileId from variant images — only url is needed publicly
@@ -170,6 +170,8 @@ export const getPublicProductBySlug = async (req, res, next) => {
         price: vo.price,
         salePrice: vo.salePrice,
         stock: vo.stock,
+        minPurchaseQuantity: vo.minPurchaseQuantity,
+        maxPurchaseQuantity: vo.maxPurchaseQuantity,
         images: (vo.images || []).map((img) => ({ url: img.url })),
         options: vo.options,
       };
@@ -195,6 +197,8 @@ export const getPublicProductBySlug = async (req, res, next) => {
         : null,
       seo: { metaTitle: obj.seo?.metaTitle, metaDescription: obj.seo?.metaDescription },
       featured: obj.featured,
+      paymentPolicy: obj.paymentPolicy ?? "all",
+      shippingPolicy: obj.shippingPolicy ?? "standard",
       optionTypes: obj.optionTypes,
       variants: trimmedVariants,
     };

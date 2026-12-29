@@ -5,7 +5,7 @@ import api from "@/services/storefront/customerAxios";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 const cache = new Map();
-export function DeliveryOptions() {
+export function DeliveryOptions({ productId }) {
   const saved = useSelector((s) => s.customerAuth.user?.addresses);
   const [manual, setManual] = useState(null),
     [result, setResult] = useState(null);
@@ -15,7 +15,8 @@ export function DeliveryOptions() {
   async function check(e) {
     e.preventDefault();
     active.current?.abort();
-    const cached = cache.get(pin);
+    const key = `${productId}:${pin}`;
+    const cached = cache.get(key);
     if (cached?.until > Date.now()) {
       setResult({ pin, data: cached.data });
       return;
@@ -26,13 +27,13 @@ export function DeliveryOptions() {
     try {
       const response = await api.post(
         "/shipping/serviceability",
-        { pincode: pin },
+        { pincode: pin, productId },
         { signal: controller.signal }
       );
       const data = response.data.data;
       if (!controller.signal.aborted) {
         if (cache.size >= 100) cache.delete(cache.keys().next().value);
-        cache.set(pin, { data, until: Date.now() + 300000 });
+        cache.set(key, { data, until: Date.now() + 300000 });
         setResult({ pin, data });
       }
     } catch {

@@ -29,6 +29,7 @@ const MAX_CART_ITEMS = 100;
 const initialState = {
   items: [],
   pricing: null,
+  eligibilityReasons: {},
   delivery: null,
   deliveryAddressId: "",
   paymentMethod: "prepaid",
@@ -185,6 +186,7 @@ const customerRequests = [
 const setCart = (state, payload) => {
   state.items = payload.items;
   state.pricing = payload.pricing;
+  state.eligibilityReasons = payload.eligibilityReasons ?? {};
   state.status = "succeeded";
   state.error = null;
 };

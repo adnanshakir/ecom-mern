@@ -32,6 +32,8 @@ import {
   rollbackCsvImport,
   getImportJobs,
   getImportJobById,
+  downloadCatalogTemplate,
+  exportCatalog,
 } from "../../controllers/admin/csvImport.controller.js";
 import { csvUpload } from "../../middleware/csvUpload.middleware.js";
 
@@ -51,6 +53,13 @@ router.get(
   authorize("super_admin", "admin"),
   getCatalogReadiness
 );
+router.get(
+  "/import/template",
+  authenticate,
+  authorize("super_admin", "admin"),
+  downloadCatalogTemplate
+);
+router.get("/export", authenticate, authorize("super_admin", "admin"), exportCatalog);
 
 /**
  * @route   PATCH /api/products/bulk

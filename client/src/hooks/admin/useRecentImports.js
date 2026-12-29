@@ -28,7 +28,7 @@ export function useRecentImports() {
   const rollback = (job) => {
     requestConfirm({
       title: "Roll back import?",
-      description: `This will remove all products created by import "${job.fileName || job._id}".`,
+      description: `Archive untouched products from ${job.fileName || job._id} and reverse their opening stock.`,
       confirmLabel: "Roll back",
       destructive: true,
       onConfirm: async () => {

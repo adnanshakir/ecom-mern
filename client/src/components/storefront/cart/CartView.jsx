@@ -56,6 +56,7 @@ export function CartView() {
       0
     ) / 100;
   const method = useSelector((s) => s.cart.paymentMethod);
+  const restrictions = useSelector((s) => s.cart.eligibilityReasons);
   const eligibleAddresses = saved?.filter(isDomesticAddress);
   const isAuthenticated = authStatus === "authenticated";
 
@@ -236,6 +237,14 @@ export function CartView() {
           <Card className="grid gap-4 p-5">
             <h2 className="font-semibold">Order summary</h2>
             <Separator />
+
+            {Object.values(restrictions)
+              .filter(({ code }) => code === "PRODUCT_PAYMENT_RESTRICTED")
+              .map(({ message }) => (
+                <p key={message} role="status" className="text-sm text-muted-foreground">
+                  {message}
+                </p>
+              ))}
 
             <div className="grid gap-2 text-sm">
               <div className="flex justify-between">

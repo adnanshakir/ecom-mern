@@ -117,7 +117,7 @@ function TruckIcon() {
 
 export function ProductInteractiveSection({ product, variantSelectorProps, children }) {
   const router = useRouter();
-  const [quantity, setQuantity] = useState(1);
+  const [requestedQuantity, setQuantity] = useState(1);
   const [buyNowPending, setBuyNowPending] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0); // 0 = Delivery timeline (appears first), 1 = Trust badges
   const [copiedSku, setCopiedSku] = useState(false);
@@ -132,10 +132,17 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
     toggle: toggleWishlist,
   } = useWishlist(product?._id);
 
-  const inStock = (selectedVariant?.stock || 0) > 0;
-  const price = selectedVariant?.salePrice || selectedVariant?.price;
+  const minimum = selectedVariant?.minPurchaseQuantity ?? 1;
+  const maximum = Math.min(
+    selectedVariant?.stock ?? 0,
+    selectedVariant?.maxPurchaseQuantity ?? Infinity
+  );
+  const inStock = maximum >= minimum;
+  const quantity = Math.max(minimum, Math.min(requestedQuantity, maximum));
+  const price = selectedVariant?.salePrice ?? selectedVariant?.price;
   const originalPrice = selectedVariant?.price;
-  const hasSale = !!selectedVariant?.salePrice && selectedVariant.salePrice < selectedVariant.price;
+  const hasSale =
+    selectedVariant?.salePrice != null && selectedVariant.salePrice < selectedVariant.price;
 
   const discountPercent = hasSale
     ? Math.round((1 - selectedVariant.salePrice / selectedVariant.price) * 100)
@@ -306,18 +313,20 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
         onSelect={setOption}
       />
 
-      <DeliveryOptions />
+      {product.paymentPolicy === "prepaid_only" && (
+        <p className="text-sm text-muted-foreground">Prepaid payment only</p>
+      )}
+      {product.paymentPolicy === "cod_only" && (
+        <p className="text-sm text-muted-foreground">Cash on delivery only</p>
+      )}
+      <DeliveryOptions productId={product._id} />
       {/* Action Controls (Quantity + Add to Cart + Wishlist in Row 1, Buy Now in Row 2) */}
       <div className="space-y-2.5 pt-1">
         {/* Row 1: Quantity + Add To Cart + Wishlist */}
         <div className="flex items-center gap-2.5">
           {/* Quantity Selector matching button height (38px) */}
           <div className="flex h-[38px] items-center rounded-lg border border-slate-300 dark:border-slate-700 bg-background px-1 shrink-0 shadow-2xs">
-            <QuantitySelector
-              value={quantity}
-              onChange={setQuantity}
-              max={selectedVariant?.stock || 1}
-            />
+            <QuantitySelector value={quantity} onChange={setQuantity} min={minimum} max={maximum} />
           </div>
 
           {/* Add To Cart Button */}

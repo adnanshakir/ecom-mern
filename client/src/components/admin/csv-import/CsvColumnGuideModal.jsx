@@ -1,10 +1,9 @@
 "use client";
 
-import {
-  HelpCircle,
-  Download,
-  CheckCircle2,
-} from "lucide-react";
+import { toast } from "sonner";
+import { downloadCatalogCsv } from "@/services/admin/csvImport";
+
+import { HelpCircle, Download, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -152,22 +151,10 @@ const HEADER_SPEC = [
   },
 ];
 
-const SAMPLE_CSV_CONTENT = `Title,URL handle,Description,SEO Title,SEO Description,SEO Keywords,Vendor,Product category,Category Image URL,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Cost per item,Inventory quantity,Weight value (grams),Product Image URL,Image position
-Nike Air Max 270,nike-air-max-270,Premium lifestyle sneakers with max air unit.,Buy Nike Air Max 270 Online | Fibio Wholesale,Get Nike Air Max 270 at best wholesale price. Breathable mesh upper & Max Air unit.,nike; sneakers; air max; wholesale,Nike,Footwear > Sneakers,https://images.unsplash.com/photo-1549298916-b41d501d3772,NAM270-BLK-9,883412345,Color,Black,4499,5499,2800,15,450,https://images.unsplash.com/photo-1542291026-7eec264c27ff,1
-,nike-air-max-270,,,,,,Nike,Footwear > Sneakers,https://images.unsplash.com/photo-1549298916-b41d501d3772,NAM270-WHT-9,883412346,Color,White,4499,5499,2800,10,450,https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a,2
-Urban Graphic Hoodie,urban-graphic-hoodie,Soft heavyweight fleece hoodie.,Buy Urban Graphic Hoodie | Fibio Wholesale,Soft heavyweight fleece hoodie at bulk rates.,hoodie; puma; apparel; fleece,Puma,Apparel > Hoodies,https://images.unsplash.com/photo-1516257984-b1b4d707412e,UGH-BLK-M,883412347,Size,Medium,2999,3999,1800,30,650,https://images.unsplash.com/photo-1556905055-8f358a7a47b2,1
-`;
-
 export function handleDownloadSampleCsv() {
-  const blob = new Blob([SAMPLE_CSV_CONTENT], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute("download", "sample-product-import.csv");
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  return downloadCatalogCsv("template").catch(() =>
+    toast.error("Unable to download the CSV template.")
+  );
 }
 
 export function CsvColumnGuideModal({ open, onOpenChange }) {
@@ -208,11 +195,18 @@ export function CsvColumnGuideModal({ open, onOpenChange }) {
                   3-Price System, Category Images &amp; Rich HTML Description Rules
                 </span>
                 <p className="leading-relaxed text-emerald-700/90 dark:text-emerald-300/90">
-                  1. <strong>Prices Supported:</strong> Selling Price (<code>Price</code>), Regular Price (<code>Compare-at price</code>), and Wholesale Cost (<code>Cost per item</code> — seller only).
+                  1. <strong>Prices Supported:</strong> Selling Price (<code>Price</code>), Regular
+                  Price (<code>Compare-at price</code>), and Wholesale Cost (
+                  <code>Cost per item</code> — seller only).
                   <br />
-                  2. <strong>Category Image Rule:</strong> Attached to top-level <em>Parent Category</em> (e.g. &quot;Footwear&quot; in &quot;Footwear &gt; Sneakers&quot;).
+                  2. <strong>Category Image Rule:</strong> Attached to top-level{" "}
+                  <em>Parent Category</em> (e.g. &quot;Footwear&quot; in &quot;Footwear &gt;
+                  Sneakers&quot;).
                   <br />
-                  3. <strong>Rich Description:</strong> Accepts HTML formatting (<code>&lt;h2&gt;</code> headings, <code>&lt;ul&gt;&lt;li&gt;</code> bullet lists, <code>&lt;strong&gt;</code> bold text) in the <code>Description</code> / <code>Body (HTML)</code> column.
+                  3. <strong>Rich Description:</strong> Accepts HTML formatting (
+                  <code>&lt;h2&gt;</code> headings, <code>&lt;ul&gt;&lt;li&gt;</code> bullet lists,{" "}
+                  <code>&lt;strong&gt;</code> bold text) in the <code>Description</code> /{" "}
+                  <code>Body (HTML)</code> column.
                 </p>
               </div>
             </div>

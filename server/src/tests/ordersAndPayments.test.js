@@ -2510,6 +2510,69 @@ describe("Shipping and COD checkout", () => {
     expect(await Order.countDocuments()).toBe(0);
   });
 
+  it("enforces conflicting payment policies for guests and customer checkout", async () => {
+    const { category, brand } = await Product.findById(variantA.product).lean();
+    const other = await Product.create({
+      name: "COD-only case",
+      slug: "cod-only-case",
+      category,
+      brand,
+      status: "active",
+      paymentPolicy: "cod_only",
+    });
+    await ProductVariant.updateOne({ _id: variantB._id }, { product: other._id });
+    await Product.updateOne({ _id: variantA.product }, { paymentPolicy: "prepaid_only" });
+    const items = [variantA, variantB].map(({ id }) => ({ variantId: id, quantity: 1 }));
+    const guest = await request(app).post("/api/customers/cart/quote").send({ items });
+    expect(guest.body.data).toMatchObject({
+      eligibility: { prepaid: false, cod: false },
+      pricing: { canCheckout: false },
+    });
+    expect(guest.body.data.eligibilityReasons.cod.products[0].id).toBe(String(variantA.product));
+    const select = (paymentMethod, variantId) =>
+      request(app)
+        .post("/api/customers/payments/orders")
+        .set("Cookie", customerCookies)
+        .send({ addressId, paymentMethod, variantId, quantity: 1 });
+    expect((await select("cod", variantA.id)).body.code).toBe("PRODUCT_PAYMENT_RESTRICTED");
+    expect((await select("prepaid", variantB.id)).body.code).toBe("PRODUCT_PAYMENT_RESTRICTED");
+    expect(await Order.countDocuments()).toBe(0);
+  });
+
+  it("waives carriage only when every item is free and retains the COD surcharge and carrier quote", async () => {
+    const { category, brand } = await Product.findById(variantA.product).lean();
+    const other = await Product.create({
+      name: "Standard case",
+      slug: "standard-case",
+      category,
+      brand,
+      status: "active",
+    });
+    await ProductVariant.updateOne({ _id: variantB._id }, { product: other._id });
+    await Product.updateOne({ _id: variantA.product }, { shippingPolicy: "free" });
+    const quote = (selection = {}) =>
+      request(app)
+        .post("/api/customers/payments/quote")
+        .set("Cookie", customerCookies)
+        .send({ addressId, paymentMethod: "cod", ...selection });
+    const onlyFree = await quote({ variantId: variantA.id, quantity: 1 });
+    expect(onlyFree.body.data.pricing).toMatchObject({
+      shippingPaise: 0,
+      codFeePaise: 3000,
+      canCheckout: true,
+    });
+    expect(onlyFree.body.data.delivery.options[0].carrierChargePaise).toBeGreaterThan(3000);
+    const mixed = await quote();
+    expect(mixed.body.data.pricing.shippingPaise).toBeGreaterThan(0);
+    await CustomerProfile.updateOne(
+      { "addresses._id": addressId },
+      { $set: { "addresses.$.postalCode": "999999" } }
+    );
+    expect(
+      (await quote({ variantId: variantA.id, quantity: 1 })).body.data.pricing.canCheckout
+    ).toBe(false);
+  });
+
   it("checks pincodes and quotes prepaid and COD from stored cart data", async () => {
     expect((await publicCall("01234")).status).toBe(400);
     expect((await publicCall("999999")).body.data.serviceable).toBe(false);

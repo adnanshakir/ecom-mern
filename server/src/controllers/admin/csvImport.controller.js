@@ -2,8 +2,6 @@ import { logger } from "../../config/logger.js";
 import mongoose from "mongoose";
 import Product from "../../models/admin/product.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
-import Category from "../../models/admin/category.model.js";
-import Brand from "../../models/admin/brand.model.js";
 import ImportJob from "../../models/admin/importJob.model.js";
 import {
   findOrCreateCategoryPath,
@@ -18,11 +16,114 @@ import { parseCsvBuffer } from "../../utils/csvParser.js";
 import ApiError from "../../utils/apiError.js";
 import { adjustStock } from "../../utils/inventory.js";
 import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
+import {
+  addCatalogVariant,
+  assertVariantValues,
+  normalizeSku,
+} from "../../services/catalogProducts.js";
+import { escapeRegex } from "../../utils/escapeRegex.js";
+import {
+  nestedCreateVariantSchema,
+  updateProductSchema,
+} from "../../validations/admin/product.validation.js";
+import {
+  catalogCsvHeaders,
+  catalogExamples,
+  csvCell,
+  productCsvLine,
+} from "../../utils/catalogCsv.js";
+import Category from "../../models/admin/category.model.js";
 import imagekit from "../../utils/imagekit.js";
 import { notifyRestock } from "../../services/notificationTriggers.js";
 import { config } from "../../config/config.js";
 
 const MAX_IMPORT_IMAGE_SIZE = 5 * 1024 * 1024;
+
+export const downloadCatalogTemplate = (req, res) => {
+  const header = catalogCsvHeaders.map(csvCell).join(",") + "\r\n";
+  res
+    .attachment("fibio-product-template.csv")
+    .type("text/csv")
+    .send(header + catalogExamples.map(productCsvLine).join(""));
+};
+
+export const exportCatalog = async (req, res) => {
+  const categories = new Map(
+    (await Category.find().select("name parent").lean()).map((category) => [
+      String(category._id),
+      category,
+    ])
+  );
+  const rows = [catalogCsvHeaders.map(csvCell).join(",") + "\r\n"];
+  for await (const product of Product.find().populate("brand", "name").lean().cursor()) {
+    const names = [];
+    const seen = new Set();
+    let categoryId = String(product.category);
+    while (categories.has(categoryId) && !seen.has(categoryId)) {
+      seen.add(categoryId);
+      const category = categories.get(categoryId);
+      names.unshift(category.name);
+      categoryId = String(category.parent);
+    }
+    const defaults = product.shippingDefaults;
+    const variants = await ProductVariant.find({ product: product._id }).lean();
+    for (const [index, variant] of (variants.length ? variants : [{}]).entries()) {
+      if (res.destroyed) return;
+      const options = Object.fromEntries(
+        (variant.options ?? []).flatMap(({ name, value }, offset) => [
+          [`Option${offset + 1} name`, name],
+          [`Option${offset + 1} value`, value],
+        ])
+      );
+      rows.push(
+        productCsvLine({
+          ...(index === 0 && {
+            Title: product.name,
+            Description: product.description,
+            Vendor: product.brand?.name,
+            "Product category": names.join(" > "),
+            "Payment policy": product.paymentPolicy ?? "all",
+            "Shipping policy": product.shippingPolicy ?? "standard",
+            "Key features": product.keyFeatures,
+            "Product dimensions": product.productDimensions,
+            "SEO Title": product.seo?.metaTitle,
+            "SEO Description": product.seo?.metaDescription,
+            "SEO Keywords": product.seo?.keywords?.join(", "),
+            "Shared packed weight": defaults?.weight?.value,
+            "Shared weight unit": defaults?.weight?.unit,
+            "Shared length (cm)": defaults?.dimensionsCm?.length,
+            "Shared width (cm)": defaults?.dimensionsCm?.width,
+            "Shared height (cm)": defaults?.dimensionsCm?.height,
+            "Product Image URL": product.images?.[0]?.url,
+            "Catalog status": product.status,
+            Featured: product.featured,
+          }),
+          "URL handle": product.slug,
+          SKU: variant.sku,
+          Barcode: variant.barcode,
+          ...options,
+          MRP: variant.price,
+          "Selling price": variant.salePrice,
+          "Cost price": variant.costPrice,
+          "Inventory quantity": variant.stock,
+          "Minimum quantity": variant.minPurchaseQuantity,
+          "Maximum quantity": variant.maxPurchaseQuantity,
+          "Low-stock threshold": variant.lowStockThreshold,
+          "HSN code": variant.hsnCode,
+          "GST rate (%)": variant.gstRate,
+          "Variant active": variant.isActive,
+          "Variant Image URL": variant.images?.[0]?.url,
+          "Packed weight": variant.weight?.value,
+          "Packed weight unit": variant.weight?.unit,
+          "Packed length (cm)": variant.dimensionsCm?.length,
+          "Packed width (cm)": variant.dimensionsCm?.width,
+          "Packed height (cm)": variant.dimensionsCm?.height,
+        })
+      );
+    }
+  }
+  res.attachment("fibio-product-catalog.csv").type("text/csv").send(rows.join(""));
+};
 
 async function prepareImportImage(rawUrl, errors, label = "Image") {
   let url;
@@ -99,7 +200,11 @@ export const previewCsvImport = async (req, res, next) => {
       { label: "SKU", candidates: HEADER_CANDIDATES.sku },
       {
         label: "Price",
-        candidates: [...HEADER_CANDIDATES.price, ...HEADER_CANDIDATES.compareAtPrice],
+        candidates: [
+          ...HEADER_CANDIDATES.price,
+          ...HEADER_CANDIDATES.compareAtPrice,
+          ...HEADER_CANDIDATES.mrp,
+        ],
       },
     ];
 
@@ -115,28 +220,44 @@ export const previewCsvImport = async (req, res, next) => {
       throw new ApiError(400, `Missing required columns: ${missingLabels.join(", ")}`);
     }
 
+    if (rows.length > 1000)
+      throw new ApiError(400, "Split the import into files of at most 1000 rows");
     const groups = groupRowsByProduct(rows);
     const mappedProducts = await Promise.all(groups.map(mapGroupToProduct));
 
-    // --- Per-SKU duplicate check ---
-    // Collect every SKU in this CSV and look them up in the DB in one query.
-    const allSkus = mappedProducts.flatMap((p) => p.variants.map((v) => v.sku));
-    const existingVariants = await ProductVariant.find({ sku: { $in: allSkus } }).select("sku");
-    const existingSkuSet = new Set(existingVariants.map((v) => v.sku));
-
-    mappedProducts.forEach((product) => {
-      const duplicateSkus = product.variants
-        .filter((v) => existingSkuSet.has(v.sku))
-        .map((v) => v.sku);
-
-      if (duplicateSkus.length > 0) {
-        product.valid = false;
-        product.errors = [
-          ...(product.errors || []),
-          `Already imported — SKU(s) already exist: ${duplicateSkus.join(", ")}`,
-        ];
+    const skuCounts = new Map();
+    for (const { variants } of mappedProducts) {
+      for (const { sku } of variants) if (sku) skuCounts.set(sku, (skuCounts.get(sku) ?? 0) + 1);
+    }
+    const skuPatterns = [...skuCounts.keys()].map(
+      (sku) => new RegExp("^" + escapeRegex(sku) + "$", "i")
+    );
+    const existingVariants = await ProductVariant.find({ sku: { $in: skuPatterns } })
+      .select("sku")
+      .lean();
+    const existingSkuSet = new Set(existingVariants.map(({ sku }) => normalizeSku(sku)));
+    const groupedRows = new Set(
+      groups.flatMap((group) => group.variantRows.map((row) => row.__rowNumber))
+    );
+    const ungrouped = rows.flatMap((_, index) => (groupedRows.has(index + 2) ? [] : [index + 2]));
+    for (const rowNumber of ungrouped)
+      mappedProducts.push({ valid: false, errors: ["Row " + rowNumber + ": missing URL handle"] });
+    for (const product of mappedProducts) {
+      if (!product.variants) continue;
+      for (const variant of product.variants) {
+        if (existingSkuSet.has(variant.sku))
+          variant.errors.push(
+            "SKU already exists. Use the product editor to update existing variants."
+          );
+        if ((skuCounts.get(variant.sku) ?? 0) > 1)
+          variant.errors.push("Duplicate SKU in this file");
+        if (variant.errors.length) variant.valid = product.valid = false;
       }
-    });
+      if (product.variants.length > 100) {
+        product.valid = false;
+        product.errors.push("A product may have at most 100 variants");
+      }
+    }
 
     const validCount = mappedProducts.filter((p) => p.valid).length;
     const invalidCount = mappedProducts.length - validCount;
@@ -159,11 +280,56 @@ export const previewCsvImport = async (req, res, next) => {
 export const confirmCsvImport = async (req, res, next) => {
   const { fileName, products } = req.body;
 
-  if (!Array.isArray(products) || products.length === 0) {
+  if (
+    !Array.isArray(products) ||
+    products.length === 0 ||
+    products.length > 1000 ||
+    products.some((item) => !item || typeof item !== "object")
+  ) {
     return next(new ApiError(400, "No products provided for import"));
   }
 
   const errors = [];
+  for (const item of products.filter((entry) => entry.valid)) {
+    if (!Array.isArray(item.variants) || !item.variants.length || item.variants.length > 100) {
+      throw new ApiError(400, "An import item must have between 1 and 100 variants");
+    }
+    const product = updateProductSchema.safeParse({
+      name: item.product?.name,
+      description: item.product?.description,
+      seo: item.product?.seo,
+      optionTypes: item.product?.optionTypes,
+      keyFeatures: item.product?.keyFeatures,
+      productDimensions: item.product?.productDimensions,
+      shippingDefaults: item.product?.shippingDefaults,
+      paymentPolicy: item.product?.paymentPolicy,
+      shippingPolicy: item.product?.shippingPolicy,
+    });
+    if (!product.success || !product.data.name)
+      throw new ApiError(400, "Invalid product information in import confirmation");
+    item.catalogFields = product.data;
+    item.variants = item.variants.map((variant, index) => {
+      const parsed = nestedCreateVariantSchema.safeParse(variant);
+      if (!parsed.success || !parsed.data.sku) {
+        const message = parsed.success
+          ? "SKU is required"
+          : parsed.error.issues.map((issue) => issue.message).join(", ");
+        throw new ApiError(
+          400,
+          "Variant " + (index + 1) + " for " + product.data.name + ": " + message
+        );
+      }
+      assertVariantValues(parsed.data);
+      return { ...parsed.data, image: typeof variant.image === "string" ? variant.image : null };
+    });
+    if (
+      item.product.images != null &&
+      (!Array.isArray(item.product.images) ||
+        item.product.images.some((image) => !image || typeof image.url !== "string"))
+    ) {
+      throw new ApiError(400, "Invalid image list for " + product.data.name);
+    }
+  }
 
   // PHASE 1: Pre-process image uploads outside of DB transaction
   // (Prevents keeping MongoDB transaction open during long external network operations)
@@ -214,6 +380,7 @@ export const confirmCsvImport = async (req, res, next) => {
   const createdCategoryIds = [];
   const createdBrandIds = [];
   let successCount = 0;
+  let importJob;
 
   try {
     for (const prepared of preparedItems) {
@@ -251,9 +418,8 @@ export const confirmCsvImport = async (req, res, next) => {
       const [product] = await Product.create(
         [
           {
-            name: item.product.name,
+            ...item.catalogFields,
             slug,
-            description: item.product.description,
             images: preparedProductImages,
             optionTypes: item.product.optionTypes || [],
             category: categoryId,
@@ -266,42 +432,46 @@ export const confirmCsvImport = async (req, res, next) => {
       );
       createdProductIds.push(product._id);
 
-      const variantDocs = item.variants.map((v, index) => ({
-        product: product._id,
-        sku: v.sku,
-        barcode: v.barcode,
-        price: v.price,
-        salePrice: v.salePrice,
-        costPrice: v.costPrice,
-        stock: 0,
-        options: v.options,
-        images: preparedVariantImagesList[index] || [],
-        weight: v.weight,
-      }));
-
-      // Safety net for a race condition (SKU imported by someone else between
-      // preview and confirm) — let it abort the transaction cleanly rather than
-      // trying to continue using a session MongoDB has already doomed.
-      const createdVariants = await ProductVariant.insertMany(variantDocs, { session });
-      createdVariantIds.push(...createdVariants.map((v) => v._id));
-
-      for (let i = 0; i < createdVariants.length; i++) {
-        const initialStock = item.variants[i].stock || 0;
-        if (initialStock > 0) {
-          await adjustStock({
-            variantId: createdVariants[i]._id,
-            type: "initial",
-            quantity: initialStock,
-            reason: `Initial stock from CSV import: ${fileName || "unnamed"}`,
-            userId: req.user.id,
+      const siblings = [];
+      for (const [index, variant] of item.variants.entries()) {
+        const fields = { ...variant };
+        delete fields.image;
+        const saved = await addCatalogVariant(
+          product._id,
+          { ...fields, images: preparedVariantImagesList[index] },
+          {
             session,
-          });
-        }
+            userId: req.user.id,
+            reason: "Initial stock from CSV import: " + (fileName || "unnamed"),
+            siblings,
+          }
+        );
+        siblings.push(saved);
+        createdVariantIds.push(saved._id);
       }
 
       successCount++;
     }
 
+    [importJob] = await ImportJob.create(
+      [
+        {
+          user: req.user.id,
+          fileName: fileName || "unnamed-import.csv",
+          status: "completed",
+          totalRows: products.length,
+          totalProducts: products.length,
+          successCount,
+          skippedCount: products.length - successCount,
+          createdProductIds,
+          createdVariantIds,
+          createdCategoryIds,
+          createdBrandIds,
+          importErrors: errors,
+        },
+      ],
+      { session }
+    );
     await session.commitTransaction();
   } catch (err) {
     await session.abortTransaction();
@@ -326,21 +496,6 @@ export const confirmCsvImport = async (req, res, next) => {
     });
   }
 
-  const importJob = await ImportJob.create({
-    user: req.user.id,
-    fileName: fileName || "unnamed-import.csv",
-    status: "completed",
-    totalRows: products.length,
-    totalProducts: products.length,
-    successCount,
-    skippedCount: products.length - successCount,
-    createdProductIds,
-    createdVariantIds,
-    createdCategoryIds,
-    createdBrandIds,
-    errors,
-  });
-
   await logActivity({
     userId: req.user.id,
     action: "create",
@@ -360,115 +515,88 @@ export const confirmCsvImport = async (req, res, next) => {
   });
 };
 
-export const rollbackCsvImport = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-
-    const importJob = await ImportJob.findById(id);
-    if (!importJob) throw new ApiError(404, "Import job not found");
-
-    if (importJob.status === "rolled_back") {
-      throw new ApiError(400, "This import has already been rolled back");
-    }
-
-    // Collect ImageKit fileIds to delete before removing documents from DB
-    const [productsToDelete, variantsToDelete, categoriesToRollbackDocs] = await Promise.all([
-      Product.find({ _id: { $in: importJob.createdProductIds } }).select("images"),
-      ProductVariant.find({ _id: { $in: importJob.createdVariantIds } }).select("images"),
-      Category.find({ _id: { $in: importJob.createdCategoryIds } }).select("image"),
-    ]);
-
-    const fileIdsToDelete = [];
-
-    for (const p of productsToDelete) {
-      for (const img of p.images || []) {
-        if (img.fileId) fileIdsToDelete.push(img.fileId);
-      }
-    }
-
-    for (const v of variantsToDelete) {
-      for (const img of v.images || []) {
-        if (img.fileId) fileIdsToDelete.push(img.fileId);
-      }
-    }
-
-    for (const c of categoriesToRollbackDocs) {
-      if (c.image?.fileId) {
-        fileIdsToDelete.push(c.image.fileId);
-      }
-    }
-
-    // Delete uploaded image files from ImageKit
-    for (const fileId of fileIdsToDelete) {
-      try {
-        await imagekit.deleteFile(fileId);
-      } catch (ikErr) {
-        // Ignore ImageKit deletion errors during rollback
-      }
-    }
-
-    const session = await mongoose.startSession();
-    session.startTransaction();
-
-    try {
-      await ProductVariant.deleteMany({ _id: { $in: importJob.createdVariantIds } }, { session });
-      await Product.deleteMany({ _id: { $in: importJob.createdProductIds } }, { session });
-      await InventoryMovement.deleteMany(
-        { product: { $in: importJob.createdProductIds } },
-        { session }
+export const rollbackCsvImport = async (req, res) => {
+  const { id } = req.params;
+  const importJob = await mongoose.connection.transaction(async (session) => {
+    const job = await ImportJob.findById(id).session(session);
+    if (!job) throw new ApiError(404, "Import job not found");
+    if (job.status !== "completed")
+      throw new ApiError(400, "Only a completed import can be rolled back");
+    const changed = await InventoryMovement.exists({
+      product: { $in: job.createdProductIds },
+      $or: [{ type: { $ne: "initial" } }, { createdAt: { $gt: job.createdAt } }],
+    }).session(session);
+    const editedProducts = await Product.exists({
+      _id: { $in: job.createdProductIds },
+      $or: [{ status: { $ne: "draft" } }, { updatedAt: { $gt: job.createdAt } }],
+    }).session(session);
+    const variants = await ProductVariant.find({ product: { $in: job.createdProductIds } }).session(
+      session
+    );
+    if (
+      changed ||
+      editedProducts ||
+      variants.some(
+        (variant) =>
+          !job.createdVariantIds.some((createdId) => createdId.equals(variant._id)) ||
+          variant.updatedAt > job.createdAt
+      )
+    ) {
+      throw new ApiError(
+        409,
+        "An imported product or its inventory changed. Review the catalog and stock history before archiving.",
+        "IMPORT_CHANGED"
       );
-
-      // Rollback created categories in reverse order (leaf categories first, then parents)
-      const categoryIdsToRollback = [...(importJob.createdCategoryIds || [])].reverse();
-      for (const catId of categoryIdsToRollback) {
-        const inUseByOther = await Product.exists({ category: catId }).session(session);
-        const hasSubcategories = await Category.exists({ parent: catId }).session(session);
-        if (!inUseByOther && !hasSubcategories) {
-          await Category.deleteOne({ _id: catId }, { session });
-        } else if (!inUseByOther) {
-          await Category.updateOne(
-            { _id: catId },
-            { $set: { image: { url: "", fileId: "" } } },
-            { session }
-          );
-        }
-      }
-
-      // Rollback created brands if not referenced by other products
-      const brandIdsToRollback = importJob.createdBrandIds || [];
-      for (const brandId of brandIdsToRollback) {
-        const inUseByOther = await Product.exists({ brand: brandId }).session(session);
-        if (!inUseByOther) {
-          await Brand.deleteOne({ _id: brandId }, { session });
-        }
-      }
-
-      importJob.status = "rolled_back";
-      await importJob.save({ session });
-
-      await session.commitTransaction();
-    } catch (err) {
-      await session.abortTransaction();
-      throw err;
-    } finally {
-      session.endSession();
     }
+    const opening = await InventoryMovement.aggregate([
+      { $match: { variant: { $in: job.createdVariantIds }, type: "initial" } },
+      { $group: { _id: "$variant", count: { $sum: "$quantityChange" } } },
+    ]).session(session);
+    const openingByVariant = new Map(opening.map(({ _id, count }) => [String(_id), count]));
+    for (const variant of variants) {
+      if (variant.stock !== (openingByVariant.get(String(variant._id)) ?? 0)) {
+        throw new ApiError(
+          409,
+          "Imported stock differs from the opening ledger. Review reconciliation first.",
+          "IMPORT_CHANGED"
+        );
+      }
+      if (variant.stock > 0)
+        await adjustStock({
+          variantId: variant._id,
+          type: "correction",
+          quantity: -variant.stock,
+          userId: req.user.id,
+          reason: "Reverse CSV opening stock",
+          reference: String(job._id),
+          session,
+        });
+    }
+    await ProductVariant.updateMany(
+      { _id: { $in: job.createdVariantIds } },
+      { isActive: false },
+      { session }
+    );
+    await Product.updateMany(
+      { _id: { $in: job.createdProductIds } },
+      { status: "archived" },
+      { session }
+    );
+    job.status = "rolled_back";
+    return job.save({ session });
+  });
 
-    await logActivity({
-      userId: req.user.id,
-      action: "delete",
-      resource: "ImportJob",
-      resourceId: importJob._id,
-      description: `Rolled back CSV import: ${importJob.fileName} (${importJob.successCount} products removed)`,
-    });
-
-    res.status(200).json({
-      success: true,
-      message: `Rolled back ${importJob.successCount} products and their variants`,
-    });
-  } catch (err) {
-    next(err);
-  }
+  await logActivity({
+    userId: req.user.id,
+    action: "update",
+    resource: "ImportJob",
+    resourceId: importJob._id,
+    description: "Archived CSV import: " + importJob.fileName,
+  });
+  res.json({
+    success: true,
+    message: "Archived the imported products and reversed their opening stock",
+  });
 };
 
 export const getImportJobs = async (req, res, next) => {
