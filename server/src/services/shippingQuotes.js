@@ -4,15 +4,16 @@ import ProductVariant from "../models/admin/productVariant.model.js";
 import { mockProvider } from "../providers/shipping/mock.js";
 import { ithinkProvider } from "../providers/shipping/ithink.js";
 import { assertDomesticAddress } from "../utils/shippingAddress.js";
+import { assertParcel, PARCEL_LIMITS, shippingReadiness } from "./catalogShipping.js";
 
 export const provider =
   config.shipping.mode === "mock" ? mockProvider : ithinkProvider(config.shipping);
-const kgPerUnit = { kg: 1, g: 0.001, lb: 0.45359237, oz: 0.028349523125 };
 export async function packageItems(items) {
-  if (!items.length || items.length > 40)
+  if (!items.length || items.length > PARCEL_LIMITS.lines)
     throw new ApiError(422, "A parcel requires 1 to 40 product lines");
   const variants = await ProductVariant.find({ _id: { $in: items.map((i) => i.variantId) } })
-    .select("weight dimensionsCm price")
+    .select("weight dimensionsCm price sku product")
+    .populate("product", "shippingDefaults")
     .lean();
   const byId = new Map(variants.map((v) => [String(v._id), v]));
   let length = 0,
@@ -25,34 +26,45 @@ export async function packageItems(items) {
     const v = byId.get(String(item.variantId));
     if (!v || !Number.isSafeInteger(item.quantity) || item.quantity < 1)
       throw new ApiError(422, "Invalid parcel item");
-    let kg = v.weight?.value * kgPerUnit[v.weight?.unit],
-      dims = v.dimensionsCm;
-    const validDims = ["length", "width", "height"].every(
-      (k) => Number.isFinite(dims?.[k]) && dims[k] > 0
-    );
-    if (!(kg > 0) || !validDims) {
-      if (config.shipping.mode !== "mock")
-        throw new ApiError(422, "Variant weight and dimensions are required");
-      if (!(kg > 0)) kg = 0.2;
-      if (!validDims) dims = { length: 10, width: 8, height: 2 };
+    const readiness = shippingReadiness(v, v.product);
+    let { weightKg: kg, dimensions: dims } = readiness;
+    if (!readiness.ready) {
+      if (
+        config.shipping.mode !== "mock" ||
+        readiness.reasons.includes("INVALID_WEIGHT") ||
+        readiness.reasons.includes("INVALID_DIMENSIONS")
+      ) {
+        const error = new ApiError(
+          422,
+          "An item is missing valid packed measurements",
+          "SHIPPING_MEASUREMENTS_REQUIRED"
+        );
+        error.fields = { [String(v._id)]: readiness.reasons };
+        throw error;
+      }
+      if (readiness.reasons.includes("MISSING_WEIGHT")) kg = 0.2;
+      if (readiness.reasons.includes("MISSING_DIMENSIONS"))
+        dims = { length: 10, width: 8, height: 2 };
       sample = true;
     }
     weight += kg * item.quantity;
-    length = Math.max(length, dims.length);
-    width = Math.max(width, dims.width);
+    // Rotate footprints in the horizontal plane, keeping each item's packed height vertical.
+    length = Math.max(length, dims.length, dims.width);
+    width = Math.max(width, Math.min(dims.length, dims.width));
     height += dims.height * item.quantity;
     mrp += Math.round(v.price * 100) * item.quantity;
   }
+  if (!Number.isSafeInteger(mrp) || mrp < 0)
+    throw new ApiError(422, "Invalid parcel merchandise value");
   const pad = config.shipping.paddingCm;
   const parcel = {
     lengthCm: Math.ceil(length + pad),
     widthCm: Math.ceil(width + pad),
     heightCm: Math.ceil(height + pad),
-    weightKg: Math.ceil(weight * 1000) / 1000,
+    weightKg: Math.max(1, Math.ceil(Number((weight * 1000).toFixed(9)))) / 1000,
     sample,
   };
-  if (parcel.weightKg > 10 || Math.max(parcel.lengthCm, parcel.widthCm, parcel.heightCm) > 1000)
-    throw new ApiError(422, "Parcel exceeds supported rate limits");
+  assertParcel(parcel, items.length, { allowSamples: config.shipping.mode === "mock" });
   return { parcel, mrp: mrp / 100 };
 }
 

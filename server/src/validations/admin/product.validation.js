@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { objectId } from "../shared.js";
+import { KG_PER_UNIT, PARCEL_LIMITS, packedWeightKg } from "../../services/catalogShipping.js";
 
 const imageSchema = z.object({
   url: z.string().url("Invalid image URL"),
@@ -57,10 +58,29 @@ export const updateCategorySchema = createCategorySchema.partial();
 
 // base schema kept separate (no refine) so both create and update
 // can independently apply .partial() / .omit() before adding refine checks
+const money = z
+  .number()
+  .min(0)
+  .refine((value) => {
+    const paise = Math.round(value * 100);
+    return Number.isSafeInteger(paise) && paise / 100 === value;
+  }, "Enter a price in rupees with at most two decimal places");
+const dimension = z.number().positive().max(PARCEL_LIMITS.dimensionCm);
+const dimensionsCm = z.object({ length: dimension, width: dimension, height: dimension });
+const weight = z
+  .object({
+    value: z.number().positive(),
+    unit: z.enum(Object.keys(KG_PER_UNIT)),
+  })
+  .refine(
+    (value) => packedWeightKg(value) <= PARCEL_LIMITS.weightKg,
+    "Packed weight must be at most 10 kg"
+  );
+
 const baseVariantSchema = z.object({
   product: objectId,
 
-  sku: z.string().trim().min(1, "SKU is required").max(100),
+  sku: z.string().trim().min(1, "SKU is required").max(100).optional(),
 
   barcode: z.string().trim().optional(),
 
@@ -73,56 +93,35 @@ const baseVariantSchema = z.object({
     )
     .optional(),
 
-  price: z
-    .number({
-      invalid_type_error: "Price must be a number",
-    })
-    .min(0, "Price cannot be negative"),
-
-  salePrice: z
-    .number({
-      invalid_type_error: "Sale price must be a number",
-    })
-    .min(0)
-    .optional(),
-
-  costPrice: z
-    .number({
-      invalid_type_error: "Cost price must be a number",
-    })
-    .min(0)
-    .optional(),
+  price: money,
+  salePrice: money.nullable().optional(),
+  costPrice: money.nullable().optional(),
 
   stock: z
     .number({
       invalid_type_error: "Stock must be a number",
     })
     .int()
-    .min(0, "Stock cannot be negative"),
-
-  dimensionsCm: z
-    .object({
-      length: z.number().positive(),
-      width: z.number().positive(),
-      height: z.number().positive(),
-    })
+    .min(0, "Stock cannot be negative")
     .optional(),
+
+  dimensionsCm: dimensionsCm.nullable().optional(),
   hsnCode: z
     .string()
     .regex(/^\d{4,8}$/)
+    .nullable()
     .optional(),
-  weight: z
-    .object({
-      value: z.number().positive("Weight must be greater than 0"),
-      unit: z.enum(["g", "kg", "lb", "oz"]),
-    })
-    .optional(),
+  weight: weight.nullable().optional(),
+  gstRate: z.number().min(0).max(100).nullable().optional(),
+  lowStockThreshold: z.number().int().min(0).nullable().optional(),
+  minPurchaseQuantity: z.number().int().min(1).nullable().optional(),
+  maxPurchaseQuantity: z.number().int().min(1).nullable().optional(),
 
   images: z
     .array(
       z.object({
         url: z.string().url("Invalid image URL"),
-        fileId: z.string().optional(),
+        fileId: z.string().nullable().optional(),
       })
     )
     .max(4, "A variant can have at most 4 images")
@@ -132,7 +131,8 @@ const baseVariantSchema = z.object({
 });
 
 // shared check: salePrice, if present, must not exceed price
-const salePriceCheck = (data) => !data.salePrice || data.salePrice <= data.price;
+const salePriceCheck = (data) =>
+  data.salePrice == null || data.price == null || data.salePrice <= data.price;
 const salePriceCheckOptions = {
   message: "Sale price cannot be greater than price",
   path: ["salePrice"],
@@ -154,7 +154,6 @@ export const nestedCreateVariantSchema = baseVariantSchema
 export const updateVariantSchema = baseVariantSchema
   .omit({ product: true, stock: true })
   .partial()
-  .extend({ dimensionsCm: baseVariantSchema.shape.dimensionsCm.nullable() })
   .refine(salePriceCheck, salePriceCheckOptions);
 
 // ------- Product --------
@@ -170,7 +169,6 @@ const baseProductSchema = z.object({
   description: z
     .string()
     .trim()
-    .min(1, "Product description is required")
     .refine((val) => val.trim().split(/\s+/).filter(Boolean).length <= 500, {
       message: "Description cannot exceed 500 words",
     }),
@@ -179,9 +177,24 @@ const baseProductSchema = z.object({
 
   productDimensions: z.string().trim().optional(),
 
-  category: objectId,
+  category: objectId.nullable().optional(),
 
-  brand: objectId,
+  brand: objectId.nullable().optional(),
+  slug: z
+    .string()
+    .trim()
+    .max(200)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .optional(),
+  shippingDefaults: z
+    .object({
+      weight: weight.nullable().optional(),
+      dimensionsCm: dimensionsCm.nullable().optional(),
+    })
+    .nullable()
+    .optional(),
+  paymentPolicy: z.enum(["all", "prepaid_only", "cod_only"]).optional(),
+  shippingPolicy: z.enum(["standard", "free"]).optional(),
 
   status: z.enum(["draft", "active", "archived"]).optional(),
 
@@ -204,14 +217,32 @@ const baseProductSchema = z.object({
         values: z.array(z.string().trim().min(1)).min(1, "Add at least one value"),
       })
     )
+    .max(4)
     .optional(),
 
-  variants: z.array(nestedCreateVariantSchema).min(1, "At least one variant is required"),
+  variants: z.array(nestedCreateVariantSchema).min(1).max(100).optional(),
 });
 
-export const createProductSchema = baseProductSchema.extend({
-  keyFeatures: z.string().trim().optional().default(""),
-  productDimensions: z.string().trim().optional().default(""),
-});
+export const createProductSchema = baseProductSchema
+  .extend({
+    description: baseProductSchema.shape.description.optional(),
+    simpleVariant: nestedCreateVariantSchema.optional(),
+    keyFeatures: z.string().trim().optional().default(""),
+    productDimensions: z.string().trim().optional().default(""),
+  })
+  .refine(
+    (value) => !value.simpleVariant || !value.variants?.length,
+    "Provide simple pricing or a variant list"
+  );
 
-export const updateProductSchema = baseProductSchema.partial();
+export const updateProductSchema = baseProductSchema.partial().extend({
+  variantChanges: z
+    .object({
+      create: z.array(nestedCreateVariantSchema).max(100).optional(),
+      update: z
+        .array(z.object({ id: objectId, changes: updateVariantSchema }))
+        .max(100)
+        .optional(),
+    })
+    .optional(),
+});

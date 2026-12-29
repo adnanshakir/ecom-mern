@@ -2,6 +2,7 @@ import express from "express";
 import {
   createProduct,
   getProducts,
+  getCatalogReadiness,
   getProductById,
   updateProduct,
   deleteProduct,
@@ -44,6 +45,12 @@ const router = express.Router();
  * @access  Private (any authenticated role)
  */
 router.get("/", authenticate, getProducts);
+router.get(
+  "/shipping-readiness",
+  authenticate,
+  authorize("super_admin", "admin"),
+  getCatalogReadiness
+);
 
 /**
  * @route   PATCH /api/products/bulk
@@ -58,7 +65,6 @@ router.patch("/bulk", authenticate, authorize("super_admin", "admin"), bulkUpdat
  * @access  Private (super_admin, admin)
  */
 router.delete("/bulk", authenticate, authorize("super_admin", "admin"), bulkDeleteProducts);
-
 
 // ---- CSV Import (confirm + rollback) ----
 

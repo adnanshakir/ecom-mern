@@ -3,7 +3,7 @@ import ProductVariant from "../../models/admin/productVariant.model.js";
 import Product from "../../models/admin/product.model.js";
 import ApiError from "../../utils/apiError.js";
 import mongoose from "mongoose";
-import { adjustStock } from "../../utils/inventory.js";
+import { addCatalogVariant, editCatalogVariant } from "../../services/catalogProducts.js";
 import notificationTriggers, {
   notifyRestock,
   getEffectiveVariantPrice,
@@ -15,28 +15,16 @@ export const createVariant = async (req, res, next) => {
   session.startTransaction();
 
   try {
-    const { stock, ...variantData } = req.body;
-
-    const variantsBefore = await ProductVariant.find({ product: req.params.productId }).session(
-      session
-    );
+    const product = await Product.findById(req.params.productId).session(session);
+    if (!product) throw new ApiError(404, "Product not found");
+    const variantsBefore = await ProductVariant.find({ product: product._id }).session(session);
     const totalStockBefore = variantsBefore.reduce((sum, v) => sum + (v.stock || 0), 0);
-
-    const [variant] = await ProductVariant.create(
-      [{ ...variantData, product: req.params.productId, stock: 0 }],
-      { session }
-    );
-
-    if (stock > 0) {
-      await adjustStock({
-        variantId: variant._id,
-        type: "initial",
-        quantity: stock,
-        reason: "Initial stock on variant creation",
-        userId: req.user.id,
-        session,
-      });
-    }
+    const variant = await addCatalogVariant(product._id, req.body, {
+      session,
+      userId: req.user.id,
+      reason: "Initial stock on variant creation",
+      siblings: variantsBefore,
+    });
 
     await session.commitTransaction();
     session.endSession();
@@ -79,7 +67,10 @@ export const getVariantsByProduct = async (req, res, next) => {
 // ---------------- GET one variant ----------------
 export const getVariantById = async (req, res, next) => {
   try {
-    const variant = await ProductVariant.findById(req.params.id);
+    const variant = await ProductVariant.findOne({
+      _id: req.params.id,
+      product: req.params.productId,
+    });
     if (!variant) throw new ApiError(404, "Variant not found");
 
     res.status(200).json({ success: true, data: variant });
@@ -91,28 +82,16 @@ export const getVariantById = async (req, res, next) => {
 // ---------------- UPDATE a variant ----------------
 export const updateVariant = async (req, res, next) => {
   try {
-    const existing = await ProductVariant.findById(req.params.id)
-      .select("price salePrice product")
-      .lean();
-    if (!existing) throw new ApiError(404, "Variant not found");
-
-    const oldPrice = getEffectiveVariantPrice(existing);
-    const updates = { ...req.body };
-    delete updates.product; // enforced at the validation layer too, but double-guarded here
-    delete updates.stock; // stock is ledger-only — use POST /inventory/movements instead
-
-    const clearDimensions = updates.dimensionsCm === null;
-    if (clearDimensions) delete updates.dimensionsCm;
-
-    const variant = await ProductVariant.findByIdAndUpdate(
-      req.params.id,
-      {
-        $set: updates,
-        ...(clearDimensions && { $unset: { dimensionsCm: 1 } }),
-      },
-      { returnDocument: "after", runValidators: true }
-    );
-    if (!variant) throw new ApiError(404, "Variant not found");
+    const { variant, oldPrice } = await mongoose.connection.transaction(async (session) => {
+      const siblings = await ProductVariant.find({ product: req.params.productId }).session(
+        session
+      );
+      const existing = siblings.find((variant) => String(variant._id) === req.params.id);
+      if (!existing) throw new ApiError(404, "Variant not found");
+      const oldPrice = getEffectiveVariantPrice(existing);
+      const variant = await editCatalogVariant(existing, { ...req.body }, { session, siblings });
+      return { variant, oldPrice };
+    });
 
     const newPrice = getEffectiveVariantPrice(variant);
     if (oldPrice > 0 && newPrice <= oldPrice * 0.95) {
@@ -135,7 +114,10 @@ export const updateVariant = async (req, res, next) => {
 // ---------------- DELETE a variant ----------------
 export const deleteVariant = async (req, res, next) => {
   try {
-    const variant = await ProductVariant.findById(req.params.id);
+    const variant = await ProductVariant.findOne({
+      _id: req.params.id,
+      product: req.params.productId,
+    });
     if (!variant) throw new ApiError(404, "Variant not found");
 
     const variantCount = await ProductVariant.countDocuments({ product: variant.product });

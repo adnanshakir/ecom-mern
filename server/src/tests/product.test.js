@@ -44,6 +44,103 @@ beforeEach(async () => {
 });
 
 describe("POST /api/products", () => {
+  it("saves an incomplete draft and publishes it with a generated-SKU default variant", async () => {
+    const headers = { Authorization: `Bearer ${adminToken}` };
+    const created = await request(app)
+      .post("/api/products")
+      .set(headers)
+      .send({ name: "Draft pouch" });
+    expect(created.status).toBe(201);
+    const product = created.body.data;
+    expect(product.variants).toEqual([]);
+    expect((await request(app).get(`/api/public/products/${product.slug}`)).status).toBe(404);
+    const edit = (payload) =>
+      request(app).put(`/api/products/${product._id}`).set(headers).send(payload);
+    expect((await edit({ status: "active" })).status).toBe(400);
+    const published = await edit({
+      status: "active",
+      description: "Cotton pouch",
+      category: categoryId,
+      brand: brandId,
+      shippingDefaults: {
+        weight: { value: 8, unit: "oz" },
+        dimensionsCm: { length: 20, width: 15, height: 4 },
+      },
+      variantChanges: { create: [{ price: 99.5, salePrice: 89.25, costPrice: 30, stock: 3 }] },
+    });
+    expect(published.status).toBe(200);
+    const [variant] = published.body.data.variants;
+    expect(variant).toMatchObject({
+      sku: expect.stringMatching(/^FB-/),
+      stock: 3,
+      shippingReadiness: { ready: true },
+    });
+    const duplicate = await request(app)
+      .post("/api/products")
+      .set(headers)
+      .send({
+        name: "Another pouch",
+        simpleVariant: { price: 20, sku: variant.sku.toLowerCase() },
+      });
+    expect(duplicate.body.code).toBe("DUPLICATE_SKU");
+    const publicProduct = (await request(app).get(`/api/public/products/${product.slug}`)).body
+      .data;
+    expect(publicProduct.variants[0]).not.toHaveProperty("costPrice");
+    expect(publicProduct.variants[0]).not.toHaveProperty("shippingReadiness");
+    expect((await edit({ status: "archived" })).status).toBe(200);
+    expect((await request(app).get(`/api/public/products/${product.slug}`)).status).toBe(404);
+  });
+
+  it("preserves edited variants and stock while rejecting invalid prices and duplicate combinations", async () => {
+    const headers = { Authorization: `Bearer ${adminToken}` };
+    const small = [{ name: "Size", value: "Small" }];
+    const created = await request(app)
+      .post("/api/products")
+      .set(headers)
+      .send({
+        name: "Storage case",
+        variants: [
+          { price: 299, stock: 4, options: small },
+          { price: 349, options: [{ name: "Size", value: "Large" }] },
+        ],
+      });
+    expect(created.status).toBe(201);
+    const product = created.body.data;
+    const [variant] = product.variants;
+    const edit = (payload) =>
+      request(app).put(`/api/products/${product._id}`).set(headers).send(payload);
+    expect(
+      (
+        await edit({
+          variantChanges: { create: [{ price: 25, options: [{ name: "size", value: "small" }] }] },
+        })
+      ).body.code
+    ).toBe("DUPLICATE_COMBINATION");
+    expect(
+      (
+        await edit({
+          variantChanges: { update: [{ id: variant._id, changes: { salePrice: 300 } }] },
+        })
+      ).status
+    ).toBe(400);
+    const edited = await edit({
+      variantChanges: {
+        update: [{ id: variant._id, changes: { salePrice: 249.99, stock: 1000 } }],
+      },
+    });
+    expect(edited.status).toBe(200);
+    expect(edited.body.data.variants).toContainEqual(
+      expect.objectContaining({ _id: variant._id, sku: variant.sku, stock: 4, salePrice: 249.99 })
+    );
+    const report = await request(app).get("/api/products/shipping-readiness").set(headers);
+    expect(report.body.data).toMatchObject({
+      totalProducts: 1,
+      totalVariants: 2,
+      missingWeight: 2,
+      productsRequiringCorrection: 1,
+    });
+  });
+
   it("creates a product with one variant", async () => {
     const res = await request(app)
       .post("/api/products")
