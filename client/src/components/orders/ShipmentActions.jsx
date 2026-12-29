@@ -11,7 +11,14 @@ export function ShipmentIconButton({ label, icon: Icon, busy, disabled, onClick 
   return (
     <Tooltip>
       <TooltipTrigger
-        render={<Button type="button" size="icon" variant="outline" className="size-11" />}
+        render={
+          <Button
+            type="button"
+            size="icon"
+            variant="outline"
+            className="p-0 pointer-coarse:size-11"
+          />
+        }
         aria-label={label}
         aria-disabled={disabled || busy || undefined}
         aria-busy={busy || undefined}
@@ -69,9 +76,11 @@ export function ShipmentAwb({ awb, copy = true }) {
         <span className="text-muted-foreground">AWB</span>
         <Tooltip>
           <TooltipTrigger
-            render={<CollapsibleTrigger />}
+            render={
+              <CollapsibleTrigger render={<Button type="button" variant="ghost" size="sm" />} />
+            }
             aria-label={"AWB " + awb}
-            className="min-h-11 min-w-0 truncate rounded-md text-left font-mono text-sm text-foreground underline decoration-dotted underline-offset-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="block min-w-0 shrink truncate px-1 text-left font-mono text-sm underline decoration-dotted underline-offset-4 pointer-coarse:min-h-11"
           >
             {awb}
           </TooltipTrigger>

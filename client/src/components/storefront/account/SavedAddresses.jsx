@@ -76,7 +76,9 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false, q
       setEditing(null);
     } catch (error) {
       if (error.response?.status !== 409) throw error;
-      setConflict("Your saved addresses changed. Reload them when you are ready to replace this draft.");
+      setConflict(
+        "Your saved addresses changed. Reload them when you are ready to replace this draft."
+      );
     }
   }
 
@@ -89,7 +91,9 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false, q
         </h2>
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
+          size="sm"
+          className="pointer-coarse:min-h-11"
           disabled={locked || saved.length >= 20}
           onClick={() => openEditor()}
         >
@@ -135,6 +139,7 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false, q
                 type="button"
                 variant="ghost"
                 size="sm"
+                className="pointer-coarse:min-h-11"
                 disabled={locked}
                 onClick={() => openEditor(address)}
               >
@@ -145,6 +150,7 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false, q
                   type="button"
                   variant="ghost"
                   size="sm"
+                  className="pointer-coarse:min-h-11"
                   disabled={locked}
                   onClick={() =>
                     apply(
@@ -158,8 +164,9 @@ export function SavedAddresses({ user, selectedId, disabled, checkout = false, q
               )}
               <Button
                 type="button"
-                variant="ghost"
+                variant="destructive"
                 size="sm"
+                className="pointer-coarse:min-h-11"
                 disabled={locked}
                 onClick={() =>
                   apply(

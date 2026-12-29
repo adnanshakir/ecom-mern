@@ -63,10 +63,11 @@ export const elapseSmsCooldown = async () => {
   ]);
 };
 
-export const connectTestDB = async () => {
+export const connectTestDB = async (databaseName = undefined) => {
   mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
-  const uri = mongoServer.getUri();
+  const uri = mongoServer.getUri(databaseName);
   await mongoose.connect(uri);
+  return uri;
 };
 
 export const closeTestDB = async () => {

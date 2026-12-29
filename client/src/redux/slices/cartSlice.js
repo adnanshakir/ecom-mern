@@ -152,7 +152,7 @@ export const updateGuestCart = cartRequest(
     if (written === null) return { cancelled: true };
     if (!written) throw new Error("Unable to save the guest cart.");
 
-    dispatch(loadGuestCart(authEpoch));
+    await dispatch(loadGuestCart(authEpoch));
     return { saved: true };
   }
 );
@@ -225,6 +225,9 @@ const cartSlice = createSlice({
       .addCase(setCustomerAuthSession, (state, action) => {
         if (action.payload) state.guestRequest = null;
       })
+      .addCase(updateGuestCart.pending, (state, action) => {
+        state.requests[action.meta.requestId] = { variantId: variantForRequest(action) };
+      })
       .addCase(quoteGuestCart.pending, (state, action) => {
         state.guestRequest = action.meta.requestId;
         state.status = "loading";
@@ -244,6 +247,9 @@ const cartSlice = createSlice({
         state.status = "failed";
         state.error = action.payload;
         state.pricing = null;
+      })
+      .addMatcher(updateGuestCart.settled, (state, action) => {
+        delete state.requests[action.meta.requestId];
       })
       .addMatcher(
         isAnyOf(...customerRequests.map((request) => request.pending)),

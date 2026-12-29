@@ -48,9 +48,10 @@ export function useCart() {
     );
   const clear = () => mutate(isAuthenticated ? clearCart() : updateGuestCart({ type: "clear" }));
   const refresh = () => dispatch(isAuthenticated ? refreshCustomerCart() : loadGuestCart());
-  const isPending = (variantId) =>
-    status === "loading" ||
+  const isVariantPending = (variantId) =>
     Object.values(requests).some((request) => request.variantId === variantId);
+
+  const isPending = (variantId) => status === "loading" || isVariantPending(variantId);
 
   return {
     items,
@@ -66,5 +67,6 @@ export function useCart() {
     removeItem,
     clear,
     isPending,
+    isVariantPending,
   };
 }

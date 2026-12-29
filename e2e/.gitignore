@@ -1,6 +1,8 @@
 node_modules/
 playwright-report/
 test-results/
+shipping-report/
+shipping-test-results/
 blob-report/
 .auth/
 .env*

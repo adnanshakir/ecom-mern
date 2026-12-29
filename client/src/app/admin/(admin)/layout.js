@@ -244,7 +244,7 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
   const visibleNavItems = NAV_ITEMS.filter((item) => user?.role && item.allow.includes(user.role));
 
   return (
-    <TooltipProvider delayDuration={200}>
+    <TooltipProvider delay={200}>
       <div className="min-h-screen bg-background text-foreground transition-colors duration-200">
         <div className="flex h-screen overflow-hidden">
           {/* Mobile Overlay */}
@@ -257,11 +257,14 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
 
           {/* Sidebar Drawer */}
           <aside
+            id="admin-navigation"
             className={cn(
               "flex flex-col border-r bg-card transition-all duration-200 ease-in-out",
               "fixed inset-y-0 left-0 z-50",
               effectiveCollapsed ? "w-16" : "w-64",
-              mobileOpen ? "translate-x-0 w-64" : "-translate-x-full sm:translate-x-0"
+              mobileOpen
+                ? "translate-x-0 w-64"
+                : "invisible -translate-x-full sm:visible sm:translate-x-0"
             )}
           >
             {/* Header */}
@@ -285,7 +288,7 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
                     variant="ghost"
                     size="icon"
                     onClick={toggleTheme}
-                    title={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                    aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
                     className="size-8"
                   >
                     {theme === "dark" ? (
@@ -431,6 +434,9 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
                   variant="outline"
                   size="icon"
                   onClick={() => setMobileOpen(true)}
+                  aria-label="Open admin navigation"
+                  aria-controls="admin-navigation"
+                  aria-expanded={mobileOpen}
                   className="size-9"
                 >
                   <Menu className="size-5" />
@@ -439,7 +445,13 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
               </div>
 
               {mounted && (
-                <Button variant="ghost" size="icon" onClick={toggleTheme} className="size-9">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={toggleTheme}
+                  className="size-9"
+                  aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+                >
                   {theme === "dark" ? (
                     <Sun className="size-5 text-amber-400" />
                   ) : (

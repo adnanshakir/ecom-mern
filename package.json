@@ -17,6 +17,9 @@
     "test:auth:live": "pnpm --dir e2e exec playwright test --project=railway --headed",
     "test:report": "pnpm --dir e2e exec playwright show-report",
     "test:shipping": "pnpm --dir client run test:shipping",
+    "test:shipping:e2e": "pnpm --dir e2e exec playwright test -c shipping.config.mjs",
+    "test:shipping:smoke": "pnpm test:shipping:e2e --grep @smoke",
+    "test:shipping:report": "pnpm --dir e2e exec playwright show-report shipping-report",
     "test:checkout": "pnpm --dir server run test --testPathPatterns=\"checkout|razorpay|cartPricing\""
   },
   "devDependencies": {
