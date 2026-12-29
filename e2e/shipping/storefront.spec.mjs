@@ -173,7 +173,9 @@ test(
     expect(cod.pricing.totalPaise - prepaid.pricing.totalPaise).toBe(3000);
     expect(cod.delivery.options[0]).toMatchObject({ courier: "Mock Surface", codFeePaise: 3000 });
     await page.goto("/checkout");
-    await page.getByRole("radio", { name: "Cash on Delivery" }).check();
+    const codMethod = page.getByRole("radio", { name: "Cash on Delivery" });
+    await codMethod.click();
+    await expect(codMethod).toBeChecked();
     const submit = page.getByRole("button", { name: "Place order", exact: true });
     await expect(submit).toBeEnabled();
     await expect(page.getByText("Cash on Delivery fee", { exact: true })).toBeVisible();
@@ -185,8 +187,8 @@ test(
     });
     await expect(page.getByText("₹1,355", { exact: true })).toBeVisible();
     await page.reload();
-    const codMethod = page.getByRole("radio", { name: "Cash on Delivery" });
-    await codMethod.check();
+    await codMethod.click();
+    await expect(codMethod).toBeChecked();
     await expect(submit).toBeEnabled();
     const created = page.waitForResponse(
       (response) =>
