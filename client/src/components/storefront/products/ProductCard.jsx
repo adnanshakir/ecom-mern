@@ -30,7 +30,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
   const { isWishlisted, isPending: isWishlistPending, toggle } = useWishlist(product._id);
 
   // ----- Cart -----
-  const { items, addItem, isPending: isCartPending } = useCart();
+  const { items, addItem, isVariantPending: isCartPending } = useCart();
 
   // Pick the first in-stock variant (cheapest effective price)
   const defaultVariant =
@@ -42,7 +42,9 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
   const variantId = defaultVariant?._id;
   const isAddingToCart = variantId ? isCartPending(variantId) : false;
   const isAlreadyInCart = variantId
-    ? items.some((item) => item.variant === variantId || item.variant?._id === variantId)
+    ? items.some(
+        (item) => item.variantId === variantId || item.variant === variantId || item.variant?._id === variantId
+      )
     : false;
 
   // Discount badge
@@ -92,7 +94,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
   };
 
   return (
-    <div className="group relative flex flex-col rounded-lg border overflow-hidden bg-card transition-all duration-200 hover:shadow-md">
+    <div className="group relative flex min-w-0 flex-col rounded-lg border overflow-hidden bg-card transition-all duration-200 hover:shadow-md">
       <div>
         {/* Image Container with overflow-hidden to keep zoom inside container */}
         <div className="relative aspect-square w-full overflow-hidden bg-muted">
@@ -135,6 +137,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
             <button
               type="button"
               onClick={handleAddToCart}
+              aria-busy={isAddingToCart}
               disabled={isAddingToCart}
               className={cn(
                 "absolute bottom-0 left-0 right-0 z-20 flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold uppercase tracking-wide transition-all duration-200",
@@ -162,7 +165,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
         </div>
 
         {/* Product info */}
-        <div className="grid gap-1 p-3">
+        <div className="grid min-w-0 grid-cols-1 gap-1 p-3">
           <Heading className="line-clamp-1 text-sm font-medium">
             <Link
               href={productPath(product)}
@@ -182,7 +185,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
                 <span className="text-xs text-muted-foreground line-through">
                   {formatPrice(discountedVariant.price)}
                 </span>
-                <span className="rounded-sm bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-950/60 dark:text-red-400">
+                <span className="hidden sm:inline-flex rounded-sm bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-600 dark:bg-red-950/60 dark:text-red-400">
                   {discountPercent}% OFF
                 </span>
               </>
@@ -195,10 +198,11 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
 
       {/* Always-visible Add to Cart button (homepage / non-hover mode) */}
       {!showCartOnHover && inStock && (
-        <div className="px-3 pb-3 pt-0">
+        <div className="mt-auto px-3 pb-3 pt-0">
           <button
             type="button"
             onClick={handleAddToCart}
+            aria-busy={isAddingToCart}
             disabled={isAddingToCart}
             className={cn(
               "relative z-20 flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors duration-200",
