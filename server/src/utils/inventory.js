@@ -14,14 +14,29 @@ export const adjustStock = async ({
   reason,
   userId,
   orderId,
+  reference,
+  requestId,
+  requestDetails,
+  expectedStock,
+  targetStock,
   session,
 }) => {
+  if (!session?.inTransaction()) throw new Error("Inventory movement requires a transaction");
   const variant = await ProductVariant.findById(variantId).session(session);
   if (!variant) throw new ApiError(404, "Variant not found");
+  if (expectedStock !== undefined && variant.stock !== expectedStock) {
+    throw new ApiError(
+      409,
+      "Stock changed since this adjustment was opened. Reload and try again.",
+      "STOCK_CHANGED"
+    );
+  }
+  if (!Number.isSafeInteger(targetStock ?? quantity))
+    throw new ApiError(400, "Stock requires a whole quantity");
 
   let quantityChange;
   if (type === "correction") {
-    quantityChange = quantity; // caller passes a signed delta directly for corrections
+    quantityChange = targetStock === undefined ? quantity : targetStock - variant.stock;
   } else if (INCREASING_TYPES.includes(type)) {
     quantityChange = Math.abs(quantity);
   } else if (DECREASING_TYPES.includes(type)) {
@@ -33,6 +48,8 @@ export const adjustStock = async ({
   const previousStock = variant.stock;
   const newStock = previousStock + quantityChange;
 
+  if (!Number.isSafeInteger(newStock))
+    throw new ApiError(400, "Resulting stock is outside the supported range");
   if (newStock < 0) {
     throw new ApiError(
       400,
@@ -41,18 +58,22 @@ export const adjustStock = async ({
   }
 
   variant.stock = newStock;
-  await variant.save({ session });
+  await variant.save({ session, validateModifiedOnly: true });
 
   const [movement] = await InventoryMovement.create(
     [
       {
         variant: variant._id,
         product: variant.product,
+        sku: variant.sku,
         type,
         quantityChange,
         previousStock,
         newStock,
         reason,
+        reference,
+        requestId,
+        requestDetails,
         user: userId,
         order: orderId,
       },

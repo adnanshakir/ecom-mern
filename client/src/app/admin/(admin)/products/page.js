@@ -8,7 +8,10 @@ import { useDebouncedValue } from "@/hooks/shared/useDebouncedValue";
 import { useProducts } from "@/hooks/admin/useProducts";
 import { useCategories } from "@/hooks/admin/useCategories";
 import { useBrands } from "@/hooks/admin/useBrands";
-import { CreateProductDialog } from "@/components/admin/products/CreateProductDialog";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { getShippingReadiness } from "@/services/admin/products";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { ProductCard } from "@/components/admin/products/ProductCard";
 import { ProductTableToolbar } from "@/components/admin/products/ProductTableToolbar";
@@ -29,12 +32,32 @@ const LIMIT_OPTIONS = [
 ];
 
 function ProductsContent() {
-  const [createOpen, setCreateOpen] = useState(false);
+  const router = useRouter();
   const [isSelecting, setIsSelecting] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
+  const [reportLoading, setReportLoading] = useState(false);
 
   const role = useSelector((state) => state.auth.user?.role);
   const canWrite = CAN_WRITE_ROLES.includes(role);
+
+  async function downloadReadiness() {
+    setReportLoading(true);
+    try {
+      const { data } = await getShippingReadiness();
+      const url = URL.createObjectURL(
+        new Blob([JSON.stringify(data.data, null, 2)], { type: "application/json" })
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "fibio-shipping-readiness.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      toast.error(error.response?.data?.message ?? "Unable to download the readiness report.");
+    } finally {
+      setReportLoading(false);
+    }
+  }
 
   const {
     products,
@@ -68,7 +91,8 @@ function ProductsContent() {
   const categoryById = Object.fromEntries(categories.map((c) => [c._id, c.name]));
   const brandById = Object.fromEntries(brands.map((b) => [b._id, b.name]));
 
-  const resolveName = (field, map) => (field && typeof field === "object" ? field.name : map[field] || "—");
+  const resolveName = (field, map) =>
+    field && typeof field === "object" ? field.name : map[field] || "—";
 
   const selectionActive = isSelecting || selectedIds.length > 0;
   const activeFilterCount = [
@@ -117,6 +141,30 @@ function ProductsContent() {
         <h1 className="text-xl font-semibold">Products</h1>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex w-fit flex-wrap items-center gap-2 text-sm">
+          Shipping readiness
+          <select
+            className="h-9 rounded-md border border-input bg-background px-2"
+            value={filters.shipping || ""}
+            onChange={(event) => setFilter("shipping", event.target.value)}
+          >
+            <option value="">All products</option>
+            <option value="missing">Needs attention</option>
+          </select>
+        </label>
+        {canWrite && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={reportLoading}
+            onClick={downloadReadiness}
+          >
+            {reportLoading ? "Preparing report…" : "Download readiness report"}
+          </Button>
+        )}
+      </div>
       <ProductTableToolbar
         searchTerm={searchTerm}
         setSearchTerm={setSearchTerm}
@@ -128,7 +176,7 @@ function ProductsContent() {
         brandById={brandById}
         activeFilterCount={activeFilterCount}
         canWrite={canWrite}
-        setCreateOpen={setCreateOpen}
+        onCreate={() => router.push("/admin/products/new")}
         selectionActive={selectionActive}
         selectedIds={selectedIds}
         products={products}
@@ -168,7 +216,9 @@ function ProductsContent() {
       {!loading && !error && (
         <>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-            {products.length === 0 && <p className="col-span-full text-sm text-muted-foreground">No products found.</p>}
+            {products.length === 0 && (
+              <p className="col-span-full text-sm text-muted-foreground">No products found.</p>
+            )}
             {products.map((product) => (
               <ProductCard
                 key={product._id}
@@ -195,7 +245,6 @@ function ProductsContent() {
         </>
       )}
 
-      <CreateProductDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={fetchProducts} />
       <ConfirmDialog {...confirmState} onConfirm={handleConfirm} onCancel={handleCancel} />
     </div>
   );
@@ -203,7 +252,9 @@ function ProductsContent() {
 
 export default function AdminProductsPage() {
   return (
-    <Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading products module...</div>}>
+    <Suspense
+      fallback={<div className="p-6 text-sm text-muted-foreground">Loading products module...</div>}
+    >
       <ProductsContent />
     </Suspense>
   );

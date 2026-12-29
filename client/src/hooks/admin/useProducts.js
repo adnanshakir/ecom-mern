@@ -11,7 +11,7 @@ import { useConfirm } from "@/hooks/shared/useConfirm";
 import { useUrlFilters } from "@/hooks/admin/useUrlFilters";
 
 const DEFAULT_LIMIT = 20;
-const PARAM_KEYS = ["search", "category", "brand", "status", "featured"];
+const PARAM_KEYS = ["search", "category", "brand", "status", "featured", "shipping"];
 
 export function useProducts() {
   const [products, setProducts] = useState([]);
@@ -35,6 +35,7 @@ export function useProducts() {
       ...(filters.brand && { brand: filters.brand }),
       ...(filters.status && { status: filters.status }),
       ...(filters.featured && { featured: filters.featured }),
+      ...(filters.shipping && { shipping: filters.shipping }),
     };
 
     getProducts(params)

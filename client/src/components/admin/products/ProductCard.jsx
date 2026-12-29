@@ -57,7 +57,12 @@ export function ProductCard({
           </div>
 
           {product.featured && (
-            <div className={cn("absolute top-2 rounded-full bg-background/90 p-1 shadow-sm", selectable ? "left-8" : "left-2")}>
+            <div
+              className={cn(
+                "absolute top-2 rounded-full bg-background/90 p-1 shadow-sm",
+                selectable ? "left-8" : "left-2"
+              )}
+            >
               <Star className="size-3.5 fill-amber-500 text-amber-500" />
             </div>
           )}
@@ -70,12 +75,17 @@ export function ProductCard({
           <p className="truncate text-xs text-muted-foreground">
             {brandName} · {categoryName}
           </p>
+          {product.shippingReadiness?.ready === false && product.status !== "archived" && (
+            <p className="mt-1 text-xs text-muted-foreground">Shipping data incomplete</p>
+          )}
 
           <div className="mt-2 flex items-center justify-between gap-1 text-xs">
             <div className="flex items-baseline gap-1.5 font-semibold">
               {discountedVariant ? (
                 <>
-                  <span className="text-red-600 dark:text-red-400">{formatPrice(discountedVariant.salePrice)}</span>
+                  <span className="text-red-600 dark:text-red-400">
+                    {formatPrice(discountedVariant.salePrice)}
+                  </span>
                   <span className="text-[11px] font-normal text-muted-foreground line-through">
                     {formatPrice(discountedVariant.price)}
                   </span>

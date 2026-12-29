@@ -182,6 +182,7 @@ async function fulfillInventory(current, session) {
     movements.push({
       variant: previous._id,
       product: previous.product,
+      sku: item.sku || previous.sku,
       type: "sale",
       quantityChange: -item.quantity,
       previousStock: previous.stock,
