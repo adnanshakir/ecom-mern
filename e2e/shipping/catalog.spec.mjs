@@ -27,6 +27,11 @@ test("draft editor, variants and stubbed image upload in both themes", async ({
   await expect(
     page.getByText("Add a description, category and brand before publishing.")
   ).toBeVisible();
+  const productUpload = page
+    .getByRole("region", { name: "Basic information" })
+    .locator("input[type=file]");
+  const variantUpload = page.getByRole("region", { name: "Pricing" }).locator("input[type=file]");
+  await expect(variantUpload).toHaveCount(1);
   const upload = "**/api/images/upload";
   const png = { name: "fixture.png", mimeType: "image/png", buffer: Buffer.from([1, 2, 3]) };
   await page.route(
@@ -34,14 +39,14 @@ test("draft editor, variants and stubbed image upload in both themes", async ({
     (route) => route.fulfill({ status: 422, json: { message: "Fixture upload failed" } }),
     { times: 1 }
   );
-  await page.locator("input[type=file]").setInputFiles(png);
+  await productUpload.setInputFiles(png);
   await expect(page.getByText("Fixture upload failed")).toBeVisible();
   await page.route(upload, (route) =>
     route.fulfill({
       json: { data: [{ url: new URL("/bata.webp", page.url()).href, fileId: "fixture-only" }] },
     })
   );
-  await page.locator("input[type=file]").setInputFiles(png);
+  await productUpload.setInputFiles(png);
   await expect(page.getByText("Primary image", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page).toHaveURL(/\/admin\/products\/[a-f0-9]{24}$/, { timeout: 45_000 });
