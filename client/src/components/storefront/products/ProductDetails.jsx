@@ -1,4 +1,4 @@
-import DOMPurify from "isomorphic-dompurify";
+import { sanitizeDescription } from "@/lib/productDescription";
 import { Minus, Plus } from "lucide-react";
 
 function Detail({ label, children }) {
@@ -17,7 +17,7 @@ function Detail({ label, children }) {
 }
 
 export function ProductDetails({ product }) {
-  const description = DOMPurify.sanitize(product.description || "").replace(
+  const description = sanitizeDescription(product.description || "").replace(
     /<(\/?)[hH]([1-6])\b/g,
     (_, slash, level) => `<${slash}h${Math.min(Number(level) + 2, 6)}`
   );

@@ -1,3 +1,4 @@
+import { sanitizeDescription, descriptionText } from "../../utils/productDescription.js";
 import { z } from "zod";
 import { objectId } from "../shared.js";
 import { KG_PER_UNIT, PARCEL_LIMITS, packedWeightKg } from "../../services/catalogShipping.js";
@@ -169,7 +170,8 @@ const baseProductSchema = z.object({
   description: z
     .string()
     .trim()
-    .refine((val) => val.trim().split(/\s+/).filter(Boolean).length <= 500, {
+    .transform(sanitizeDescription)
+    .refine((val) => descriptionText(val).split(/\s+/).filter(Boolean).length <= 500, {
       message: "Description cannot exceed 500 words",
     }),
 

@@ -1,7 +1,8 @@
 "use client";
 
-import { LayoutTemplate, Loader2, Save, Undo2, Link2 } from "lucide-react";
+import { LayoutTemplate, Loader2, Save, Undo2 } from "lucide-react";
 import { StorefrontImage } from "@/components/storefront/layout/StorefrontImage";
+import { BannerDestination } from "./BannerDestination";
 import { ImageUploader } from "@/components/admin/products/ImageUploader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -139,18 +140,7 @@ export function BottomBannerTab({
           />
         </div>
 
-        <div className="space-y-2">
-          <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-            <Link2 className="size-3.5 text-primary" />
-            Target Redirect Link (Href)
-          </label>
-          <Input
-            value={bottom.href || ""}
-            onChange={(e) => handleBottomChange("href", e.target.value)}
-            placeholder="e.g. /contact-us"
-            disabled={!canWrite}
-          />
-        </div>
+        <BannerDestination disabled={!canWrite} value={bottom.href} onChange={value=>handleBottomChange("href",value)} />
       </CardContent>
 
       <CardFooter className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-t p-4 sm:px-6">

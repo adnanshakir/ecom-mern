@@ -1,3 +1,4 @@
+import { descriptionText } from "../utils/productDescription.js";
 import mongoose from "mongoose";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import Category from "../models/admin/category.model.js";
@@ -23,7 +24,7 @@ export async function validateReferences({ category, brand }, session) {
 }
 
 export function assertPublishable(product, variants) {
-  if (!product.description?.trim() || !product.category || !product.brand) {
+  if (!descriptionText(product.description) || !product.category || !product.brand) {
     throw new ApiError(
       400,
       "Publishing requires a description, category and brand",

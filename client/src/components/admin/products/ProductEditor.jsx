@@ -5,6 +5,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cleanText as plainDescription } from "@/lib/cleanText.mjs";
+import dynamic from "next/dynamic";
+import { ProductDetails } from "@/components/storefront/products/ProductDetails";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog,
@@ -47,6 +50,7 @@ const units = { g: 0.001, kg: 1, lb: 0.45359237, oz: 0.028349523125 };
 const layout = "grid gap-4 border-b border-border/50 pb-7 scroll-mt-24";
 const heading = "text-base font-semibold";
 
+const DescriptionEditor = dynamic(() => import("./DescriptionEditor"), { ssr: false });
 function measurements(value) {
   return {
     weight: value?.weight?.value ?? "",
@@ -215,9 +219,12 @@ function readiness(row, shared) {
   return missing;
 }
 
-export function ProductEditor({ product }) {
+export function ProductEditor({ product, initialBrand }) {
   const router = useRouter();
-  const [original, setOriginal] = useState(() => initialForm(product));
+  const [original, setOriginal] = useState(() => ({
+    ...initialForm(product),
+    ...(!product && initialBrand && { brand: initialBrand }),
+  }));
   const [form, setForm] = useState(original);
   const [error, setError] = useState();
   const [saved, setSaved] = useState(false);
@@ -326,7 +333,10 @@ export function ProductEditor({ product }) {
     setSaving(true);
     try {
       if (!form.name.trim()) throw new Error("Enter a product title.");
-      if (status === "active" && (!form.description.trim() || !form.category || !form.brand))
+      if (
+        status === "active" &&
+        (!plainDescription(form.description) || !form.category || !form.brand)
+      )
         throw new Error("Add a description, category and brand before publishing.");
       if (form.variable && !same(form.attributes, original.attributes)) {
         const { combinations } = generateCombinations(form.attributes);
@@ -427,7 +437,7 @@ export function ProductEditor({ product }) {
   );
   const missingPublication = [
     [form.name.trim(), "title"],
-    [form.description.trim(), "description"],
+    [plainDescription(form.description), "description"],
     [form.category, "category"],
     [form.brand, "brand"],
     [form.variants.some((row) => row.isActive && row.price !== ""), "sellable variant"],
@@ -485,13 +495,13 @@ export function ProductEditor({ product }) {
             maxLength={200}
             required
           />
-          <EditorField label="Description">
-            <Textarea
-              rows={4}
+          <div className="grid gap-1">
+            <span className="text-sm font-medium">Description</span>
+            <DescriptionEditor
               value={form.description}
-              onChange={(e) => update("description", e.target.value)}
+              onChange={(value) => update("description", value)}
             />
-          </EditorField>
+          </div>
           <div className="grid gap-3 sm:grid-cols-2">
             {[
               ["category", "Category", categories, createCategory],
@@ -814,7 +824,7 @@ export function ProductEditor({ product }) {
                 </p>
                 <p className="font-medium">{form.metaTitle || form.name || "Product title"}</p>
                 <p className="line-clamp-2 text-muted-foreground">
-                  {form.metaDescription || form.description}
+                  {form.metaDescription || plainDescription(form.description)}
                 </p>
               </div>
             </div>
@@ -894,11 +904,7 @@ export function ProductEditor({ product }) {
                       )}
                     </p>
                   )}
-                  {form.description && (
-                    <p className="line-clamp-6 whitespace-pre-line break-words text-sm">
-                      {form.description}
-                    </p>
-                  )}
+                  <ProductDetails product={{ description: form.description }} />
                 </DialogContent>
               </Dialog>
             )}

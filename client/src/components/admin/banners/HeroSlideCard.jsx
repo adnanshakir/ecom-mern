@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUp, ArrowDown, Trash2, Link2, Tag } from "lucide-react";
+import { ArrowUp, ArrowDown, Trash2, Tag } from "lucide-react";
+import { BannerDestination } from "./BannerDestination";
 import { ImageUploader } from "@/components/admin/products/ImageUploader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -158,22 +159,7 @@ export function HeroSlideCard({
                 </p>
               </div>
 
-              <div className="space-y-2">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-                  <Link2 className="size-3.5 text-primary" />
-                  Click Redirect Link (Href)
-                </label>
-                <Input
-                  aria-label="Destination link"
-                  value={slide.href || ""}
-                  onChange={(e) => onChange(index, "href", e.target.value)}
-                  placeholder="e.g. /category/jewellery or /product/my-item"
-                  disabled={!canWrite}
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  URL to open when the user clicks on this banner slide.
-                </p>
-              </div>
+              <BannerDestination disabled={!canWrite} value={slide.href} onChange={value=>onChange(index,"href",value)} />
             </div>
           </div>
         </details>
