@@ -61,7 +61,7 @@ export function HeroBanner() {
           <StorefrontImage
             key={imageUrl}
             src={imageUrl}
-            alt={currentSlide.title || "Browse Fibio Wholesale products"}
+            alt={currentSlide.name || currentSlide.title || "Browse Fibio Wholesale products"}
             fill
             sizes="(max-width: 639px) calc(100vw - 32px), (max-width: 1599px) calc(100vw - 64px), 1536px"
             loading="eager"

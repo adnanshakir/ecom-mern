@@ -1,10 +1,11 @@
 import { RoleGate } from "@/components/admin/RoleGate";
 import { ProductEditor } from "@/components/admin/products/ProductEditor";
 
-export default function NewProductPage() {
+export default async function NewProductPage({ searchParams }) {
+  const { brand } = await searchParams;
   return (
     <RoleGate allow={["super_admin", "admin"]}>
-      <ProductEditor />
+      <ProductEditor initialBrand={brand} />
     </RoleGate>
   );
 }

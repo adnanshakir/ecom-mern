@@ -1,12 +1,20 @@
 "use client";
 
 import { LayoutTemplate, Loader2, Save, Undo2, Link2 } from "lucide-react";
+import { StorefrontImage } from "@/components/storefront/layout/StorefrontImage";
 import { ImageUploader } from "@/components/admin/products/ImageUploader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+} from "@/components/ui/card";
 
 export function BottomBannerTab({
   banners,
@@ -52,7 +60,8 @@ export function BottomBannerTab({
           )}
         </CardTitle>
         <CardDescription>
-          Configure the wholesale bulk purchasing promotional banner card at the bottom of the home page.
+          Configure the wholesale bulk purchasing promotional banner card at the bottom of the home
+          page.
         </CardDescription>
       </CardHeader>
 
@@ -65,20 +74,31 @@ export function BottomBannerTab({
             </p>
           </div>
           <Switch
+            aria-label="Enable bottom banner"
             checked={bottom.isActive !== false}
             onCheckedChange={(checked) => handleBottomChange("isActive", checked)}
             disabled={!canWrite}
           />
         </div>
 
-        <ImageUploader
-          value={bottom.image}
-          onChange={(img) => handleBottomChange("image", img)}
-          maxImages={1}
-          singleImage
-          clean
-          label="Bottom Banner Image"
-        />
+        {canWrite ? (
+          <ImageUploader
+            value={bottom.image}
+            onChange={(img) => handleBottomChange("image", img)}
+            maxImages={1}
+            singleImage
+            clean
+            label="Bottom Banner Image"
+          />
+        ) : (
+          <StorefrontImage
+            src={bottom.image?.url}
+            alt={bottom.title || "Bottom banner"}
+            width={480}
+            height={160}
+            className="max-h-40 w-full object-cover"
+          />
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">

@@ -9,7 +9,7 @@ import { fetchBrands, addBrand, editBrand, removeBrand } from "@/redux/slices/br
 import { brandSchema } from "@/schemas/admin/brand";
 import { useConfirm } from "@/hooks/shared/useConfirm";
 
-export function useBrands() {
+export function useBrands(management = false) {
   const dispatch = useDispatch();
   const { items: brands, loading, error, fetched } = useSelector((state) => state.brands);
 
@@ -34,8 +34,13 @@ export function useBrands() {
   // Only fetch once — subsequent mounts (opening Create Product again,
   // navigating back to /brands) reuse the cached store data.
   useEffect(() => {
-    if (!fetched) dispatch(fetchBrands());
-  }, [dispatch, fetched]);
+    if (!management && !fetched) dispatch(fetchBrands());
+  }, [dispatch, fetched, management]);
+  useEffect(() => {
+    if (!management) return;
+    const timer = setTimeout(() => dispatch(fetchBrands(true)), 0);
+    return () => clearTimeout(timer);
+  }, [dispatch, management]);
 
   const fetchBrandsAgain = () => dispatch(fetchBrands());
 
@@ -50,10 +55,21 @@ export function useBrands() {
     return dispatch(editBrand({ id: editingBrand._id, payload })).unwrap();
   };
 
+  function toggleStatus(item) {
+    const label = item.isActive ? "Deactivate" : "Activate";
+    requestConfirm({
+      title: label + " " + item.name + "?",
+      description: "This changes storefront visibility for this brand.",
+      confirmLabel: label,
+      destructive: item.isActive,
+      onConfirm: () =>
+        dispatch(editBrand({ id: item._id, payload: { isActive: !item.isActive } })).unwrap(),
+    });
+  }
   const remove = (brand) => {
     requestConfirm({
       title: "Delete brand?",
-      description: `This will permanently delete "${brand.name}". Any products referencing this brand may be affected.`,
+      description: `This will permanently delete "${brand.name}". Reassign its products from the Products page before deletion.`,
       confirmLabel: "Delete",
       destructive: true,
       onConfirm: async () => {
@@ -133,6 +149,7 @@ export function useBrands() {
     handleConfirm,
     handleCancel,
 
+    toggleStatus,
     openCreateDialog,
     openEditDialog,
     closeDialog,

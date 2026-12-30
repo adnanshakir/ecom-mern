@@ -29,7 +29,8 @@ export function ShopByBudget() {
             const href = slide.href || "/category/all";
             const rawImageUrl = slide.image?.url || "";
             const imageUrl =
-              typeof rawImageUrl === "string" && (rawImageUrl.startsWith("/") || !rawImageUrl.startsWith("http"))
+              typeof rawImageUrl === "string" &&
+              (rawImageUrl.startsWith("/") || !rawImageUrl.startsWith("http"))
                 ? rawImageUrl.replace(/\.(png|webp)$/i, ".webp")
                 : rawImageUrl;
 
@@ -44,7 +45,7 @@ export function ShopByBudget() {
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
                       src={imageUrl}
-                      alt={`Shop by Budget ${idx + 1}`}
+                      alt={slide.name || `Shop by Budget ${idx + 1}`}
                       className="size-full object-cover transition-transform duration-500 group-hover:scale-105"
                     />
                   ) : (

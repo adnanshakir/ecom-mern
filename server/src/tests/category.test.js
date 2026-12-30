@@ -121,3 +121,14 @@ describe("DELETE /api/categories/:id", () => {
     expect(res.status).toBe(400);
   });
 });
+it("blocks moving a category below its grandchild", async () => {
+  const root = await Category.create({ name: "Root", slug: "root" });
+  const child = await Category.create({ name: "Child", slug: "child", parent: root._id });
+  const leaf = await Category.create({ name: "Leaf", slug: "leaf", parent: child._id });
+  const res = await request(app)
+    .put("/api/categories/" + root.id)
+    .set("Authorization", "Bearer " + adminToken)
+    .send({ parent: leaf.id });
+  expect(res.status).toBe(400);
+  expect((await Category.findById(root.id)).parent).toBeNull();
+});

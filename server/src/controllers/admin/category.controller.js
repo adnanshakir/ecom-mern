@@ -1,3 +1,5 @@
+import mongoose from "mongoose";
+import { entityCounts } from "../../services/adminCatalog.js";
 import Category from "../../models/admin/category.model.js";
 import ApiError from "../../utils/apiError.js";
 import { generateUniqueSlug } from "../../utils/slugify.js";
@@ -39,8 +41,16 @@ export const createCategory = async (req, res, next) => {
 
 export const getCategories = async (req, res, next) => {
   try {
-    const categories = await Category.find().sort({ name: 1 });
-    res.status(200).json({ success: true, data: categories });
+    const [categories, counts] = await Promise.all([
+      Category.find().sort({ name: 1 }).lean(),
+      req.query.counts === "1" ? entityCounts("category") : null,
+    ]);
+    res.json({
+      success: true,
+      data: counts
+        ? categories.map((item) => ({ ...item, counts: counts.get(String(item._id)) ?? {} }))
+        : categories,
+    });
   } catch (err) {
     next(err);
   }
@@ -61,17 +71,34 @@ export const updateCategory = async (req, res, next) => {
   try {
     const updates = { ...req.body };
 
-    if (updates.parent) {
-      if (updates.parent === req.params.id) {
-        throw new ApiError(400, "A category cannot be its own parent");
+    const category = await mongoose.connection.transaction(async (session) => {
+      if (updates.parent) {
+        if (updates.parent === req.params.id) {
+          throw new ApiError(400, "A category cannot be its own parent");
+        }
+        const seen = new Set([req.params.id]);
+        let id = updates.parent;
+        while (id) {
+          if (seen.has(String(id)))
+            throw new ApiError(400, "A category cannot be nested under its descendant");
+          seen.add(String(id));
+          const parent = await Category.findByIdAndUpdate(
+            id,
+            { $inc: { __v: 1 } },
+            { session, timestamps: false }
+          )
+            .select("parent")
+            .lean();
+          if (!parent) throw new ApiError(400, "Parent category not found");
+          id = parent.parent;
+        }
       }
-      const parentExists = await Category.findById(updates.parent);
-      if (!parentExists) throw new ApiError(400, "Parent category not found");
-    }
 
-    const category = await Category.findByIdAndUpdate(req.params.id, updates, {
-      returnDocument: "after",
-      runValidators: true,
+      return Category.findByIdAndUpdate(req.params.id, updates, {
+        returnDocument: "after",
+        runValidators: true,
+        session,
+      });
     });
     if (!category) throw new ApiError(404, "Category not found");
 

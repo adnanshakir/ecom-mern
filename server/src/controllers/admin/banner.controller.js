@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import { Banner } from "../../models/admin/banner.model.js";
 
 export const DEFAULT_BANNERS = {
@@ -79,7 +80,7 @@ export const DEFAULT_BANNERS = {
  * @returns {Object} banner map keyed by slot name (hero, bottom, budget)
  */
 export const mergeBannersWithDefaults = async (filter = {}) => {
-  const dbBanners = await Banner.find(filter).lean();
+  const dbBanners = await Banner.find().lean();
   const bannerMap = {};
 
   dbBanners.forEach((b) => {
@@ -177,6 +178,31 @@ export const updateBannerByKey = async (req, res) => {
       });
     }
 
+    const links =
+      key === "bottom"
+        ? [req.body.href]
+        : Array.isArray(req.body.slides)
+          ? req.body.slides.map((s) => s?.href)
+          : [];
+    if (
+      links.some((href) => {
+        if (!href) return false;
+        try {
+          if (typeof href !== "string" || /[\\\s]/.test(href)) return true;
+          if (href.startsWith("/") && !href.startsWith("//")) return false;
+          const url = new URL(href);
+          return (
+            !["https:", "http:"].includes(url.protocol) || Boolean(url.username || url.password)
+          );
+        } catch {
+          return true;
+        }
+      })
+    )
+      return res.status(400).json({
+        success: false,
+        message: "Enter a storefront path or a valid HTTP or HTTPS destination.",
+      });
     let banner;
     if (key === "hero" || key === "budget") {
       const { slides } = req.body;
@@ -224,7 +250,10 @@ export const updateBannerByKey = async (req, res) => {
       if (subtitle !== undefined) updateData.subtitle = subtitle;
       if (image !== undefined) {
         let imgObj = { ...image };
-        if (typeof imgObj.url === "string" && (imgObj.url.startsWith("/") || !imgObj.url.startsWith("http"))) {
+        if (
+          typeof imgObj.url === "string" &&
+          (imgObj.url.startsWith("/") || !imgObj.url.startsWith("http"))
+        ) {
           imgObj.url = imgObj.url.replace(/\.(png|webp)$/i, ".webp");
         }
         updateData.image = imgObj;
@@ -240,6 +269,7 @@ export const updateBannerByKey = async (req, res) => {
       );
     }
 
+    logger.info("banner.updated", { placement: key });
     return res.status(200).json({
       success: true,
       message: "Banner updated successfully",

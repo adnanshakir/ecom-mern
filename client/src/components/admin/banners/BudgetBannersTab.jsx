@@ -4,7 +4,14 @@ import { useRef } from "react";
 import { Plus, Loader2, Save, Undo2, BadgeIndianRupee } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+} from "@/components/ui/card";
 import { HeroSlideCard } from "./HeroSlideCard";
 
 export function BudgetBannersTab({
@@ -16,6 +23,7 @@ export function BudgetBannersTab({
   onSave,
   onUndo,
 }) {
+  const drag = useRef(null);
   const slidesEndRef = useRef(null);
   const budgetSlides = banners.budget?.slides || [];
 
@@ -93,10 +101,8 @@ export function BudgetBannersTab({
       const targetIndex = index + direction;
       if (targetIndex < 0 || targetIndex >= slides.length) return prev;
 
-      const temp = slides[index];
-      slides[index] = slides[targetIndex];
-      slides[targetIndex] = temp;
-
+      const [moved] = slides.splice(index, 1);
+      slides.splice(targetIndex, 0, moved);
       const reorderedSlides = slides.map((s, i) => ({ ...s, order: i + 1 }));
 
       return {
@@ -149,16 +155,34 @@ export function BudgetBannersTab({
 
       <CardContent className="space-y-6">
         {budgetSlides.map((slide, index) => (
-          <HeroSlideCard
+          <div
             key={slide._id || index}
-            slide={slide}
-            index={index}
-            totalSlides={budgetSlides.length}
-            canWrite={canWrite}
-            onChange={handleBudgetSlideChange}
-            onMove={handleMoveBudgetSlide}
-            onDelete={handleDeleteBudgetSlide}
-          />
+            draggable={canWrite && !savingKey}
+            onDragStart={() => {
+              drag.current = index;
+            }}
+            onDragEnd={() => {
+              drag.current = null;
+            }}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (canWrite && drag.current !== null)
+                handleMoveBudgetSlide(drag.current, index - drag.current);
+              drag.current = null;
+            }}
+          >
+            <HeroSlideCard
+              budget
+              slide={slide}
+              index={index}
+              totalSlides={budgetSlides.length}
+              canWrite={canWrite}
+              onChange={handleBudgetSlideChange}
+              onMove={handleMoveBudgetSlide}
+              onDelete={handleDeleteBudgetSlide}
+            />
+          </div>
         ))}
         <div ref={slidesEndRef} />
       </CardContent>
