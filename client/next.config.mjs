@@ -14,6 +14,8 @@ const apiOrigin = buildEnvironment.serverApiUrl;
 
 const nextConfig = {
   agentRules: false,
+  ...(process.env.FIBIO_E2E === "auth" && { distDir: ".next-e2e-auth" }),
+  ...(process.env.FIBIO_E2E === "1" && { distDir: ".next-e2e" }),
 
   experimental: {
     agentUpgrade: false,

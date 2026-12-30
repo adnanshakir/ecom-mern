@@ -33,7 +33,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
   // Price and add the same purchasable SKU, including wholesale minimums.
   const available = product.variants?.filter((v) => v.stock >= (v.minPurchaseQuantity ?? 1));
   const inStock = Boolean(available?.length);
-  const defaultVariant = [...(inStock ? available : product.variants ?? [])].sort(
+  const defaultVariant = [...(inStock ? available : (product.variants ?? []))].sort(
     (a, b) => (a.salePrice ?? a.price) - (b.salePrice ?? b.price)
   )[0];
   const minimum = defaultVariant?.minPurchaseQuantity ?? 1;
@@ -42,7 +42,10 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
   const isAddingToCart = variantId ? isCartPending(variantId) : false;
   const isAlreadyInCart = variantId
     ? items.some(
-        (item) => item.variantId === variantId || item.variant === variantId || item.variant?._id === variantId
+        (item) =>
+          item.variantId === variantId ||
+          item.variant === variantId ||
+          item.variant?._id === variantId
       )
     : false;
 
@@ -86,7 +89,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
   };
 
   return (
-    <div className="group relative flex min-w-0 flex-col rounded-lg border overflow-hidden bg-card transition-all duration-200 hover:shadow-md">
+    <div className="group relative flex h-full min-w-0 flex-col rounded-lg border overflow-hidden bg-card transition-all duration-200 hover:shadow-md">
       <div>
         {/* Image Container with overflow-hidden to keep zoom inside container */}
         <div className="relative aspect-square w-full overflow-hidden bg-muted">
@@ -197,7 +200,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
             aria-busy={isAddingToCart}
             disabled={isAddingToCart}
             className={cn(
-              "relative z-20 flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold uppercase tracking-wide transition-colors duration-200",
+              "relative z-20 flex h-10 w-full items-center justify-center gap-1 rounded-lg px-1 text-xs font-bold uppercase tracking-wide transition-colors duration-200",
               isAlreadyInCart
                 ? "bg-emerald-500 text-white"
                 : "bg-red-500 text-white hover:bg-red-600"

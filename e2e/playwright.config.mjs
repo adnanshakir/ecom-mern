@@ -19,17 +19,22 @@ export default defineConfig({
     video: live ? "off" : "retain-on-failure",
     trace: "off",
   },
-  webServer: live ? undefined : {
-    command: "node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p 3138",
-    cwd: "../client",
-    env: {
-      NODE_ENV: "development", APP_ENV: "development",
-      NEXT_PUBLIC_API_URL: "/api", NEXT_PUBLIC_SITE_URL: local,
-      SERVER_API_URL: "http://127.0.0.1:5138",
-      NEXT_TELEMETRY_DISABLED: "1",
-    },
-    url: local + "/sign-in",
-    timeout: 180000,
-    reuseExistingServer: false,
-  },
+  webServer: live
+    ? undefined
+    : {
+        command: "node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p 3138",
+        cwd: "../client",
+        env: {
+          FIBIO_E2E: "auth",
+          NODE_ENV: "development",
+          APP_ENV: "development",
+          NEXT_PUBLIC_API_URL: "/api",
+          NEXT_PUBLIC_SITE_URL: local,
+          SERVER_API_URL: "http://127.0.0.1:5138",
+          NEXT_TELEMETRY_DISABLED: "1",
+        },
+        url: local + "/sign-in",
+        timeout: 180000,
+        reuseExistingServer: false,
+      },
 });

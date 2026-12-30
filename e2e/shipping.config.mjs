@@ -22,6 +22,7 @@ export default defineConfig({
     command: "node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p 3139",
     cwd: "../client",
     env: {
+      FIBIO_E2E: "1",
       NODE_ENV: "development",
       APP_ENV: "development",
       NEXT_PUBLIC_API_URL: "/api",

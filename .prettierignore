@@ -15,3 +15,6 @@ client/docs
 client/DESIGN.md
 server/uploads
 .agents
+
+client/.next-e2e*
+artifacts
