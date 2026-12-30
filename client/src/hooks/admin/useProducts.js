@@ -9,6 +9,7 @@ const DEFAULT_LIMIT = 20;
 const PARAM_KEYS = [
   "search",
   "category",
+  "categoryTree",
   "brand",
   "status",
   "featured",

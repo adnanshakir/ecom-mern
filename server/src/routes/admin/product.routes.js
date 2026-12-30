@@ -1,5 +1,6 @@
 import express from "express";
 import {
+  previewRemoval,
   duplicateProduct,
   createProduct,
   getProducts,
@@ -69,6 +70,12 @@ router.get("/export", authenticate, authorize("super_admin", "admin"), exportCat
  * @desc    Bulk update product status or featured flag
  * @access  Private (super_admin, admin)
  */
+router.post(
+  "/bulk/preview-removal",
+  authenticate,
+  authorize("super_admin", "admin"),
+  previewRemoval
+);
 router.patch("/bulk", authenticate, authorize("super_admin", "admin"), bulkUpdateProducts);
 
 /**

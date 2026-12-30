@@ -15,6 +15,7 @@ import { useCategories } from "@/hooks/admin/useCategories";
 import {
   getProducts,
   getShippingReadiness,
+  previewRemoval,
   bulkUpdateProducts,
   bulkDeleteProducts,
 } from "@/services/admin/products";
@@ -35,6 +36,11 @@ const sorts = {
 const limitOptions = [10, 20, 50, 100].map((n) => ({ value: String(n), label: n + " per page" }));
 function Search({ value, onSearch }) {
   const [text, setText] = useState(value);
+  const [previous, setPrevious] = useState(value);
+  if (value !== previous) {
+    setPrevious(value);
+    setText(value);
+  }
   useEffect(() => {
     if (value === text) return;
     const timer = setTimeout(() => onSearch("search", text), 350);
@@ -103,12 +109,39 @@ function Workspace() {
     anchor.current = id;
     select(checked ? [...new Set([...ids, ...range])] : ids.filter((x) => !range.includes(x)));
   }
-  function act(label, updates, target = ids) {
-    const frozen = [...target];
+  const previewRequest = useRef(null);
+  useEffect(() => () => previewRequest.current?.abort(), [scope]);
+  async function act(label, updates, target = ids) {
+    let frozen = [...target];
+    let skipped = 0;
+    previewRequest.current?.abort();
+    if (!updates || updates.status === "archived") {
+      const controller = new AbortController();
+      previewRequest.current = controller;
+      try {
+        const { data } = await previewRemoval(
+          frozen,
+          updates ? "archive" : "delete",
+          controller.signal
+        );
+        if (controller.signal.aborted) return;
+        frozen = data.ids;
+        skipped = data.skipped;
+        if (!frozen.length) {
+          toast.info("All selected products are already archived.");
+          return;
+        }
+      } catch (error) {
+        if (!controller.signal.aborted)
+          toast.error(error.response?.data?.message || "Unable to verify the selection.");
+        return;
+      }
+    }
     requestConfirm({
       title: label + " " + frozen.length + " product(s)?",
       description: updates
-        ? "Apply this change to the selected products."
+        ? "Apply this change to the selected products." +
+          (skipped ? " Already archived: " + skipped + "." : "")
         : "Permanent deletion is blocked for products with order or inventory history.",
       confirmLabel: label,
       destructive: !updates || updates.status === "archived",
@@ -199,7 +232,7 @@ function Workspace() {
         )}
       </header>
       <div className="flex flex-wrap items-center gap-2">
-        <Search key={filters.search} value={filters.search} onSearch={setFilter} />
+        <Search value={filters.search} onSearch={setFilter} />
         <ProductFilterSheet
           options={options}
           filters={filters}

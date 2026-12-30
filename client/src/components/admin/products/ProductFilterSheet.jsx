@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 
 export const catalogOptions = (categories, brands) => ({
   category: ["Category", categories.map((x) => [x._id, x.name])],
+  categoryTree: ["Category including descendants", categories.map((x) => [x._id, x.name])],
   brand: ["Brand", brands.map((x) => [x._id, x.name])],
   status: [
     "Status",

@@ -167,6 +167,15 @@ export default function CategoriesPage() {
               </TableCell>
             ))}
             <TableCell>
+              <Link
+                className="underline"
+                onClick={(e) => e.stopPropagation()}
+                href={"/admin/products?categoryTree=" + category._id}
+              >
+                {category.counts?.includingChildren ?? 0}
+              </Link>
+            </TableCell>
+            <TableCell>
               {canWrite ? (
                 <button
                   className="rounded underline decoration-dotted underline-offset-4"
@@ -286,6 +295,7 @@ export default function CategoriesPage() {
                 <TableHead>Children</TableHead>
                 <TableHead>Direct products</TableHead>
                 <TableHead>Direct active</TableHead>
+                <TableHead>Including descendants</TableHead>
                 <TableHead>Status</TableHead>
                 {canWrite && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>

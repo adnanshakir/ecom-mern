@@ -314,6 +314,23 @@ async function protectHistory(ids, session) {
     throw new ApiError(409, "Products with orders or inventory history must be archived.");
   }
 }
+export async function previewRemoval(req, res) {
+  const { ids, action } = req.body;
+  validateIds(ids);
+  if (!["archive", "delete"].includes(action)) throw new ApiError(400, "Invalid removal action");
+  const products = await Product.find({ _id: { $in: ids } })
+    .select("status")
+    .lean();
+  if (products.length !== new Set(ids).size)
+    throw new ApiError(409, "Selection changed. Refresh the catalog before retrying.");
+  if (action === "delete") await protectHistory(ids, null);
+  const eligible = products.filter((p) => action === "delete" || p.status !== "archived");
+  res.json({
+    success: true,
+    ids: eligible.map((p) => p._id),
+    skipped: products.length - eligible.length,
+  });
+}
 export const deleteProduct = async (req, res, next) => {
   const session = await mongoose.startSession();
   session.startTransaction();
@@ -391,6 +408,12 @@ export const bulkUpdateProducts = async (req, res, next) => {
         (await Product.countDocuments({ _id: { $in: ids } }).session(session)) !== new Set(ids).size
       )
         throw new ApiError(409, "Selection changed. Refresh the catalog before retrying.");
+      if (
+        req.body.requireUnarchived &&
+        allowedUpdates.status === "archived" &&
+        (await Product.exists({ _id: { $in: ids }, status: "archived" }).session(session))
+      )
+        throw new ApiError(409, "The archive count changed. Review the selection again.");
       await validateReferences(allowedUpdates, session);
       if (allowedUpdates.status === "active") {
         const products = await Product.find({

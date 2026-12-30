@@ -140,7 +140,11 @@ export function BottomBannerTab({
           />
         </div>
 
-        <BannerDestination disabled={!canWrite} value={bottom.href} onChange={value=>handleBottomChange("href",value)} />
+        <BannerDestination
+          disabled={!canWrite}
+          value={bottom.href}
+          onChange={(value) => handleBottomChange("href", value)}
+        />
       </CardContent>
 
       <CardFooter className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-t p-4 sm:px-6">

@@ -121,7 +121,7 @@ function gallery(row, column, errors) {
     if (column === "Variant gallery" && urls.length > 4) throw new Error();
     return [...new Set(urls)];
   } catch {
-    errors.push("Row " + row.__rowNumber + " ? " + column + " must be a JSON array of image URLs");
+    errors.push("Row " + row.__rowNumber + ", " + column + " must be a JSON array of image URLs");
     return [];
   }
 }

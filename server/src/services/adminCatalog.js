@@ -1,3 +1,4 @@
+import Category from "../models/admin/category.model.js";
 import { config } from "../config/config.js";
 import mongoose from "mongoose";
 import Product from "../models/admin/product.model.js";
@@ -52,6 +53,20 @@ export async function queryCatalog(query, selectionOnly = false) {
         : null;
     if (query[key] && !match[key]) match._id = null;
   }
+  if (query.categoryTree) {
+    const root = String(query.categoryTree);
+    const categories = await Category.find().select("parent").lean();
+    const children = Map.groupBy(categories, (c) => String(c.parent));
+    const seen = new Set();
+    const stack = mongoose.isObjectIdOrHexString(root) ? [root] : [];
+    while (stack.length) {
+      const id = stack.pop();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      stack.push(...(children.get(id) ?? []).map((c) => String(c._id)));
+    }
+    match.$and = [{ category: { $in: [...seen].map((id) => new mongoose.Types.ObjectId(id)) } }];
+  }
   if (query.status) match.status = String(query.status);
   if (query.featured) match.featured = query.featured === "true";
   for (const [key, fallback] of [
@@ -91,7 +106,7 @@ export async function queryCatalog(query, selectionOnly = false) {
       const ready = p.variants.length > 0 && p.variants.every((v) => shippingReadiness(v, p).ready);
       if (ready === (query.shipping === "ready")) matches.push(p._id);
     }
-    match.$and = [{ _id: { $in: matches } }];
+    (match.$and ??= []).push({ _id: { $in: matches } });
   }
   const sort = Object.hasOwn(sorts, query.sort) ? sorts[query.sort] : sorts.newest;
   const stages = [{ $match: match }];

@@ -23,6 +23,35 @@ import {
 } from "@/components/ui/table";
 
 const HEADER_SPEC = [
+  ...[
+    ["Product gallery", "Ordered JSON array of product image URLs. First image is primary."],
+    ["Variant gallery", "Ordered JSON array of up to four URLs for this variant only."],
+    ["Packed weight", "Variant weight override. Leave blank to use the shared weight."],
+    ["Packed weight unit", "g, kg, lb or oz. Defaults to g when weight is supplied."],
+    [
+      "Packed length (cm), Packed width (cm), Packed height (cm)",
+      "Supply all three positive variant dimensions or leave all blank.",
+    ],
+    ["Shared packed weight, Shared weight unit", "Default packed weight for the product."],
+    [
+      "Shared length (cm), Shared width (cm), Shared height (cm)",
+      "Default packed dimensions for the product.",
+    ],
+    ["Low-stock threshold", "Optional whole number of units."],
+    ["Minimum quantity, Maximum quantity", "Optional purchase bounds in whole units."],
+    ["HSN code, GST rate (%)", "Optional tax metadata. Preserve leading zeros in HSN codes."],
+    ["Variant active, Featured", "Use true or false. Featured belongs to the product."],
+    ["Catalog status", "Exports current status. New imports always start as drafts."],
+    ["Payment policy", "all, prepaid_only or cod_only."],
+    ["Shipping policy", "standard or free."],
+    ["Key features, Product dimensions", "Descriptive text at product level."],
+  ].map(([field, note]) => ({
+    field,
+    required: false,
+    headers: field.split(", "),
+    example: "",
+    note,
+  })),
   {
     field: "Product Title",
     required: true,
@@ -81,14 +110,14 @@ const HEADER_SPEC = [
   },
   {
     field: "Brand / Vendor",
-    required: false,
+    required: true,
     headers: ["Vendor", "Brand"],
     example: "Nike",
     note: "Manufacturer or brand name. Auto-created if missing.",
   },
   {
     field: "Product Category",
-    required: false,
+    required: true,
     headers: ["Product category", "Category"],
     example: "Footwear > Sneakers",
     note: "Hierarchical category path separated by '>'.",
@@ -117,7 +146,12 @@ const HEADER_SPEC = [
   {
     field: "Variant Options",
     required: false,
-    headers: ["Option1 name / Option1 value", "Option2 name / Option2 value"],
+    headers: [
+      "Option1 name / Option1 value",
+      "Option2 name / Option2 value",
+      "Option3 name / Option3 value",
+      "Option4 name / Option4 value",
+    ],
     example: "Option1 name: Color, Option1 value: Black",
     note: "Variant attributes like Size, Color, or Material.",
   },

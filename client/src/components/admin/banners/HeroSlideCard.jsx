@@ -159,7 +159,11 @@ export function HeroSlideCard({
                 </p>
               </div>
 
-              <BannerDestination disabled={!canWrite} value={slide.href} onChange={value=>onChange(index,"href",value)} />
+              <BannerDestination
+                disabled={!canWrite}
+                value={slide.href}
+                onChange={(value) => onChange(index, "href", value)}
+              />
             </div>
           </div>
         </details>

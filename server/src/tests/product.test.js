@@ -321,6 +321,19 @@ it("freezes combined catalog selections, excludes unchecked products and duplica
     ).body.modifiedCount
   ).toBe(1);
   expect(await Product.countDocuments({ status: "draft" })).toBe(3);
+  const preview = (action) =>
+    request(app)
+      .post("/api/products/bulk/preview-removal")
+      .set(headers)
+      .send({ ids: snapshot, action });
+  expect((await preview("archive")).body).toMatchObject({ ids: [ids[2]], skipped: 1 });
+  expect((await preview("delete")).status).toBe(409);
+  const stale = await request(app)
+    .patch("/api/products/bulk")
+    .set(headers)
+    .send({ ids: snapshot, updates: { status: "archived" }, requireUnarchived: true });
+  expect(stale.status).toBe(409);
+  expect(await Product.countDocuments({ status: "draft" })).toBe(3);
   const brand = (await request(app).get("/api/brands?counts=1").set(headers)).body.data[0];
   expect(brand.counts).toMatchObject({ total: 4, active: 0, draft: 3, low: 2, out: 1 });
   const copy = (

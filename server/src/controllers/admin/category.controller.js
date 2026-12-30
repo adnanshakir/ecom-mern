@@ -45,12 +45,24 @@ export const getCategories = async (req, res, next) => {
       Category.find().sort({ name: 1 }).lean(),
       req.query.counts === "1" ? entityCounts("category") : null,
     ]);
-    res.json({
-      success: true,
-      data: counts
-        ? categories.map((item) => ({ ...item, counts: counts.get(String(item._id)) ?? {} }))
-        : categories,
-    });
+    if (counts) {
+      const parents = new Map(categories.map((c) => [String(c._id), c.parent && String(c.parent)]));
+      const totals = new Map();
+      for (const [id, stats] of counts) {
+        const seen = new Set();
+        let current = id;
+        while (current && !seen.has(current)) {
+          seen.add(current);
+          totals.set(current, (totals.get(current) ?? 0) + stats.total);
+          current = parents.get(current);
+        }
+      }
+      for (const category of categories) {
+        const id = String(category._id);
+        category.counts = { ...counts.get(id), includingChildren: totals.get(id) ?? 0 };
+      }
+    }
+    res.json({ success: true, data: categories });
   } catch (err) {
     next(err);
   }
