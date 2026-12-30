@@ -86,8 +86,8 @@ export function InventoryFields({ row, update }) {
       <div className="grid gap-3 sm:grid-cols-3">
         <EditorInput
           label="SKU"
-          placeholder="Generate automatically"
           maxLength={100}
+          placeholder="Generated on save if blank"
           value={row.sku}
           onChange={(value) => update("sku", value)}
         />
@@ -138,45 +138,50 @@ export function InventoryFields({ row, update }) {
   );
 }
 
-export function Measurements({ values, onChange }) {
+export function Measurements({ values, onChange, weight = true, dimensions = true }) {
   return (
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-      <EditorInput
-        label="Packed weight"
-        type="number"
-        min="0.000001"
-        step="any"
-        value={values.weight}
-        onChange={(value) => onChange("weight", value)}
-      />
-      <EditorField label="Weight unit">
-        <select
-          className={editorSelect}
-          value={values.unit}
-          onChange={(e) => onChange("unit", e.target.value)}
-        >
-          <option value="g">Grams</option>
-          <option value="kg">Kilograms</option>
-          <option value="lb">Pounds</option>
-          <option value="oz">Ounces</option>
-        </select>
-      </EditorField>
-      {[
-        ["Length (cm)", "length"],
-        ["Width (cm)", "width"],
-        ["Height (cm)", "height"],
-      ].map(([label, key]) => (
-        <EditorInput
-          key={key}
-          label={label}
-          type="number"
-          min="0.000001"
-          max="1000"
-          step="any"
-          value={values[key]}
-          onChange={(value) => onChange(key, value)}
-        />
-      ))}
+      {weight && (
+        <>
+          <EditorInput
+            label="Packed weight"
+            type="number"
+            min="0.000001"
+            step="any"
+            value={values.weight}
+            onChange={(value) => onChange("weight", value)}
+          />
+          <EditorField label="Weight unit">
+            <select
+              className={editorSelect}
+              value={values.unit}
+              onChange={(e) => onChange("unit", e.target.value)}
+            >
+              <option value="g">Grams</option>
+              <option value="kg">Kilograms</option>
+              <option value="lb">Pounds</option>
+              <option value="oz">Ounces</option>
+            </select>
+          </EditorField>
+        </>
+      )}
+      {dimensions &&
+        [
+          ["Length (cm)", "length"],
+          ["Width (cm)", "width"],
+          ["Height (cm)", "height"],
+        ].map(([label, key]) => (
+          <EditorInput
+            key={key}
+            label={label}
+            type="number"
+            min="0.000001"
+            max="1000"
+            step="any"
+            value={values[key]}
+            onChange={(value) => onChange(key, value)}
+          />
+        ))}
     </div>
   );
 }

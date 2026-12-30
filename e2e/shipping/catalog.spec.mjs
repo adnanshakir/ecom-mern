@@ -30,8 +30,6 @@ test("draft editor, variants and stubbed image upload in both themes", async ({
   const productUpload = page
     .getByRole("region", { name: "Basic information" })
     .locator("input[type=file]");
-  const variantUpload = page.getByRole("region", { name: "Pricing" }).locator("input[type=file]");
-  await expect(variantUpload).toHaveCount(1);
   const upload = "**/api/images/upload";
   const png = { name: "fixture.png", mimeType: "image/png", buffer: Buffer.from([1, 2, 3]) };
   await page.route(
@@ -48,6 +46,17 @@ test("draft editor, variants and stubbed image upload in both themes", async ({
   );
   await productUpload.setInputFiles(png);
   await expect(page.getByText("Primary image", { exact: true })).toBeVisible();
+  const basic = page.getByRole("region", { name: "Basic information" });
+  await page.route(upload, (route) =>
+    route.fulfill({
+      json: { data: [{ url: new URL("/second.webp", page.url()).href, fileId: "second" }] },
+    })
+  );
+  await productUpload.setInputFiles(png);
+  const photos = basic.locator("[data-tile]");
+  await expect(photos).toHaveCount(2);
+  await photos.last().locator("button").first().dragTo(photos.first());
+  await expect(photos.first().locator("img")).toHaveAttribute("src", /second/);
   await page.getByRole("button", { name: "Save draft" }).click();
   await expect(page).toHaveURL(/\/admin\/products\/[a-f0-9]{24}$/, { timeout: 45_000 });
   await page.getByRole("checkbox", { name: "This product has variants" }).check();
@@ -59,8 +68,27 @@ test("draft editor, variants and stubbed image upload in both themes", async ({
   await page.getByText("Update active variants in bulk").click();
   await page.getByLabel("Bulk MRP (₹)").fill("199");
   await page.getByRole("button", { name: "Apply to active variants" }).click();
+  const small = page
+    .locator("details")
+    .filter({ has: page.getByText("Small · Automatic SKU · Active", { exact: true }) })
+    .last();
+  await small.locator("summary").first().click();
+  await small.locator("input[type=file]").setInputFiles(png);
+  await expect(small.locator("[data-tile]")).toHaveCount(1);
+  const shipping = page.getByRole("region", { name: "Shipping", exact: true });
+  await shipping.getByLabel("Packed weight").fill("200");
+  for (const axis of ["Length", "Width", "Height"])
+    await shipping.getByLabel(axis + " (cm)").fill("10");
+  await shipping.locator("summary").filter({ hasText: "Large" }).click();
+  await shipping.getByLabel("Custom weight").last().check();
+  await shipping.getByLabel("Packed weight").last().fill("350");
   await page.getByRole("button", { name: "Update product" }).click();
   await expect(page.getByText("Product saved", { exact: true })).toBeVisible();
+  await expect(page.locator("summary").filter({ hasText: /Small · FB-/ })).toBeVisible();
+  await page.reload();
+  await expect(photos.first().locator("img")).toHaveAttribute("src", /second/);
+  await expect(shipping.locator("summary").filter({ hasText: /Large.*350 g/ })).toBeVisible();
+  await expect(shipping.locator("summary").filter({ hasText: /Small.*200 g/ })).toBeVisible();
   await capture(page, info, "catalog-editor-dark");
   await page
     .getByRole("button", { name: "Switch to light mode" })

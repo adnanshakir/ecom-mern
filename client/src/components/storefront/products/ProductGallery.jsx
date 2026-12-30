@@ -12,7 +12,7 @@ const extractUrl = (item) => {
   return null;
 };
 
-export function ProductGallery({ productName, productImages, variantImages, allVariants }) {
+export function ProductGallery({ productName, productImages, variantImages }) {
   const images = useMemo(() => {
     const list = [];
     const seen = new Set();
@@ -34,21 +34,10 @@ export function ProductGallery({ productName, productImages, variantImages, allV
       });
     };
 
-    // 1. Prioritize images of the currently selected variant
     addSource(variantImages);
-
-    // 2. Add main product images
-    addSource(productImages);
-
-    // 3. Add images from all other variants so no images are missed
-    if (allVariants && Array.isArray(allVariants)) {
-      allVariants.forEach((v) => {
-        addSource(v?.images);
-      });
-    }
-
+    if (!list.length) addSource(productImages);
     return list;
-  }, [productName, productImages, variantImages, allVariants]);
+  }, [productName, productImages, variantImages]);
 
   // Compute unique key for the active variant's images
   const variantKey = useMemo(() => {

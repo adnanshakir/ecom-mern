@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, ArrowUp, ArrowDown } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -129,6 +129,63 @@ function initialForm(product) {
   };
 }
 
+function ShippingException({ row, shared, onChange }) {
+  const p = row.packed;
+  const [weight, setWeight] = useState(p.weight !== "");
+  const [dimensions, setDimensions] = useState(axes.some((axis) => p[axis] !== ""));
+  const name = row.options.map(({ value }) => value).join(" / ") || "Default variant";
+  const effective = p.weight === "" ? shared : p;
+  const box = axes.some((key) => p[key] !== "") ? p : shared;
+  return (
+    <details className="border-t py-3 text-sm">
+      <summary className="cursor-pointer">
+        <strong>{name}</strong> · {weight || dimensions ? "Custom" : "Shared"} ·{" "}
+        {effective.weight || "—"} {effective.unit} · {axes.map((k) => box[k] || "—").join(" × ")} cm
+      </summary>
+      <div className="mt-3 grid gap-3">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={weight}
+            onChange={(e) => {
+              setWeight(e.target.checked);
+              onChange({
+                ...p,
+                weight: e.target.checked ? shared.weight : "",
+                unit: e.target.checked ? shared.unit : "g",
+              });
+            }}
+          />
+          Custom weight
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={dimensions}
+            onChange={(e) => {
+              setDimensions(e.target.checked);
+              const source = e.target.checked ? shared : measurements();
+              onChange({ ...p, ...Object.fromEntries(axes.map((key) => [key, source[key]])) });
+            }}
+          />
+          Custom dimensions
+        </label>
+        {(weight || dimensions) && (
+          <Measurements
+            values={p}
+            weight={weight}
+            dimensions={dimensions}
+            onChange={(key, value) => onChange({ ...p, [key]: value })}
+          />
+        )}
+        <p className="text-muted-foreground">
+          Untick an option to use the shared value. Blank fields inherit shared settings.
+        </p>
+      </div>
+    </details>
+  );
+}
+
 const same = (first, second) => JSON.stringify(first) === JSON.stringify(second);
 
 function variantChanges(row, previous) {
@@ -165,7 +222,7 @@ export function ProductEditor({ product }) {
   const [error, setError] = useState();
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [bulk, setBulk] = useState({ price: "", costPrice: "", packed: measurements() });
+  const [bulk, setBulk] = useState({ price: "", costPrice: "" });
   const { categories } = useCategories();
   const { brands } = useBrands();
   const [newEntities, setNewEntities] = useState({ category: [], brand: [] });
@@ -243,7 +300,6 @@ export function ProductEditor({ product }) {
 
   function applyBulk() {
     try {
-      const packed = toMeasurements(bulk.packed);
       update(
         "variants",
         form.variants.map((row) =>
@@ -253,19 +309,6 @@ export function ProductEditor({ product }) {
                 ...row,
                 ...(bulk.price !== "" && { price: bulk.price }),
                 ...(bulk.costPrice !== "" && { costPrice: bulk.costPrice }),
-                ...((packed.weight || packed.dimensionsCm) && {
-                  packed: {
-                    ...(packed.weight
-                      ? { weight: bulk.packed.weight, unit: bulk.packed.unit }
-                      : { weight: row.packed.weight, unit: row.packed.unit }),
-                    ...Object.fromEntries(
-                      axes.map((axis) => [
-                        axis,
-                        packed.dimensionsCm ? bulk.packed[axis] : row.packed[axis],
-                      ])
-                    ),
-                  },
-                }),
               }
         )
       );
@@ -408,12 +451,6 @@ export function ProductEditor({ product }) {
     setError(null);
   };
 
-  function reorder(index, direction) {
-    const images = [...form.images];
-    [images[index], images[index + direction]] = [images[index + direction], images[index]];
-    update("images", images);
-  }
-
   return (
     <div className="mx-auto grid max-w-5xl gap-5">
       <header className="grid gap-2">
@@ -511,42 +548,12 @@ export function ProductEditor({ product }) {
             </div>
           </details>
           <ImageUploader
+            sortable
             label="Product images"
             maxImages={Math.max(4, form.images.length)}
             images={form.images}
             onChange={(value) => update("images", value)}
           />
-          {form.images.length > 0 && (
-            <ol className="grid gap-1.5 text-sm" aria-label="Image order">
-              {form.images.map((image, index) => (
-                <li key={`${image.url}-${index}`} className="flex items-center gap-2">
-                  <span className="min-w-24">
-                    {index === 0 ? "Primary image" : `Image ${index + 1}`}
-                  </span>
-                  <Button
-                    aria-label={`Move image ${index + 1} earlier`}
-                    variant="ghost"
-                    size="icon-sm"
-                    type="button"
-                    disabled={index === 0}
-                    onClick={() => reorder(index, -1)}
-                  >
-                    <ArrowUp />
-                  </Button>
-                  <Button
-                    aria-label={`Move image ${index + 1} later`}
-                    variant="ghost"
-                    size="icon-sm"
-                    type="button"
-                    disabled={index === form.images.length - 1}
-                    onClick={() => reorder(index, 1)}
-                  >
-                    <ArrowDown />
-                  </Button>
-                </li>
-              ))}
-            </ol>
-          )}
         </section>
         <section className={layout} aria-labelledby="variant-heading">
           <h2 id="variant-heading" className={heading}>
@@ -636,12 +643,6 @@ export function ProductEditor({ product }) {
                       />
                     ))}
                   </div>
-                  <Measurements
-                    values={bulk.packed}
-                    onChange={(key, value) =>
-                      setBulk({ ...bulk, packed: { ...bulk.packed, [key]: value } })
-                    }
-                  />
                   <Button type="button" variant="outline" className="w-fit" onClick={applyBulk}>
                     Apply to active variants
                   </Button>
@@ -671,51 +672,23 @@ export function ProductEditor({ product }) {
                         row={row}
                         update={(key, value) => updateRow(index, key, value)}
                       />
-                      <Measurements
-                        values={row.packed}
-                        onChange={(key, value) =>
-                          updateRow(index, "packed", { ...row.packed, [key]: value })
-                        }
-                      />
-                      <p className="text-muted-foreground">
-                        {readiness(row, form.packed).length
-                          ? `Check ${readiness(row, form.packed).join(" and ")}.`
-                          : "Packed measurements complete"}
-                      </p>
-                      <EditorField label="Use product image">
-                        <select
-                          className={editorSelect}
-                          value={row.images[0]?.url ?? ""}
-                          onChange={(e) => {
-                            const selected = form.images.find(({ url }) => url === e.target.value);
-                            const rest = row.images.slice(1);
-                            updateRow(
-                              index,
-                              "images",
-                              selected
-                                ? [selected, ...rest.filter((image) => image.url !== selected.url)]
-                                : rest
-                            );
-                          }}
-                        >
-                          <option value="">Use product gallery</option>
-                          {row.images[0]?.url &&
-                            !form.images.some(({ url }) => url === row.images[0].url) && (
-                              <option value={row.images[0].url}>Current variant image</option>
-                            )}
-                          {form.images.map((image, i) => (
-                            <option key={`${image.url}-${i}`} value={image.url}>
-                              Image {i + 1}
-                            </option>
-                          ))}
-                        </select>
-                      </EditorField>
                     </div>
-                    <ImageUploader
-                      label="Variant images"
-                      images={row.images}
-                      onChange={(value) => updateRow(index, "images", value)}
-                    />
+                    <div className="mt-4 space-y-2">
+                      <h4 className="font-medium">
+                        {row.options.map(({ value }) => value).join(" / ")} photos
+                      </h4>
+                      <p className="text-muted-foreground">
+                        {row.images.length
+                          ? "Using this variant’s photos. Remove all to use product photos."
+                          : "Using product photos. Upload a separate set below to replace them for this variant."}
+                      </p>
+                      <ImageUploader
+                        sortable
+                        label="Variant images"
+                        images={row.images}
+                        onChange={(value) => updateRow(index, "images", value)}
+                      />
+                    </div>
                   </details>
                 ))}
               </div>
@@ -729,11 +702,14 @@ export function ProductEditor({ product }) {
                 Pricing
               </h2>
               <PriceFields row={activeRow} update={updateSimple} />
-              <ImageUploader
-                label="Variant images"
-                images={activeRow.images}
-                onChange={(value) => updateSimple("images", value)}
-              />
+              {activeRow.images.length > 0 && (
+                <ImageUploader
+                  sortable
+                  label="Variant images"
+                  images={activeRow.images}
+                  onChange={(value) => updateSimple("images", value)}
+                />
+              )}
             </section>
             <section className={layout} aria-labelledby="inventory-heading">
               <h2 id="inventory-heading" className={heading}>
@@ -755,26 +731,18 @@ export function ProductEditor({ product }) {
             values={form.packed}
             onChange={(key, value) => update("packed", { ...form.packed, [key]: value })}
           />
-          {!form.variable && activeRow._id && (
-            <details className="text-sm">
-              <summary className="cursor-pointer font-medium">Variant measurement override</summary>
-              <div className="mt-3 grid gap-3">
-                <Measurements
-                  values={activeRow.packed}
-                  onChange={(key, value) =>
-                    updateSimple("packed", { ...activeRow.packed, [key]: value })
-                  }
-                />
-                <Button
-                  variant="outline"
-                  className="w-fit"
-                  type="button"
-                  onClick={() => updateSimple("packed", measurements())}
-                >
-                  Use shared measurements
-                </Button>
-              </div>
-            </details>
+          {form.variants.map((row, index) =>
+            (form.variable && row.isActive) ||
+            (!form.variable &&
+              row === activeRow &&
+              (row.packed.weight !== "" || axes.some((axis) => row.packed[axis] !== ""))) ? (
+              <ShippingException
+                key={row._id ?? combinationKey(row.options)}
+                row={row}
+                shared={form.packed}
+                onChange={(value) => updateRow(index, "packed", value)}
+              />
+            ) : null
           )}
           <EditorField label="Shipping policy">
             <select
