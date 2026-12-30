@@ -152,7 +152,7 @@ export function ImageUploader({
   }
   function target(event) {
     const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-tile]");
-    return tile && tile.parentElement === event.currentTarget.parentElement
+    return tile && tile.parentElement === event.currentTarget.parentElement.parentElement
       ? Number(tile.dataset.tile)
       : -1;
   }
