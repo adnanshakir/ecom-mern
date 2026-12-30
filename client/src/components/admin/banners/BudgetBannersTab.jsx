@@ -4,7 +4,15 @@ import { useRef } from "react";
 import { Plus, Loader2, Save, Undo2, BadgeIndianRupee } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+} from "@/components/ui/card";
 import { HeroSlideCard } from "./HeroSlideCard";
 
 export function BudgetBannersTab({
@@ -60,7 +68,10 @@ export function BudgetBannersTab({
     });
 
     setTimeout(() => {
-      slidesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      slidesEndRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "end",
+      });
     }, 150);
   };
 
@@ -111,7 +122,9 @@ export function BudgetBannersTab({
 
   const isDirty = () => {
     if (!banners.budget || !savedBanners.budget) return false;
-    return JSON.stringify(banners.budget) !== JSON.stringify(savedBanners.budget);
+    return (
+      JSON.stringify(banners.budget) !== JSON.stringify(savedBanners.budget)
+    );
   };
 
   const dirty = isDirty();
@@ -131,7 +144,8 @@ export function BudgetBannersTab({
             )}
           </CardTitle>
           <CardDescription>
-            Configure price banner cards for the storefront &apos;Shop By Budget&apos; section.
+            Configure price banner cards for the storefront &apos;Shop By
+            Budget&apos; section.
           </CardDescription>
         </div>
 
@@ -148,6 +162,25 @@ export function BudgetBannersTab({
       </CardHeader>
 
       <CardContent className="space-y-6">
+        <div className="flex items-center justify-between rounded-xl border p-4 bg-muted/20">
+          <div className="space-y-0.5">
+            <div className="text-sm font-semibold">Enable Budget Banners</div>
+            <p className="text-xs text-muted-foreground">
+              Hide the section without removing its saved banners.
+            </p>
+          </div>
+          <Switch
+            aria-label="Enable Budget Banners"
+            checked={banners.budget?.isActive !== false}
+            onCheckedChange={(checked) =>
+              setBanners((prev) => ({
+                ...prev,
+                budget: { ...prev.budget, isActive: checked },
+              }))
+            }
+            disabled={!canWrite || isSaving}
+          />
+        </div>
         {budgetSlides.map((slide, index) => (
           <HeroSlideCard
             key={slide._id || index}
@@ -165,7 +198,10 @@ export function BudgetBannersTab({
 
       <CardFooter className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-t p-4 sm:px-6">
         <span className="text-xs text-muted-foreground">
-          Key: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">budget</code>
+          Key:{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono">
+            budget
+          </code>
         </span>
 
         <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
@@ -187,7 +223,11 @@ export function BudgetBannersTab({
             disabled={!canWrite || isSaving}
             className="gap-2"
           >
-            {isSaving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+            {isSaving ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Save className="size-4" />
+            )}
             Save Budget Banners
           </Button>
         </div>
