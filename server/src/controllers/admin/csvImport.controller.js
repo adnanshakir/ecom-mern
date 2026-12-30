@@ -44,18 +44,51 @@ export const downloadCatalogTemplate = (req, res) => {
   res
     .attachment("fibio-product-template.csv")
     .type("text/csv")
-    .send(header + catalogExamples.map(productCsvLine).join(""));
+    .send(header + (req.query.blank === "1" ? "" : catalogExamples.map(productCsvLine).join("")));
 };
 
 export const exportCatalog = async (req, res) => {
+  const selected = req.method === "POST" ? req.body?.ids : undefined;
+  if (
+    req.method === "POST" &&
+    (!Array.isArray(selected) ||
+      !selected.length ||
+      !selected.every((id) => typeof id === "string" && mongoose.isObjectIdOrHexString(id)))
+  )
+    throw new ApiError(400, "Select valid products for export");
   const categories = new Map(
     (await Category.find().select("name parent").lean()).map((category) => [
       String(category._id),
       category,
     ])
   );
-  const rows = [catalogCsvHeaders.map(csvCell).join(",") + "\r\n"];
-  for await (const product of Product.find().populate("brand", "name").lean().cursor()) {
+  res.attachment("fibio-product-catalog.csv").type("text/csv");
+  res.write(catalogCsvHeaders.map(csvCell).join(",") + "\r\n");
+  for await (const product of Product.aggregate([
+    ...(selected
+      ? [{ $match: { _id: { $in: selected.map((id) => new mongoose.Types.ObjectId(id)) } } }]
+      : []),
+    { $sort: { slug: 1 } },
+    {
+      $lookup: {
+        from: "brands",
+        localField: "brand",
+        foreignField: "_id",
+        as: "brand",
+        pipeline: [{ $project: { name: 1 } }],
+      },
+    },
+    { $set: { brand: { $first: "$brand" } } },
+    {
+      $lookup: {
+        from: ProductVariant.collection.name,
+        localField: "_id",
+        foreignField: "product",
+        as: "variants",
+        pipeline: [{ $sort: { sku: 1 } }],
+      },
+    },
+  ]).cursor()) {
     const names = [];
     const seen = new Set();
     let categoryId = String(product.category);
@@ -66,7 +99,7 @@ export const exportCatalog = async (req, res) => {
       categoryId = String(category.parent);
     }
     const defaults = product.shippingDefaults;
-    const variants = await ProductVariant.find({ product: product._id }).lean();
+    const variants = product.variants;
     for (const [index, variant] of (variants.length ? variants : [{}]).entries()) {
       if (res.destroyed) return;
       const options = Object.fromEntries(
@@ -75,7 +108,7 @@ export const exportCatalog = async (req, res) => {
           [`Option${offset + 1} value`, value],
         ])
       );
-      rows.push(
+      const writable = res.write(
         productCsvLine({
           ...(index === 0 && {
             Title: product.name,
@@ -94,6 +127,7 @@ export const exportCatalog = async (req, res) => {
             "Shared length (cm)": defaults?.dimensionsCm?.length,
             "Shared width (cm)": defaults?.dimensionsCm?.width,
             "Shared height (cm)": defaults?.dimensionsCm?.height,
+            "Product gallery": JSON.stringify((product.images ?? []).map((img) => img.url)),
             "Product Image URL": product.images?.[0]?.url,
             "Catalog status": product.status,
             Featured: product.featured,
@@ -112,6 +146,7 @@ export const exportCatalog = async (req, res) => {
           "HSN code": variant.hsnCode,
           "GST rate (%)": variant.gstRate,
           "Variant active": variant.isActive,
+          "Variant gallery": JSON.stringify((variant.images ?? []).map((img) => img.url)),
           "Variant Image URL": variant.images?.[0]?.url,
           "Packed weight": variant.weight?.value,
           "Packed weight unit": variant.weight?.unit,
@@ -120,9 +155,19 @@ export const exportCatalog = async (req, res) => {
           "Packed height (cm)": variant.dimensionsCm?.height,
         })
       );
+      if (!writable && !res.destroyed)
+        await new Promise((resolve) => {
+          const resume = () => {
+            res.off("drain", resume);
+            res.off("close", resume);
+            resolve();
+          };
+          res.once("drain", resume);
+          res.once("close", resume);
+        });
     }
   }
-  res.attachment("fibio-product-catalog.csv").type("text/csv").send(rows.join(""));
+  res.end();
 };
 
 async function prepareImportImage(rawUrl, errors, label = "Image") {
@@ -266,6 +311,13 @@ export const previewCsvImport = async (req, res, next) => {
       success: true,
       data: {
         totalRows: rows.length,
+        validRows: mappedProducts.reduce((n, p) => n + (p.valid ? p.variants.length : 0), 0),
+        duplicateRows: mappedProducts
+          .flatMap((p) => p.variants ?? [])
+          .filter((v) => v.errors.some((e) => /duplicate sku|sku already exists/i.test(e))).length,
+        warnings: mappedProducts
+          .flatMap((p) => p.variants ?? [])
+          .reduce((n, v) => n + (v.warnings?.length ?? 0), 0),
         totalProducts: mappedProducts.length,
         validCount,
         invalidCount,
@@ -296,6 +348,7 @@ export const confirmCsvImport = async (req, res, next) => {
     }
     const product = updateProductSchema.safeParse({
       name: item.product?.name,
+      featured: item.product?.featured,
       description: item.product?.description,
       seo: item.product?.seo,
       optionTypes: item.product?.optionTypes,
@@ -320,7 +373,18 @@ export const confirmCsvImport = async (req, res, next) => {
         );
       }
       assertVariantValues(parsed.data);
-      return { ...parsed.data, image: typeof variant.image === "string" ? variant.image : null };
+      if (
+        variant.imageUrls != null &&
+        (!Array.isArray(variant.imageUrls) ||
+          variant.imageUrls.length > 4 ||
+          variant.imageUrls.some((url) => typeof url !== "string"))
+      )
+        throw new ApiError(400, "Invalid variant gallery");
+      return {
+        ...parsed.data,
+        imageUrls: variant.imageUrls,
+        image: typeof variant.image === "string" ? variant.image : null,
+      };
     });
     if (
       item.product.images != null &&
@@ -351,9 +415,9 @@ export const confirmCsvImport = async (req, res, next) => {
       // Process variant images in parallel
       const resolvedVariantImagesList = await Promise.all(
         (item.variants || []).map(async (v) => {
-          if (!v.image) return [];
-          const image = await prepareImportImage(v.image, errors);
-          return image ? [{ url: image.url, fileId: image.fileId }] : [];
+          const urls = v.imageUrls ?? (v.image ? [v.image] : []);
+          const images = await Promise.all(urls.map((url) => prepareImportImage(url, errors)));
+          return images.filter(Boolean).map(({ url, fileId }) => ({ url, fileId }));
         })
       );
 
@@ -413,7 +477,13 @@ export const confirmCsvImport = async (req, res, next) => {
         continue;
       }
 
-      const slug = await generateUniqueSlug(Product, item.product.name, session);
+      const slug = await generateUniqueSlug(
+        Product,
+        typeof item.handle === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.handle)
+          ? item.handle
+          : item.product.name,
+        session
+      );
 
       const [product] = await Product.create(
         [
@@ -436,6 +506,7 @@ export const confirmCsvImport = async (req, res, next) => {
       for (const [index, variant] of item.variants.entries()) {
         const fields = { ...variant };
         delete fields.image;
+        delete fields.imageUrls;
         const saved = await addCatalogVariant(
           product._id,
           { ...fields, images: preparedVariantImagesList[index] },

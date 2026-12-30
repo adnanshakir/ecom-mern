@@ -93,6 +93,9 @@ function CsvImportFlow() {
 
       {/* Main Unified Upload & Guide Card — Outer wrapper is transparent */}
       <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={() => download("example")}>
+          Download example CSV
+        </Button>
         <Button variant="outline" onClick={() => download("template")}>
           Download CSV template
         </Button>
@@ -157,12 +160,46 @@ function CsvImportFlow() {
             <DialogDescription className="text-xs sm:text-sm">
               {preview &&
                 `${preview.validCount} valid, ${preview.invalidCount} invalid, out of ${preview.totalProducts} products (${preview.totalRows} rows)`}
+              {preview && (
+                <span className="block">
+                  {preview.validRows} valid rows ? {preview.totalRows - preview.validRows} invalid
+                  or skipped rows ? {preview.duplicateRows} duplicate rows ? {preview.warnings}{" "}
+                  shipping warnings
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
 
           {preview && (
             <>
               <div className="flex-1 overflow-x-auto overflow-y-auto p-4 sm:p-6 py-4">
+                {(preview.invalidCount > 0 || preview.warnings > 0) && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      const issues = preview.products.flatMap((p) => [
+                        ...(p.errors ?? []).map((message) => ({ handle: p.handle, message })),
+                        ...(p.variants ?? []).flatMap((v) =>
+                          [...v.errors, ...(v.warnings ?? [])].map((message) => ({
+                            row: v.rowNumber,
+                            sku: v.sku,
+                            message,
+                          }))
+                        ),
+                      ]);
+                      const url = URL.createObjectURL(
+                        new Blob([JSON.stringify(issues, null, 2)], { type: "application/json" })
+                      );
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = "catalog-import-issues.json";
+                      link.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    }}
+                  >
+                    Download error report
+                  </Button>
+                )}
                 <Table>
                   <TableHeader>
                     <TableRow className="text-xs">

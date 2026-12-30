@@ -54,14 +54,14 @@ const HEADER_SPEC = [
   {
     field: "Regular Price (MRP)",
     required: true,
-    headers: ["Compare-at price", "Regular Price", "Original Price"],
+    headers: ["MRP", "Compare-at price", "Regular Price", "Original Price"],
     example: "5499",
     note: "Original price before discount (strikethrough price).",
   },
   {
     field: "Sale Price (Selling)",
-    required: true,
-    headers: ["Price", "Sale Price", "Discount Price"],
+    required: false,
+    headers: ["Selling price", "Price", "Sale Price", "Discount Price"],
     example: "4499",
     note: "Final discounted price paid by the customer.",
   },
@@ -152,7 +152,7 @@ const HEADER_SPEC = [
 ];
 
 export function handleDownloadSampleCsv() {
-  return downloadCatalogCsv("template").catch(() =>
+  return downloadCatalogCsv("example").catch(() =>
     toast.error("Unable to download the CSV template.")
   );
 }
@@ -195,9 +195,11 @@ export function CsvColumnGuideModal({ open, onOpenChange }) {
                   3-Price System, Category Images &amp; Rich HTML Description Rules
                 </span>
                 <p className="leading-relaxed text-emerald-700/90 dark:text-emerald-300/90">
-                  Export includes only the first product and variant images. For spreadsheet safety,
-                  text starting with =, +, - or @ after whitespace gets a leading apostrophe. Import
-                  keeps that apostrophe. Review those cells before importing.
+                  Product gallery and Variant gallery accept ordered JSON arrays of HTTPS image
+                  URLs. The first URL is primary. A gallery takes precedence over its single-image
+                  column. Blank variant measurements inherit shared measurements. For spreadsheet
+                  safety, text starting with =, +, - or @ after whitespace gets a leading
+                  apostrophe. Import keeps that apostrophe. Review those cells before importing.
                   <br />
                   1. <strong>Prices Supported:</strong> Selling Price (<code>Price</code>), Regular
                   Price (<code>Compare-at price</code>), and Wholesale Cost (

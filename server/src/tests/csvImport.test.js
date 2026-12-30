@@ -851,3 +851,48 @@ describe("POST /api/products/import/:id/rollback", () => {
     deleteSpy.mockRestore();
   });
 });
+it("round trips ordered galleries and inherited measurements through the downloadable example", async () => {
+  const headers = { Authorization: "Bearer " + adminToken };
+  const example = (await request(app).get("/api/products/import/template").set(headers)).text;
+  const preview = (csv) =>
+    request(app)
+      .post("/api/products/import/preview")
+      .set(headers)
+      .attach("file", Buffer.from(csv), "gallery.csv");
+  const confirm = (products) =>
+    request(app)
+      .post("/api/products/import/confirm")
+      .set(headers)
+      .send({ fileName: "gallery.csv", products });
+  const first = await preview(example);
+  expect(first.body.data.validCount).toBe(3);
+  const result = await confirm(first.body.data.products);
+  expect(result.body.data.successCount).toBe(3);
+  const mouse = await Product.findOne({ slug: "wireless-mouse" });
+  expect(mouse.images.map((img) => img.url)).toEqual([
+    "https://images.example.com/mouse-front.jpg",
+    "https://images.example.com/mouse-back.jpg",
+  ]);
+  const blue = await ProductVariant.findOne({ sku: "MOUSE-BLUE" }).lean();
+  expect(blue.images.map((img) => img.url)).toEqual([
+    "https://images.example.com/mouse-blue-front.jpg",
+    "https://images.example.com/mouse-blue-back.jpg",
+  ]);
+  expect(blue.weight?.value).toBeUndefined();
+  const exported = (await request(app).get("/api/products/export").set(headers)).text;
+  await clearTestDB();
+  await User.create({
+    name: "Admin",
+    email: "admin@test.com",
+    password: "Test1234!",
+    role: "admin",
+  });
+  const login = await request(app)
+    .post("/api/auth/login")
+    .send({ email: "admin@test.com", password: "Test1234!" });
+  headers.Authorization = "Bearer " + login.body.data.accessToken;
+  const second = await preview(exported);
+  expect(second.body.data.validCount).toBe(3);
+  expect((await confirm(second.body.data.products)).body.data.successCount).toBe(3);
+  expect((await request(app).get("/api/products/export").set(headers)).text).toBe(exported);
+});

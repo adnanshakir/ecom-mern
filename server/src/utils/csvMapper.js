@@ -111,6 +111,21 @@ const getRowValue = (row, candidateKeys) => {
   return "";
 };
 
+function gallery(row, column, errors) {
+  const cell = getRowValue(row, [column]);
+  if (!cell) return null;
+  try {
+    const urls = JSON.parse(cell);
+    if (!Array.isArray(urls) || urls.some((value) => typeof value !== "string" || !value.trim()))
+      throw new Error();
+    if (column === "Variant gallery" && urls.length > 4) throw new Error();
+    return [...new Set(urls)];
+  } catch {
+    errors.push("Row " + row.__rowNumber + " ? " + column + " must be a JSON array of image URLs");
+    return [];
+  }
+}
+
 // groups raw CSV rows into { product, variants[] } structures by "URL handle"
 export const groupRowsByProduct = (rows) => {
   const groups = new Map();
@@ -171,6 +186,15 @@ export const mapGroupToProduct = async (group) => {
   }
 
   for (const row of variantRows) {
+    const urls = gallery(row, "Product gallery", errors);
+    if (urls) {
+      for (const url of urls)
+        if (!seenUrls.has(url)) {
+          seenUrls.add(url);
+          productImages.push({ url, position: productImages.length, altText: "" });
+        }
+      continue;
+    }
     const src = getRowValue(row, HEADER_CANDIDATES.productImage);
     if (src && !seenUrls.has(src)) {
       seenUrls.add(src);
@@ -190,6 +214,7 @@ export const mapGroupToProduct = async (group) => {
     const field = (label) => getRowValue(row, [label]);
     const numeric = (label) => (field(label) === "" ? undefined : Number(field(label)));
     const variantErrors = [];
+    const imageUrls = gallery(row, "Variant gallery", variantErrors);
     const sku = normalizeSku(getRowValue(row, HEADER_CANDIDATES.sku));
     const barcode = getRowValue(row, HEADER_CANDIDATES.barcode) || undefined;
     const rawPrice = getRowValue(row, HEADER_CANDIDATES.price);
@@ -303,6 +328,7 @@ export const mapGroupToProduct = async (group) => {
       ...(validated.success ? validated.data : input),
       rowIndex: index,
       rowNumber: row.__rowNumber,
+      imageUrls,
       image: getRowValue(row, HEADER_CANDIDATES.variantImage) || null,
       errors: variantErrors,
       valid: variantErrors.length === 0,
@@ -361,6 +387,7 @@ export const mapGroupToProduct = async (group) => {
     ["height", "Shared height (cm)"],
   ];
   const catalogFields = {
+    featured: shared("Featured").toLowerCase() === "true",
     keyFeatures: shared("Key features"),
     productDimensions: shared("Product dimensions"),
     paymentPolicy: shared("Payment policy") || undefined,

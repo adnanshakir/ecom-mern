@@ -1,18 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { FileSpreadsheet, Download, HelpCircle } from "lucide-react";
+import { FileSpreadsheet, HelpCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { CsvDropzone } from "@/components/admin/csv-import/CsvDropzone";
-import { CsvColumnGuideModal, handleDownloadSampleCsv } from "@/components/admin/csv-import/CsvColumnGuideModal";
+import { CsvColumnGuideModal } from "@/components/admin/csv-import/CsvColumnGuideModal";
 
-export function UnifiedCsvImportCard({
-  file,
-  setFile,
-  previewing,
-  previewError,
-  reset,
-}) {
+export function UnifiedCsvImportCard({ file, setFile, previewing, previewError, reset }) {
   const [guideOpen, setGuideOpen] = useState(false);
 
   return (
@@ -25,20 +19,11 @@ export function UnifiedCsvImportCard({
             Upload Product CSV
           </h2>
           <p className="text-xs text-muted-foreground">
-            Import or update catalog items in bulk using CSV files.
+            Create draft products. Existing SKUs are flagged during preview.
           </p>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={handleDownloadSampleCsv}
-            className="h-8 gap-1.5 text-xs font-medium bg-card hover:bg-accent"
-          >
-            <Download className="size-3.5 text-primary" />
-            Download Sample CSV
-          </Button>
           <Button
             variant="secondary"
             size="sm"

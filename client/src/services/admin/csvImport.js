@@ -1,14 +1,22 @@
 import api from "@/services/admin/axios";
 
-export async function downloadCatalogCsv(kind) {
-  const template = kind === "template";
-  const { data } = await api.get(template ? "/products/import/template" : "/products/export", {
-    responseType: "blob",
-  });
+export async function downloadCatalogCsv(kind, ids) {
+  const template = ["template", "example"].includes(kind);
+  const { data } = ids
+    ? await api.post("/products/export", { ids }, { responseType: "blob" })
+    : await api.get(template ? "/products/import/template" : "/products/export", {
+        params: kind === "template" ? { blank: 1 } : undefined,
+        responseType: "blob",
+      });
   const url = URL.createObjectURL(data);
   const link = document.createElement("a");
   link.href = url;
-  link.download = template ? "fibio-product-template.csv" : "fibio-product-catalog.csv";
+  link.download =
+    kind === "example"
+      ? "fibio-example.csv"
+      : template
+        ? "fibio-product-template.csv"
+        : "fibio-product-catalog.csv";
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
