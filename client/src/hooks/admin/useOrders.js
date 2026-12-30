@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { getAdminOrderStats, getAdminOrders } from "@/services/admin/orders";
 
-export function useOrders() {
+export function useOrders(statsOnly = false) {
   const [orders, setOrders] = useState([]);
   const [stats, setStats] = useState({
     newCount: 0,
@@ -29,18 +29,20 @@ export function useOrders() {
         Object.entries(filters).filter(([, value]) => value !== "")
       );
       const [ordersResponse, statsResponse] = await Promise.all([
-        getAdminOrders(params),
+        statsOnly ? null : getAdminOrders(params),
         getAdminOrderStats(),
       ]);
-      setOrders(ordersResponse.data.data);
-      setPagination(ordersResponse.data.pagination);
+      if (ordersResponse) {
+        setOrders(ordersResponse.data.data);
+        setPagination(ordersResponse.data.pagination);
+      }
       setStats(statsResponse.data.data);
     } catch (err) {
       setError(err.response?.data?.message || "Failed to load orders");
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, statsOnly]);
 
   useEffect(() => {
     const timer = setTimeout(refresh, 0);

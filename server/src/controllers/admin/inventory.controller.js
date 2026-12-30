@@ -107,6 +107,7 @@ export const createMovement = async (req, res) => {
       .then((product) => product && notifyRestock(product))
       .catch((error) => logger.error("operation.failed", { error }));
   }
+  if (!replayed) logger.info("inventory.adjusted");
   res.status(replayed ? 200 : 201).json({ success: true, data: { variant, movement } });
 };
 

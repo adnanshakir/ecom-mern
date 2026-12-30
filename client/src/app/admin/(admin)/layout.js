@@ -181,14 +181,14 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
   const dispatch = useDispatch();
   const router = useRouter();
   const { theme, setTheme } = useTheme();
-  const { stats: orderStats } = useOrders();
+  const { stats: orderStats } = useOrders(true);
   const canManageShipping = ["admin", "super_admin"].includes(user?.role);
   const loadAlerts = useCallback(
     async () => (await api.get("/shipping/operations/alerts")).data.data,
     []
   );
   const { data: shippingAlerts, reload: reloadShippingAlerts } = useOrderResource(
-    canManageShipping && "shipping-alerts:" + user._id + ":" + pathname,
+    canManageShipping && "shipping-alerts:" + user._id,
     loadAlerts
   );
 
