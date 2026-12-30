@@ -1,5 +1,6 @@
 import express from "express";
 import {
+  duplicateProduct,
   createProduct,
   getProducts,
   getCatalogReadiness,
@@ -59,6 +60,8 @@ router.get(
   authorize("super_admin", "admin"),
   downloadCatalogTemplate
 );
+router.post("/:id/duplicate", authenticate, authorize("super_admin", "admin"), duplicateProduct);
+router.post("/export", authenticate, authorize("super_admin", "admin"), exportCatalog);
 router.get("/export", authenticate, authorize("super_admin", "admin"), exportCatalog);
 
 /**

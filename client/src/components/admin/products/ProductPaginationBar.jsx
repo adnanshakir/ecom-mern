@@ -1,7 +1,13 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
 
 export function ProductPaginationBar({
   pagination,
@@ -16,12 +22,16 @@ export function ProductPaginationBar({
       <div className="flex items-center gap-3">
         <span>
           Showing {productsLength > 0 ? (pagination.page - 1) * (filters.limit || 20) + 1 : 0} -{" "}
-          {Math.min(pagination.page * (filters.limit || 20), pagination.total)} of {pagination.total} products
+          {Math.min(pagination.page * (filters.limit || 20), pagination.total)} of{" "}
+          {pagination.total} products
         </span>
         <div className="flex items-center gap-1.5">
           <span className="text-xs">Per page:</span>
-          <Select value={String(filters.limit || 20)} onValueChange={(v) => setFilter("limit", Number(v))}>
-            <SelectTrigger className="h-8 w-23.75 text-xs">
+          <Select
+            value={String(filters.limit || 20)}
+            onValueChange={(v) => setFilter("limit", Number(v))}
+          >
+            <SelectTrigger aria-label="Products per page" className="h-8 w-23.75 text-xs">
               <SelectValue placeholder="Limit">{filters.limit || 20} / page</SelectValue>
             </SelectTrigger>
             <SelectContent>
@@ -36,7 +46,12 @@ export function ProductPaginationBar({
       </div>
 
       <div className="flex gap-2">
-        <Button variant="outline" size="sm" disabled={pagination.page <= 1} onClick={() => setPage(pagination.page - 1)}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={pagination.page <= 1}
+          onClick={() => setPage(pagination.page - 1)}
+        >
           Previous
         </Button>
         <Button

@@ -1,47 +1,139 @@
 "use client";
-
-import { useState, useEffect, Suspense } from "react";
+import { CatalogProductRow } from "@/components/admin/products/CatalogProductRow";
+import Link from "next/link";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
-import { Loader2 } from "lucide-react";
-
-import { useDebouncedValue } from "@/hooks/shared/useDebouncedValue";
-import { useProducts } from "@/hooks/admin/useProducts";
-import { useCategories } from "@/hooks/admin/useCategories";
-import { useBrands } from "@/hooks/admin/useBrands";
-import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { getShippingReadiness } from "@/services/admin/products";
+import { Input } from "@/components/ui/input";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
-import { ProductCard } from "@/components/admin/products/ProductCard";
-import { ProductTableToolbar } from "@/components/admin/products/ProductTableToolbar";
-import { ProductBulkActionsBar } from "@/components/admin/products/ProductBulkActionsBar";
 import { ProductPaginationBar } from "@/components/admin/products/ProductPaginationBar";
+import { ProductFilterSheet, catalogOptions } from "@/components/admin/products/ProductFilterSheet";
+import { useProducts } from "@/hooks/admin/useProducts";
+import { useBrands } from "@/hooks/admin/useBrands";
+import { useCategories } from "@/hooks/admin/useCategories";
+import {
+  getProducts,
+  getShippingReadiness,
+  bulkUpdateProducts,
+  bulkDeleteProducts,
+} from "@/services/admin/products";
+import { downloadCatalogCsv } from "@/services/admin/csvImport";
 
-const CAN_WRITE_ROLES = ["super_admin", "admin"];
-const STATUS_OPTIONS = [
-  { value: "draft", label: "Draft" },
-  { value: "active", label: "Active" },
-  { value: "archived", label: "Archived" },
-];
-const LIMIT_OPTIONS = [
-  { value: "10", label: "10 per page" },
-  { value: "20", label: "20 per page" },
-  { value: "50", label: "50 per page" },
-  { value: "100", label: "100 per page" },
-];
+const defaultColumns = ["Category", "Brand", "Price", "Stock", "Status", "Shipping"];
+const sorts = {
+  newest: "Newest first",
+  oldest: "Oldest first",
+  updated: "Recently updated",
+  az: "Name A–Z",
+  za: "Name Z–A",
+  cheap: "Price: low to high",
+  expensive: "Price: high to low",
+  least: "Stock: low to high",
+  most: "Stock: high to low",
+};
+const limitOptions = [10, 20, 50, 100].map((n) => ({ value: String(n), label: n + " per page" }));
+function Search({ value, onSearch }) {
+  const [text, setText] = useState(value);
+  useEffect(() => {
+    if (value === text) return;
+    const timer = setTimeout(() => onSearch("search", text), 350);
+    return () => clearTimeout(timer);
+  }, [value, text, onSearch]);
+  return (
+    <Input
+      type="search"
+      aria-label="Search products by name, SKU or barcode"
+      placeholder="Name, SKU or barcode"
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      className="w-full sm:w-64"
+    />
+  );
+}
 
-function ProductsContent() {
-  const router = useRouter();
-  const [isSelecting, setIsSelecting] = useState(false);
-  const [selectedIds, setSelectedIds] = useState([]);
-  const [reportLoading, setReportLoading] = useState(false);
-
-  const role = useSelector((state) => state.auth.user?.role);
-  const canWrite = CAN_WRITE_ROLES.includes(role);
-
-  async function downloadReadiness() {
-    setReportLoading(true);
+function Workspace() {
+  const {
+    products,
+    pagination,
+    loading,
+    error,
+    filters,
+    setFilter,
+    setPage,
+    updateParams,
+    fetchProducts,
+    requestConfirm,
+    confirmState,
+    handleConfirm,
+    handleCancel,
+  } = useProducts();
+  const canWrite = useSelector((state) => ["super_admin", "admin"].includes(state.auth.user?.role));
+  const { categories } = useCategories();
+  const { brands } = useBrands();
+  const options = catalogOptions(categories, brands);
+  const applied = Object.keys(options).filter((k) => filters[k]);
+  const scope = JSON.stringify([filters.search, ...Object.keys(options).map((k) => filters[k])]);
+  const [selection, setSelection] = useState({ scope, ids: [] });
+  if (selection.scope !== scope) setSelection({ scope, ids: [] });
+  const ids = selection.scope === scope ? selection.ids : [];
+  const select = (values) => setSelection({ scope, ids: values });
+  const anchor = useRef(null);
+  const [grid, setGrid] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [columns, setColumns] = useState(defaultColumns);
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 639px)");
+    const apply = () => {
+      const saved = localStorage.getItem("admin-product-view");
+      setGrid(saved ? saved === "grid" : media.matches);
+    };
+    apply();
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, []);
+  const all = products.length > 0 && products.every((p) => ids.includes(p._id));
+  function toggle(id, checked, shift) {
+    const index = products.findIndex((p) => p._id === id);
+    const start = products.findIndex((p) => p._id === anchor.current);
+    const range =
+      shift && start >= 0
+        ? products.slice(Math.min(start, index), Math.max(start, index) + 1).map((p) => p._id)
+        : [id];
+    anchor.current = id;
+    select(checked ? [...new Set([...ids, ...range])] : ids.filter((x) => !range.includes(x)));
+  }
+  function act(label, updates, target = ids) {
+    const frozen = [...target];
+    requestConfirm({
+      title: label + " " + frozen.length + " product(s)?",
+      description: updates
+        ? "Apply this change to the selected products."
+        : "Permanent deletion is blocked for products with order or inventory history.",
+      confirmLabel: label,
+      destructive: !updates || updates.status === "archived",
+      onConfirm: async () => {
+        const { data } = updates
+          ? await bulkUpdateProducts(frozen, updates)
+          : await bulkDeleteProducts(frozen);
+        toast.success(data.message + (data.skipped ? " · " + data.skipped + " skipped" : ""));
+        select([]);
+        fetchProducts();
+      },
+    });
+  }
+  async function selectMatching() {
+    setPending(true);
+    try {
+      const { data } = await getProducts({ ...filters, selection: "ids" });
+      select(data.data);
+    } catch {
+      toast.error("Could not select matching products.");
+    } finally {
+      setPending(false);
+    }
+  }
+  async function report() {
     try {
       const { data } = await getShippingReadiness();
       const url = URL.createObjectURL(
@@ -52,210 +144,226 @@ function ProductsContent() {
       link.download = "fibio-shipping-readiness.json";
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) {
-      toast.error(error.response?.data?.message ?? "Unable to download the readiness report.");
-    } finally {
-      setReportLoading(false);
+    } catch {
+      toast.error("Could not download the readiness report.");
     }
   }
-
-  const {
-    products,
-    pagination,
-    loading,
-    error,
-    filters,
-    setFilter,
-    setPage,
-    removeProduct,
-    fetchProducts,
-    bulkUpdate,
-    bulkDelete,
-    confirmState,
-    handleConfirm,
-    handleCancel,
-  } = useProducts();
-
-  const [searchTerm, setSearchTerm] = useState(filters.search || "");
-  const debouncedSearch = useDebouncedValue(searchTerm, 400);
-
-  useEffect(() => {
-    if (debouncedSearch !== (filters.search || "")) {
-      setFilter("search", debouncedSearch);
-    }
-  }, [debouncedSearch, filters.search, setFilter]);
-
-  const { categories } = useCategories();
-  const { brands } = useBrands();
-
-  const categoryById = Object.fromEntries(categories.map((c) => [c._id, c.name]));
-  const brandById = Object.fromEntries(brands.map((b) => [b._id, b.name]));
-
-  const resolveName = (field, map) =>
-    field && typeof field === "object" ? field.name : map[field] || "—";
-
-  const selectionActive = isSelecting || selectedIds.length > 0;
-  const activeFilterCount = [
-    filters.category,
-    filters.brand,
-    filters.status,
-    filters.limit && filters.limit !== 20 ? filters.limit : null,
-  ].filter(Boolean).length;
-
-  const toggleSelectAll = () => {
-    if (selectedIds.length === products.length && products.length > 0) {
-      setSelectedIds([]);
-    } else {
-      setSelectedIds(products.map((p) => p._id));
-    }
-  };
-
-  const toggleSelectOne = (id) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
-
-  const handleBulkStatusChange = async (status) => {
-    if (selectedIds.length === 0) return;
-    await bulkUpdate(selectedIds, { status });
-    setSelectedIds([]);
-    setIsSelecting(false);
-  };
-
-  const handleBulkFeaturedChange = async (featured) => {
-    if (selectedIds.length === 0) return;
-    await bulkUpdate(selectedIds, { featured });
-    setSelectedIds([]);
-    setIsSelecting(false);
-  };
-
-  const handleBulkDelete = () => {
-    if (selectedIds.length === 0) return;
-    bulkDelete(selectedIds);
-  };
-
+  const pageIds = products.map((p) => p._id);
+  const checkbox = (
+    <input
+      aria-label="Select visible products"
+      type="checkbox"
+      checked={all}
+      disabled={loading || !products.length}
+      ref={(node) => {
+        if (node) node.indeterminate = !all && pageIds.some((id) => ids.includes(id));
+      }}
+      onChange={() =>
+        select(all ? ids.filter((x) => !pageIds.includes(x)) : [...new Set([...ids, ...pageIds])])
+      }
+    />
+  );
+  const rows = products.map((product) => (
+    <CatalogProductRow
+      key={product._id}
+      product={product}
+      selected={ids.includes(product._id)}
+      {...{ grid, canWrite, toggle, act, requestConfirm, columns }}
+    />
+  ));
   return (
-    <div className="grid gap-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-xl font-semibold">Products</h1>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="flex w-fit flex-wrap items-center gap-2 text-sm">
-          Shipping readiness
-          <select
-            className="h-9 rounded-md border border-input bg-background px-2"
-            value={filters.shipping || ""}
-            onChange={(event) => setFilter("shipping", event.target.value)}
-          >
-            <option value="">All products</option>
-            <option value="missing">Needs attention</option>
-          </select>
-        </label>
+    <section className="grid min-w-0 gap-3 text-sm">
+      <header className="flex flex-wrap items-center gap-2">
+        <h1 className="mr-auto text-xl font-semibold">
+          Products <span className="text-muted-foreground">{pagination.total}</span>
+        </h1>
         {canWrite && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={reportLoading}
-            onClick={downloadReadiness}
-          >
-            {reportLoading ? "Preparing report…" : "Download readiness report"}
-          </Button>
+          <>
+            <Button asChild>
+              <Link href="/admin/products/new">New product</Link>
+            </Button>
+            <Button asChild variant="outline">
+              <Link href="/admin/csv-import">Import</Link>
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => downloadCatalogCsv("export").catch(() => toast.error("Export failed"))}
+            >
+              Export
+            </Button>
+            <details>
+              <summary>More</summary>
+              <button onClick={report}>Download readiness report</button>
+            </details>
+          </>
+        )}
+      </header>
+      <div className="flex flex-wrap items-center gap-2">
+        <Search key={filters.search} value={filters.search} onSearch={setFilter} />
+        <ProductFilterSheet
+          options={options}
+          filters={filters}
+          setFilter={setFilter}
+          count={applied.length}
+        />
+        <select
+          className="rounded border bg-background p-2"
+          aria-label="Sort products"
+          value={filters.sort || "newest"}
+          onChange={(e) => setFilter("sort", e.target.value)}
+        >
+          {Object.entries(sorts).map(([key, label]) => (
+            <option key={key} value={key}>
+              {label}
+            </option>
+          ))}
+        </select>
+        <Button
+          variant="outline"
+          onClick={() => {
+            setGrid(!grid);
+            localStorage.setItem("admin-product-view", grid ? "table" : "grid");
+          }}
+        >
+          {grid ? "Table view" : "Grid view"}
+        </Button>
+        {!grid && (
+          <details>
+            <summary className="cursor-pointer">Columns</summary>
+            <div className="absolute z-20 grid gap-2 rounded border bg-popover p-3">
+              {defaultColumns.map((key) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={columns.includes(key)}
+                    onChange={(e) =>
+                      setColumns(
+                        defaultColumns.filter((x) =>
+                          x === key ? e.target.checked : columns.includes(x)
+                        )
+                      )
+                    }
+                  />{" "}
+                  {key}
+                </label>
+              ))}
+            </div>
+          </details>
         )}
       </div>
-      <ProductTableToolbar
-        searchTerm={searchTerm}
-        setSearchTerm={setSearchTerm}
-        filters={filters}
-        setFilter={setFilter}
-        categories={categories}
-        brands={brands}
-        categoryById={categoryById}
-        brandById={brandById}
-        activeFilterCount={activeFilterCount}
-        canWrite={canWrite}
-        onCreate={() => router.push("/admin/products/new")}
-        selectionActive={selectionActive}
-        selectedIds={selectedIds}
-        products={products}
-        setIsSelecting={setIsSelecting}
-        setSelectedIds={setSelectedIds}
-        toggleSelectAll={toggleSelectAll}
-        handleBulkStatusChange={handleBulkStatusChange}
-        handleBulkFeaturedChange={handleBulkFeaturedChange}
-        handleBulkDelete={handleBulkDelete}
-        statusOptions={STATUS_OPTIONS}
-        limitOptions={LIMIT_OPTIONS}
-      />
-
-      {canWrite && selectionActive && (
-        <ProductBulkActionsBar
-          selectedIds={selectedIds}
-          productsLength={products.length}
-          toggleSelectAll={toggleSelectAll}
-          handleBulkStatusChange={handleBulkStatusChange}
-          handleBulkDelete={handleBulkDelete}
-          onCancel={() => {
-            setIsSelecting(false);
-            setSelectedIds([]);
-          }}
-        />
-      )}
-
-      {loading && (
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          Loading products...
+      {!!applied.length && (
+        <div className="flex flex-wrap gap-2">
+          {applied.map((k) => (
+            <Button size="sm" variant="secondary" key={k} onClick={() => setFilter(k, "")}>
+              {options[k][0]} · {options[k][1]?.find(([v]) => v === filters[k])?.[1] || filters[k]}{" "}
+              ×
+            </Button>
+          ))}
+          <Button
+            variant="ghost"
+            onClick={() => updateParams(Object.fromEntries(applied.map((k) => [k, ""])))}
+          >
+            Clear filters
+          </Button>
         </div>
       )}
-
-      {!loading && error && <p className="text-sm text-destructive">{error}</p>}
-
-      {!loading && !error && (
-        <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-            {products.length === 0 && (
-              <p className="col-span-full text-sm text-muted-foreground">No products found.</p>
-            )}
-            {products.map((product) => (
-              <ProductCard
-                key={product._id}
-                product={product}
-                categoryName={resolveName(product.category, categoryById)}
-                brandName={resolveName(product.brand, brandById)}
-                canWrite={canWrite}
-                onDelete={removeProduct}
-                selectable={canWrite && selectionActive}
-                selected={selectedIds.includes(product._id)}
-                onToggleSelect={toggleSelectOne}
-              />
+      {canWrite && ids.length > 0 && (
+        <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded border bg-background p-2">
+          <strong>{ids.length} selected</strong>
+          <Button variant="outline" disabled={pending} onClick={selectMatching}>
+            {pending ? "Selecting…" : "Select all matching"}
+          </Button>
+          <Button onClick={() => act("Archive", { status: "archived" })}>Archive</Button>
+          <Button variant="outline" onClick={() => act("Activate", { status: "active" })}>
+            Set active
+          </Button>
+          <Button variant="outline" onClick={() => act("Move to draft", { status: "draft" })}>
+            Move to draft
+          </Button>
+          <Button
+            variant="outline"
+            onClick={() =>
+              downloadCatalogCsv("selected", ids).catch(() => toast.error("Export failed"))
+            }
+          >
+            Export selected
+          </Button>
+          <select
+            aria-label="Additional bulk actions"
+            value=""
+            className="rounded border bg-background p-2"
+            onChange={(e) => {
+              const [key, value] = e.target.value.split(":");
+              act(
+                e.target.selectedOptions[0].text,
+                key === "delete" ? null : { [key]: key === "featured" ? value === "true" : value }
+              );
+            }}
+          >
+            <option value="">More actions</option>
+            {["category", "brand", "paymentPolicy", "shippingPolicy", "featured"].map((k) => (
+              <optgroup key={k} label={options[k][0]}>
+                {options[k][1].map(([v, n]) => (
+                  <option key={v} value={k + ":" + v}>
+                    {options[k][0]} · {n}
+                  </option>
+                ))}
+              </optgroup>
             ))}
-          </div>
-
-          <ProductPaginationBar
-            pagination={pagination}
-            filters={filters}
-            setFilter={setFilter}
-            setPage={setPage}
-            productsLength={products.length}
-            limitOptions={LIMIT_OPTIONS}
-          />
-        </>
+            <option value="delete:">Delete permanently</option>
+          </select>
+          <Button variant="ghost" onClick={() => select([])}>
+            Clear selection
+          </Button>
+        </div>
       )}
-
+      {loading ? (
+        <p role="status">Loading products…</p>
+      ) : error ? (
+        <p role="alert">
+          {error} <button onClick={fetchProducts}>Retry</button>
+        </p>
+      ) : !products.length ? (
+        <p>No matching products.</p>
+      ) : grid ? (
+        <>
+          {canWrite && <label>{checkbox} Select visible products</label>}
+          <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4">{rows}</div>
+        </>
+      ) : (
+        <div className="max-w-full overflow-x-auto rounded border">
+          <table className="w-full text-left">
+            <thead className="bg-muted">
+              <tr>
+                {[...(canWrite ? [checkbox] : []), "Product", ...columns, "Actions"].map((h, i) => (
+                  <th key={i} className="p-2">
+                    {h}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>{rows}</tbody>
+          </table>
+        </div>
+      )}
+      <ProductPaginationBar
+        {...{
+          pagination,
+          filters,
+          setFilter,
+          setPage,
+          productsLength: products.length,
+          limitOptions,
+        }}
+      />
       <ConfirmDialog {...confirmState} onConfirm={handleConfirm} onCancel={handleCancel} />
-    </div>
+    </section>
   );
 }
-
-export default function AdminProductsPage() {
+export default function ProductsPage() {
   return (
-    <Suspense
-      fallback={<div className="p-6 text-sm text-muted-foreground">Loading products module...</div>}
-    >
-      <ProductsContent />
+    <Suspense>
+      <Workspace />
     </Suspense>
   );
 }

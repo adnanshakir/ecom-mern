@@ -49,12 +49,13 @@ const ordering = [
 ];
 
 function InventoryOverview() {
-  const variant = useSearchParams().get("variant") || undefined;
+  const params = useSearchParams();
+  const variant = params.get("variant") || undefined;
   const canWrite = ["super_admin", "admin"].includes(useSelector((state) => state.auth.user?.role));
   const { categories } = useCategories();
   const { brands } = useBrands();
   const [filters, setFilters] = useState({
-    search: "",
+    search: params.get("search") || "",
     stock: "",
     category: "",
     brand: "",

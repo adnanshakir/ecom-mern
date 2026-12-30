@@ -3,7 +3,9 @@ import Product from "../../models/admin/product.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
 import ApiError from "../../utils/apiError.js";
 import { generateUniqueSlug, slugify } from "../../utils/slugify.js";
-import { escapeRegex } from "../../utils/escapeRegex.js";
+import { queryCatalog } from "../../services/adminCatalog.js";
+import Order from "../../models/customer/order.model.js";
+import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
 import { logActivity } from "../../utils/activityLogger.js";
 import {
   addCatalogVariant,
@@ -85,84 +87,89 @@ export const createProduct = async (req, res, next) => {
   });
 };
 
+export async function duplicateProduct(req, res) {
+  const data = await mongoose.connection.transaction(async (session) => {
+    const source = await Product.findById(req.params.id).lean().session(session);
+    if (!source) throw new ApiError(404, "Product not found");
+    const name = (source.name.slice(0, 193) + " (copy)").trim();
+    const fields = Object.fromEntries(
+      [
+        "description",
+        "category",
+        "brand",
+        "images",
+        "keyFeatures",
+        "productDimensions",
+        "shippingDefaults",
+        "paymentPolicy",
+        "shippingPolicy",
+        "optionTypes",
+        "seo",
+      ]
+        .filter((k) => source[k] != null)
+        .map((k) => [k, source[k]])
+    );
+    const [product] = await Product.create(
+      [
+        {
+          ...fields,
+          name,
+          slug: await generateUniqueSlug(Product, slugify(name), session),
+          status: "draft",
+        },
+      ],
+      { session }
+    );
+    const copies = [];
+    for (const variant of await ProductVariant.find({ product: source._id })
+      .lean()
+      .session(session)) {
+      const fields = Object.fromEntries(
+        [
+          "price",
+          "salePrice",
+          "costPrice",
+          "options",
+          "images",
+          "weight",
+          "dimensionsCm",
+          "hsnCode",
+          "gstRate",
+          "isActive",
+          "minPurchaseQuantity",
+          "maxPurchaseQuantity",
+          "lowStockThreshold",
+        ]
+          .filter((k) => variant[k] != null)
+          .map((k) => [k, variant[k]])
+      );
+      copies.push(
+        await addCatalogVariant(product._id, fields, {
+          session,
+          userId: req.user.id,
+          siblings: copies,
+        })
+      );
+    }
+    return withShippingReadiness(product, copies);
+  });
+  await logActivity({
+    userId: req.user.id,
+    action: "create",
+    resource: "Product",
+    resourceId: data._id,
+    description: "Duplicated product as draft",
+  });
+  res.status(201).json({ success: true, data });
+}
+
 // ---------------- GET ALL (with filters + population) ----------------
 export const getProducts = async (req, res, next) => {
   try {
-    const { category, brand, status, featured, search, page = 1, limit = 20 } = req.query;
-
-    const filter = {};
-    if (category) {
-      if (mongoose.Types.ObjectId.isValid(category)) {
-        filter.category = category;
-      } else {
-        return res.status(200).json({
-          success: true,
-          data: [],
-          pagination: { total: 0, page: Number(page), pages: 0 },
-        });
-      }
+    if (req.query.selection === "ids") {
+      return res.json({ success: true, data: await queryCatalog(req.query, true) });
     }
-
-    if (brand) {
-      if (mongoose.Types.ObjectId.isValid(brand)) {
-        filter.brand = brand;
-      } else {
-        return res.status(200).json({
-          success: true,
-          data: [],
-          pagination: { total: 0, page: Number(page), pages: 0 },
-        });
-      }
-    }
-
-    if (status) filter.status = status;
-    if (featured !== undefined) filter.featured = featured === "true";
-    if (typeof search === "string" && search)
-      filter.name = { $regex: escapeRegex(search.slice(0, 200)), $options: "i" };
-    if (req.query.shipping === "missing") {
-      const readiness = await catalogReadinessReport(filter);
-      filter._id = {
-        $in: readiness.products
-          .filter((product) => !product.ready)
-          .map((product) => product.productId),
-      };
-    }
-
-    const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 20, 1), 100);
-    const safePage = Math.min(100000, Math.max(1, Number.parseInt(page, 10) || 1));
-    const skip = (safePage - 1) * safeLimit;
-
-    const [products, total] = await Promise.all([
-      Product.find(filter)
-        .populate("category", "name slug")
-        .populate("brand", "name slug")
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(safeLimit),
-      Product.countDocuments(filter),
-    ]);
-
-    const productIds = products.map((p) => p._id);
-    const allVariants = await ProductVariant.find({ product: { $in: productIds } });
-
-    const variantMap = {};
-    for (const v of allVariants) {
-      const key = v.product.toString();
-      if (!variantMap[key]) variantMap[key] = [];
-      variantMap[key].push(v);
-    }
-
-    const data = products.map((p) => withShippingReadiness(p, variantMap[p._id.toString()] || []));
-
-    res.status(200).json({
-      success: true,
-      data,
-      pagination: {
-        total,
-        page: safePage,
-        pages: Math.ceil(total / safeLimit),
-      },
-    });
+    res.json({ success: true, ...(await queryCatalog(req.query)) });
   } catch (err) {
     next(err);
   }
@@ -196,7 +203,11 @@ export const updateProduct = async (req, res, next) => {
     const result = await mongoose.connection.transaction(async (session) => {
       // Serialize sibling changes with other edits and CSV rollback on this parent.
       const product = variantChanges
-        ? await Product.findByIdAndUpdate(req.params.id, { $inc: { __v: 1 } }, { session, new: true })
+        ? await Product.findByIdAndUpdate(
+            req.params.id,
+            { $inc: { __v: 1 } },
+            { session, new: true }
+          )
         : await Product.findById(req.params.id).session(session);
       if (!product) throw new ApiError(404, "Product not found");
       if (
@@ -285,6 +296,24 @@ export const updateProduct = async (req, res, next) => {
 };
 
 // ---------------- DELETE (product + all its variants) ----------------
+function validateIds(ids) {
+  if (
+    !Array.isArray(ids) ||
+    !ids.length ||
+    ids.some((id) => typeof id !== "string" || !mongoose.isObjectIdOrHexString(id))
+  ) {
+    throw new ApiError(400, "A selection of valid product IDs is required");
+  }
+}
+
+async function protectHistory(ids, session) {
+  if (
+    (await Order.exists({ "items.product": { $in: ids } }).session(session)) ||
+    (await InventoryMovement.exists({ product: { $in: ids } }).session(session))
+  ) {
+    throw new ApiError(409, "Products with orders or inventory history must be archived.");
+  }
+}
 export const deleteProduct = async (req, res, next) => {
   const session = await mongoose.startSession();
   session.startTransaction();
@@ -295,6 +324,7 @@ export const deleteProduct = async (req, res, next) => {
     product = await Product.findById(req.params.id).session(session);
     if (!product) throw new ApiError(404, "Product not found");
 
+    await protectHistory([product._id], session);
     await ProductVariant.deleteMany({ product: product._id }, { session });
     await Product.deleteOne({ _id: product._id }, { session });
 
@@ -324,9 +354,7 @@ export const deleteProduct = async (req, res, next) => {
 export const bulkUpdateProducts = async (req, res, next) => {
   try {
     const { ids, updates } = req.body;
-    if (!Array.isArray(ids) || ids.length === 0) {
-      throw new ApiError(400, "No product IDs provided");
-    }
+    validateIds(ids);
     if (!updates || typeof updates !== "object") {
       throw new ApiError(400, "No updates provided");
     }
@@ -339,7 +367,7 @@ export const bulkUpdateProducts = async (req, res, next) => {
       allowedUpdates.featured = updates.featured;
     }
     const policies = Object.fromEntries(
-      ["paymentPolicy", "shippingPolicy", "shippingDefaults"]
+      ["paymentPolicy", "shippingPolicy", "shippingDefaults", "brand", "category"]
         .filter((field) => Object.hasOwn(updates, field))
         .map((field) => [field, updates[field]])
     );
@@ -353,14 +381,29 @@ export const bulkUpdateProducts = async (req, res, next) => {
     }
 
     const result = await mongoose.connection.transaction(async (session) => {
+      if (
+        ["category", "brand"].some(
+          (key) => Object.hasOwn(allowedUpdates, key) && !allowedUpdates[key]
+        )
+      )
+        throw new ApiError(400, "Select a valid category or brand");
+      if (
+        (await Product.countDocuments({ _id: { $in: ids } }).session(session)) !== new Set(ids).size
+      )
+        throw new ApiError(409, "Selection changed. Refresh the catalog before retrying.");
+      await validateReferences(allowedUpdates, session);
       if (allowedUpdates.status === "active") {
         const products = await Product.find({
           _id: { $in: ids },
           status: { $ne: "active" },
         }).session(session);
+        const variants = await ProductVariant.find({
+          product: { $in: products.map((p) => p._id) },
+        }).session(session);
+        const groups = Map.groupBy(variants, (v) => String(v.product));
         for (const product of products) {
-          const variants = await ProductVariant.find({ product: product._id }).session(session);
-          assertPublishable(product, variants);
+          product.set(allowedUpdates);
+          assertPublishable(product, groups.get(String(product._id)) ?? []);
         }
         allowedUpdates.canonicalSlugLocked = true;
       } else if (allowedUpdates.status) {
@@ -385,6 +428,8 @@ export const bulkUpdateProducts = async (req, res, next) => {
       userId: req.user.id,
       action: "update",
       resource: "Product",
+      resourceId: ids[0],
+      resourceIds: [...new Set(ids)],
       description: `Bulk updated ${result.modifiedCount} products: ${JSON.stringify(allowedUpdates)}`,
     });
 
@@ -392,6 +437,8 @@ export const bulkUpdateProducts = async (req, res, next) => {
       success: true,
       message: `Updated ${result.modifiedCount} product(s)`,
       modifiedCount: result.modifiedCount,
+      skipped: new Set(ids).size - result.modifiedCount,
+      failed: 0,
     });
   } catch (err) {
     next(err);
@@ -405,10 +452,13 @@ export const bulkDeleteProducts = async (req, res, next) => {
 
   try {
     const { ids } = req.body;
-    if (!Array.isArray(ids) || ids.length === 0) {
-      throw new ApiError(400, "No product IDs provided");
-    }
+    validateIds(ids);
 
+    if (
+      (await Product.countDocuments({ _id: { $in: ids } }).session(session)) !== new Set(ids).size
+    )
+      throw new ApiError(409, "Selection changed. Refresh the catalog before retrying.");
+    await protectHistory(ids, session);
     await ProductVariant.deleteMany({ product: { $in: ids } }, { session });
     const result = await Product.deleteMany({ _id: { $in: ids } }, { session });
 
@@ -418,6 +468,8 @@ export const bulkDeleteProducts = async (req, res, next) => {
       userId: req.user.id,
       action: "delete",
       resource: "Product",
+      resourceId: ids[0],
+      resourceIds: [...new Set(ids)],
       description: `Bulk deleted ${result.deletedCount} products and their variants`,
     });
 
