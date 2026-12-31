@@ -24,7 +24,6 @@ export function HeroBannersTab({
   onSave,
   onUndo,
 }) {
-  const drag = useRef(null);
   const slidesEndRef = useRef(null);
   const heroSlides = banners.hero?.slides || [];
 
@@ -145,8 +144,7 @@ export function HeroBannersTab({
             )}
           </CardTitle>
           <CardDescription>
-            Configure up to 5 top hero images. Banners automatically scroll
-            every 5.5 seconds.
+            Configure up to 5 top hero images. Banners automatically scroll every 5.5 seconds.
           </CardDescription>
         </div>
 
@@ -162,7 +160,7 @@ export function HeroBannersTab({
         </Button>
       </CardHeader>
 
-      <CardContent className="space-y-6">
+      <CardContent className="space-y-6" data-banner-list>
         <div className="flex items-center justify-between rounded-xl border p-4 bg-muted/20">
           <div className="space-y-0.5">
             <div className="text-sm font-semibold">Enable Hero Carousel</div>
@@ -183,41 +181,24 @@ export function HeroBannersTab({
           />
         </div>
         {heroSlides.map((slide, index) => (
-          <div
+          <HeroSlideCard
             key={slide._id || index}
-            draggable={canWrite && !savingKey}
-            onDragStart={() => {
-              drag.current = index;
-            }}
-            onDragEnd={() => {
-              drag.current = null;
-            }}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (canWrite && drag.current !== null)
-                handleMoveHeroSlide(drag.current, index - drag.current);
-              drag.current = null;
-            }}
-          >
-            <HeroSlideCard
-              slide={slide}
-              index={index}
-              totalSlides={heroSlides.length}
-              canWrite={canWrite}
-              onChange={handleHeroSlideChange}
-              onMove={handleMoveHeroSlide}
-              onDelete={handleDeleteHeroSlide}
-            />
-          </div>
+            slide={slide}
+            index={index}
+            totalSlides={heroSlides.length}
+            canWrite={canWrite}
+            dragEnabled={canWrite && !savingKey}
+            onChange={handleHeroSlideChange}
+            onMove={handleMoveHeroSlide}
+            onDelete={handleDeleteHeroSlide}
+          />
         ))}
         <div ref={slidesEndRef} />
       </CardContent>
 
       <CardFooter className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-t p-4 sm:px-6">
         <span className="text-xs text-muted-foreground">
-          Key:{" "}
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono">hero</code>
+          Key: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">hero</code>
         </span>
 
         <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
@@ -239,11 +220,7 @@ export function HeroBannersTab({
             disabled={!canWrite || isSaving}
             className="gap-2"
           >
-            {isSaving ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Save className="size-4" />
-            )}
+            {isSaving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
             Save Top Banners
           </Button>
         </div>

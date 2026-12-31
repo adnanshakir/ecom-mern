@@ -24,7 +24,6 @@ export function BudgetBannersTab({
   onSave,
   onUndo,
 }) {
-  const drag = useRef(null);
   const slidesEndRef = useRef(null);
   const budgetSlides = banners.budget?.slides || [];
 
@@ -121,9 +120,7 @@ export function BudgetBannersTab({
 
   const isDirty = () => {
     if (!banners.budget || !savedBanners.budget) return false;
-    return (
-      JSON.stringify(banners.budget) !== JSON.stringify(savedBanners.budget)
-    );
+    return JSON.stringify(banners.budget) !== JSON.stringify(savedBanners.budget);
   };
 
   const dirty = isDirty();
@@ -143,8 +140,7 @@ export function BudgetBannersTab({
             )}
           </CardTitle>
           <CardDescription>
-            Configure price banner cards for the storefront &apos;Shop By
-            Budget&apos; section.
+            Configure price banner cards for the storefront &apos;Shop By Budget&apos; section.
           </CardDescription>
         </div>
 
@@ -160,7 +156,7 @@ export function BudgetBannersTab({
         </Button>
       </CardHeader>
 
-      <CardContent className="space-y-6">
+      <CardContent className="space-y-6" data-banner-list>
         <div className="flex items-center justify-between rounded-xl border p-4 bg-muted/20">
           <div className="space-y-0.5">
             <div className="text-sm font-semibold">Enable Budget Banners</div>
@@ -181,44 +177,25 @@ export function BudgetBannersTab({
           />
         </div>
         {budgetSlides.map((slide, index) => (
-          <div
+          <HeroSlideCard
             key={slide._id || index}
-            draggable={canWrite && !savingKey}
-            onDragStart={() => {
-              drag.current = index;
-            }}
-            onDragEnd={() => {
-              drag.current = null;
-            }}
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              if (canWrite && drag.current !== null)
-                handleMoveBudgetSlide(drag.current, index - drag.current);
-              drag.current = null;
-            }}
-          >
-            <HeroSlideCard
-              budget
-              slide={slide}
-              index={index}
-              totalSlides={budgetSlides.length}
-              canWrite={canWrite}
-              onChange={handleBudgetSlideChange}
-              onMove={handleMoveBudgetSlide}
-              onDelete={handleDeleteBudgetSlide}
-            />
-          </div>
+            budget
+            slide={slide}
+            index={index}
+            totalSlides={budgetSlides.length}
+            canWrite={canWrite}
+            dragEnabled={canWrite && !savingKey}
+            onChange={handleBudgetSlideChange}
+            onMove={handleMoveBudgetSlide}
+            onDelete={handleDeleteBudgetSlide}
+          />
         ))}
         <div ref={slidesEndRef} />
       </CardContent>
 
       <CardFooter className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-t p-4 sm:px-6">
         <span className="text-xs text-muted-foreground">
-          Key:{" "}
-          <code className="rounded bg-muted px-1.5 py-0.5 font-mono">
-            budget
-          </code>
+          Key: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">budget</code>
         </span>
 
         <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
@@ -240,11 +217,7 @@ export function BudgetBannersTab({
             disabled={!canWrite || isSaving}
             className="gap-2"
           >
-            {isSaving ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Save className="size-4" />
-            )}
+            {isSaving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
             Save Budget Banners
           </Button>
         </div>

@@ -23,7 +23,7 @@
     "test:checkout": "pnpm --dir server run test --testPathPatterns=ordersAndPayments",
     "test:products": "pnpm --dir server test --testPathPatterns=\"product|catalogAndGuestMerge|csvImport\"",
     "test:inventory": "pnpm --dir server test --testPathPatterns=\"inventory|ordersAndPayments\"",
-    "test:catalog": "pnpm test:products && pnpm test:inventory && pnpm --dir server test --testPathPatterns=shippingProvider && pnpm --dir server test --runTestsByPath src/tests/banners.test.js && pnpm --dir client test && pnpm test:shipping:e2e catalog.spec.mjs",
+    "test:catalog": "pnpm --dir server test --testPathPatterns=\"product|catalogAndGuestMerge|csvImport|inventory|ordersAndPayments|shippingProvider|banners\" && pnpm --dir client test && pnpm test:shipping:e2e catalog.spec.mjs",
     "catalog:readiness": "node server/src/scripts/catalogReadiness.js",
     "test:admin": "pnpm --dir server test --runTestsByPath src/tests/product.test.js src/tests/category.test.js src/tests/brand.test.js src/tests/csvImport.test.js src/tests/environment.test.js src/tests/catalogAndGuestMerge.test.js && pnpm test:admin:e2e",
     "test:admin:e2e": "pnpm test:shipping:e2e admin-workspace.spec.mjs"

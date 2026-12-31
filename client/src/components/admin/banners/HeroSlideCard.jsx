@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUp, ArrowDown, Trash2, Tag } from "lucide-react";
+import { ArrowUp, ArrowDown, GripVertical, Trash2, Tag } from "lucide-react";
 import { BannerDestination } from "./BannerDestination";
 import { ImageUploader } from "@/components/admin/products/ImageUploader";
 import { Button } from "@/components/ui/button";
@@ -14,16 +14,46 @@ export function HeroSlideCard({
   totalSlides,
   budget = false,
   canWrite,
+  dragEnabled,
   onChange,
   onMove,
   onDelete,
 }) {
   const [mobile, setMobile] = useState(false);
   return (
-    <div className="rounded-xl border bg-card p-4 sm:p-5 shadow-xs space-y-4 transition-all">
+    <div
+      data-banner-index={index}
+      className="rounded-xl border bg-card p-4 sm:p-5 shadow-xs space-y-4 transition-all"
+    >
       {/* Slide Header */}
       <div className="flex items-center justify-between gap-2 border-b pb-3">
         <div className="flex items-center gap-2">
+          {dragEnabled && (
+            <span
+              title="Drag to reorder"
+              onPointerDown={(event) => {
+                if (event.button === 0) {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                }
+              }}
+              onPointerUp={(event) => {
+                if (!event.currentTarget.hasPointerCapture(event.pointerId)) return;
+                const target = document
+                  .elementFromPoint(event.clientX, event.clientY)
+                  ?.closest("[data-banner-index]");
+                if (
+                  target &&
+                  target.closest("[data-banner-list]") ===
+                    event.currentTarget.closest("[data-banner-list]")
+                ) {
+                  onMove(index, Number(target.dataset.bannerIndex) - index);
+                }
+              }}
+              className="cursor-grab touch-none p-1 text-muted-foreground active:cursor-grabbing"
+            >
+              <GripVertical className="size-4" aria-hidden="true" />
+            </span>
+          )}
           <span className="flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
             {index + 1}
           </span>

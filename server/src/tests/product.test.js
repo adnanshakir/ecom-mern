@@ -374,10 +374,13 @@ it("pages a thousand products with active-variant stock and effective-price orde
   );
   const headers = { Authorization: "Bearer " + adminToken };
   const started = performance.now();
-  const response = await request(app)
-    .get("/api/products")
-    .set(headers)
-    .query({ stock: "in", sort: "cheap", type: "variable", page: 3, limit: 20 });
+  const response = await request(app).get("/api/products").set(headers).query({
+    stock: "in",
+    sort: "cheap",
+    type: "variable",
+    page: 3,
+    limit: 20,
+  });
   expect(response.status).toBe(200);
   expect(response.body.pagination.total).toBe(1000);
   expect(response.body.data[0].name).toBe("Catalog 959");

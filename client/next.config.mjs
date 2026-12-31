@@ -15,6 +15,7 @@ const apiOrigin = buildEnvironment.serverApiUrl;
 const nextConfig = {
   agentRules: false,
   ...(process.env.FIBIO_E2E === "auth" && { distDir: ".next-e2e-auth" }),
+  ...(process.env.FIBIO_E2E === "manual" && { distDir: ".next-e2e-manual" }),
   ...(process.env.FIBIO_E2E === "1" && { distDir: ".next-e2e" }),
 
   experimental: {
@@ -48,7 +49,11 @@ const nextConfig = {
   },
   async redirects() {
     return [
-      { source: "/category/allcategories", destination: "/category/all", permanent: true },
+      {
+        source: "/category/allcategories",
+        destination: "/category/all",
+        permanent: true,
+      },
       { source: "/products", destination: "/category/all", permanent: true },
       { source: "/profile", destination: "/account/profile", permanent: true },
       { source: "/forgot-password", destination: "/sign-in", permanent: true },

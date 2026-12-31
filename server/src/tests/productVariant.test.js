@@ -4,6 +4,7 @@ import User from "../models/admin/user.model.js";
 import Category from "../models/admin/category.model.js";
 import Brand from "../models/admin/brand.model.js";
 import Product from "../models/admin/product.model.js";
+import InventoryMovement from "../models/admin/inventoryMovement.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
 
@@ -12,6 +13,8 @@ let productId;
 
 beforeAll(async () => {
   await connectTestDB();
+  // Finish creating the ledger collection and indexes before the first stock transaction.
+  await InventoryMovement.init();
 });
 
 afterEach(async () => {
@@ -23,7 +26,12 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await User.create({ name: "Admin", email: "admin@test.com", password: "Test1234!", role: "admin" });
+  await User.create({
+    name: "Admin",
+    email: "admin@test.com",
+    password: "Test1234!",
+    role: "admin",
+  });
 
   const loginRes = await request(app)
     .post("/api/auth/login")
@@ -56,9 +64,19 @@ describe("POST /api/products/:productId/variants", () => {
     const res = await request(app)
       .post(`/api/products/${productId}/variants`)
       .set("Authorization", `Bearer ${adminToken}`)
-      .send({ sku: "TS-MD-RED", price: 22, stock: 10, options: [{ name: "Size", value: "Medium" }] });
+      .send({
+        sku: "TS-MD-RED",
+        price: 22,
+        stock: 10,
+        options: [{ name: "Size", value: "Medium" }],
+      });
 
-    expect(res.status).toBe(201);
+    expect({ status: res.status, body: res.body }).toMatchObject({ status: 201 });
+    expect(await InventoryMovement.findOne({ variant: res.body.data._id }).lean()).toMatchObject({
+      type: "initial",
+      previousStock: 0,
+      newStock: 10,
+    });
     expect(res.body.data.sku).toBe("TS-MD-RED");
   });
 
@@ -84,7 +102,8 @@ describe("POST /api/products/:productId/variants", () => {
 it("keeps dimensions when omitted and removes them on an explicit clear", async () => {
   const variant = await ProductVariant.findOne({ sku: "TS-SM-RED" });
   const update = (payload) =>
-    request(app).put(`/api/products/${productId}/variants/${variant.id}`)
+    request(app)
+      .put(`/api/products/${productId}/variants/${variant.id}`)
       .set("Authorization", `Bearer ${adminToken}`)
       .send(payload);
   const dimensionsCm = { length: 10, width: 20, height: 30 };

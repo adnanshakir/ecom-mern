@@ -7,6 +7,7 @@ import Brand from "../models/admin/brand.model.js";
 import Product from "../models/admin/product.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import ImportJob from "../models/admin/importJob.model.js";
+import InventoryMovement from "../models/admin/inventoryMovement.model.js";
 import imagekit from "../utils/imagekit.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
 
@@ -880,17 +881,10 @@ it("round trips ordered galleries and inherited measurements through the downloa
   ]);
   expect(blue.weight?.value).toBeUndefined();
   const exported = (await request(app).get("/api/products/export").set(headers)).text;
-  await clearTestDB();
-  await User.create({
-    name: "Admin",
-    email: "admin@test.com",
-    password: "Test1234!",
-    role: "admin",
-  });
-  const login = await request(app)
-    .post("/api/auth/login")
-    .send({ email: "admin@test.com", password: "Test1234!" });
-  headers.Authorization = "Bearer " + login.body.data.accessToken;
+  // Reset just the imported catalog and its ledger so the same authenticated session can re-import.
+  await Promise.all(
+    [Product, ProductVariant, InventoryMovement, ImportJob].map((model) => model.deleteMany({}))
+  );
   const second = await preview(exported);
   expect(second.body.data.validCount).toBe(3);
   expect((await confirm(second.body.data.products)).body.data.successCount).toBe(3);
