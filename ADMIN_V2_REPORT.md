@@ -113,7 +113,7 @@ The admin route tree exposes team-user administration at `/admin/users`. It has 
 | Shipping, catalog and admin Playwright   | 22 passed, including all four admin regressions                                                            |
 | Production frontend build                | Passed with testing configuration and placeholder public URLs                                              |
 
-The separate `pnpm test:catalog` command stopped in its first stage with 70 of 72 tests passing. The 1,000-product test timed out and one variant-creation request returned HTTP 500. Both cases passed in the full 495-test backend run. The full shipping browser suite also exercised the catalog browser scenarios independently.
+The separate `pnpm test:catalog` command stopped in its first stage with 70 of 72 tests passing. The 1,000-product test timed out and one variant-creation request returned HTTP 500. Both cases passed in the full 495-test backend run and in a subsequent focused rerun of both affected suites (17 of 17 passed). The full shipping browser suite also exercised the catalog browser scenarios independently.
 
 Bulk archive and deletion preview the frozen IDs before confirmation. Archive excludes products already archived and rejects a concurrent change that would invalidate the confirmed count. Protected deletion reports a conflict before opening the confirmation dialog. Bulk operations show pending status while a request runs. Progress is request-level, without a percentage per record. The snapshot travels as explicit IDs and remains subject to the HTTP body-size limit.
 
