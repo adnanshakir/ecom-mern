@@ -72,7 +72,7 @@ export function useCsvImport() {
 
     requestConfirm({
       title: "Undo import?",
-      description: "This will remove all products created by this import.",
+      description: "Archive untouched imported products and reverse their opening stock.",
       confirmLabel: "Undo import",
       destructive: true,
       onConfirm: async () => {

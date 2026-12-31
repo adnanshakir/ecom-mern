@@ -3,7 +3,13 @@
 import { MoreVertical, Plus, CheckSquare, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -24,7 +30,7 @@ export function ProductTableToolbar({
   brandById,
   activeFilterCount,
   canWrite,
-  setCreateOpen,
+  onCreate,
   selectionActive,
   selectedIds,
   products,
@@ -117,7 +123,10 @@ export function ProductTableToolbar({
           className="w-48 lg:w-56"
         />
 
-        <Select value={filters.category || "all"} onValueChange={(v) => setFilter("category", v === "all" ? "" : v)}>
+        <Select
+          value={filters.category || "all"}
+          onValueChange={(v) => setFilter("category", v === "all" ? "" : v)}
+        >
           <SelectTrigger className="w-36 lg:w-40">
             <SelectValue placeholder="Category">
               {filters.category ? categoryById[filters.category] : "All categories"}
@@ -133,9 +142,14 @@ export function ProductTableToolbar({
           </SelectContent>
         </Select>
 
-        <Select value={filters.brand || "all"} onValueChange={(v) => setFilter("brand", v === "all" ? "" : v)}>
+        <Select
+          value={filters.brand || "all"}
+          onValueChange={(v) => setFilter("brand", v === "all" ? "" : v)}
+        >
           <SelectTrigger className="w-36 lg:w-40">
-            <SelectValue placeholder="Brand">{filters.brand ? brandById[filters.brand] : "All brands"}</SelectValue>
+            <SelectValue placeholder="Brand">
+              {filters.brand ? brandById[filters.brand] : "All brands"}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All brands</SelectItem>
@@ -147,7 +161,10 @@ export function ProductTableToolbar({
           </SelectContent>
         </Select>
 
-        <Select value={filters.status || "all"} onValueChange={(v) => setFilter("status", v === "all" ? "" : v)}>
+        <Select
+          value={filters.status || "all"}
+          onValueChange={(v) => setFilter("status", v === "all" ? "" : v)}
+        >
           <SelectTrigger className="w-32 lg:w-36">
             <SelectValue placeholder="Status">
               {filters.status
@@ -165,7 +182,10 @@ export function ProductTableToolbar({
           </SelectContent>
         </Select>
 
-        <Select value={String(filters.limit || 20)} onValueChange={(v) => setFilter("limit", Number(v))}>
+        <Select
+          value={String(filters.limit || 20)}
+          onValueChange={(v) => setFilter("limit", Number(v))}
+        >
           <SelectTrigger className="w-32 lg:w-36">
             <SelectValue placeholder="Per page">{filters.limit || 20} per page</SelectValue>
           </SelectTrigger>
@@ -201,7 +221,7 @@ export function ProductTableToolbar({
         />
 
         {canWrite && (
-          <Button onClick={() => setCreateOpen(true)} className="shrink-0">
+          <Button onClick={onCreate} className="shrink-0">
             <Plus className="size-4" />
             <span>New product</span>
           </Button>
@@ -210,7 +230,12 @@ export function ProductTableToolbar({
         {canWrite && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon" className="shrink-0 size-9" title="Options and bulk actions">
+              <Button
+                variant="outline"
+                size="icon"
+                className="shrink-0 size-9"
+                title="Options and bulk actions"
+              >
                 <MoreVertical className="size-4" />
               </Button>
             </DropdownMenuTrigger>
@@ -224,7 +249,7 @@ export function ProductTableToolbar({
       {/* Desktop Actions (Visible only on lg+ screens) */}
       <div className="hidden lg:flex items-center gap-2 shrink-0">
         {canWrite && (
-          <Button onClick={() => setCreateOpen(true)}>
+          <Button onClick={onCreate}>
             <Plus className="size-4" />
             New product
           </Button>

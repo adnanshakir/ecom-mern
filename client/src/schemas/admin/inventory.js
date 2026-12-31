@@ -1,13 +1,6 @@
 import { z } from "zod";
 
-export const movementTypes = [
-  "initial",
-  "restock",
-  "sale",
-  "return",
-  "damage",
-  "correction",
-];
+export const movementTypes = ["initial", "restock", "sale", "return", "damage", "correction"];
 
 export const movementSchema = z
   .object({

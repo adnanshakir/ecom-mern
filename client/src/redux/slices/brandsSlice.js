@@ -10,27 +10,25 @@ const initialState = {
 
 export const fetchBrands = createAsyncThunk(
   "brands/fetch",
-  async (_, { rejectWithValue }) => {
+  async (counts, { rejectWithValue }) => {
     try {
-      const { data } = await getBrands();
+      const { data } = await getBrands(counts);
       return data.data;
     } catch (err) {
       return rejectWithValue(err.response?.data?.message || "Failed to load brands");
     }
-  }
+  },
+  { condition: (counts, { getState }) => counts || !getState().brands.loading }
 );
 
-export const addBrand = createAsyncThunk(
-  "brands/add",
-  async (payload, { rejectWithValue }) => {
-    try {
-      const { data } = await createBrand(payload);
-      return data.data;
-    } catch (err) {
-      return rejectWithValue(err.response?.data?.message || "Failed to create brand");
-    }
+export const addBrand = createAsyncThunk("brands/add", async (payload, { rejectWithValue }) => {
+  try {
+    const { data } = await createBrand(payload);
+    return data.data;
+  } catch (err) {
+    return rejectWithValue(err.response?.data?.message || "Failed to create brand");
   }
-);
+});
 
 export const editBrand = createAsyncThunk(
   "brands/edit",
@@ -44,17 +42,14 @@ export const editBrand = createAsyncThunk(
   }
 );
 
-export const removeBrand = createAsyncThunk(
-  "brands/remove",
-  async (id, { rejectWithValue }) => {
-    try {
-      await deleteBrand(id);
-      return id;
-    } catch (err) {
-      return rejectWithValue(err.response?.data?.message || "Failed to delete brand");
-    }
+export const removeBrand = createAsyncThunk("brands/remove", async (id, { rejectWithValue }) => {
+  try {
+    await deleteBrand(id);
+    return id;
+  } catch (err) {
+    return rejectWithValue(err.response?.data?.message || "Failed to delete brand");
   }
-);
+});
 
 const brandsSlice = createSlice({
   name: "brands",
@@ -80,7 +75,7 @@ const brandsSlice = createSlice({
       })
       .addCase(editBrand.fulfilled, (state, action) => {
         const index = state.items.findIndex((b) => b._id === action.payload._id);
-        if (index !== -1) state.items[index] = action.payload;
+        if (index !== -1) state.items[index] = { ...state.items[index], ...action.payload };
       })
       .addCase(removeBrand.fulfilled, (state, action) => {
         state.items = state.items.filter((b) => b._id !== action.payload);

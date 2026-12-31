@@ -9,8 +9,7 @@ import { productDetailsSchema } from "@/schemas/admin/product";
 import { cleanOptionTypes } from "@/lib/productSanitizers";
 
 export function useEditProduct(productId) {
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+  const [loaded, setLoaded] = useState(null);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState(null);
   const [saved, setSaved] = useState(false);
@@ -36,14 +35,16 @@ export function useEditProduct(productId) {
     },
   });
 
+  const { reset } = form;
   useEffect(() => {
     if (!productId) return;
 
-    setLoading(true);
-    getProduct(productId)
+    const controller = new AbortController();
+    getProduct(productId, controller.signal)
       .then(({ data }) => {
+        if (controller.signal.aborted) return;
         const product = data.data;
-        form.reset({
+        reset({
           name: product.name || "",
           description: product.description || "",
           keyFeatures: product.keyFeatures || "",
@@ -65,11 +66,18 @@ export function useEditProduct(productId) {
           featured: !!product.featured,
           images: product.images || [],
         });
+        setLoaded({ id: productId });
       })
-      .catch((err) => setLoadError(err.response?.data?.message || "Failed to load product"))
-      .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [productId]);
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setLoaded({
+            id: productId,
+            error: err.response?.data?.message || "Failed to load product",
+          });
+        }
+      });
+    return () => controller.abort();
+  }, [productId, reset]);
 
   const submit = async (values) => {
     setSubmitting(true);
@@ -78,10 +86,13 @@ export function useEditProduct(productId) {
 
     const formattedKeywords =
       typeof values.seo?.keywords === "string"
-        ? values.seo.keywords.split(",").map((k) => k.trim()).filter(Boolean)
-        : Array.isArray(values.seo?.keywords)
         ? values.seo.keywords
-        : [];
+            .split(",")
+            .map((k) => k.trim())
+            .filter(Boolean)
+        : Array.isArray(values.seo?.keywords)
+          ? values.seo.keywords
+          : [];
 
     const payload = {
       ...values,
@@ -108,5 +119,13 @@ export function useEditProduct(productId) {
     }
   };
 
-  return { form, loading, loadError, submit, submitting, formError, saved };
+  return {
+    form,
+    loading: !loaded || loaded.id !== productId,
+    loadError: loaded?.id === productId ? loaded.error : null,
+    submit,
+    submitting,
+    formError,
+    saved,
+  };
 }

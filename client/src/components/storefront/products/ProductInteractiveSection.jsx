@@ -20,8 +20,8 @@ import { useSelector } from "react-redux";
 import { toast } from "sonner";
 import { useCart } from "@/hooks/storefront/useCart";
 import { useWishlist } from "@/hooks/storefront/useWishlist";
-import { formatPrice } from "@/lib/formatCurrency";
-import { VariantSelector } from "@/components/storefront/products/VariantSelector";
+import { isPurchasable, purchaseLimits } from "@/lib/productVariants.mjs";
+import { ProductSummary } from "./ProductSummary";
 import { QuantitySelector } from "@/components/storefront/products/QuantitySelector";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -117,12 +117,12 @@ function TruckIcon() {
 
 export function ProductInteractiveSection({ product, variantSelectorProps, children }) {
   const router = useRouter();
-  const [quantity, setQuantity] = useState(1);
+  const [requestedQuantity, setQuantity] = useState(1);
   const [buyNowPending, setBuyNowPending] = useState(false);
   const [activeSlide, setActiveSlide] = useState(0); // 0 = Delivery timeline (appears first), 1 = Trust badges
   const [copiedSku, setCopiedSku] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
-  const { optionTypes, selectedOptions, setOption, selectedVariant } = variantSelectorProps;
+  const { selectedVariant } = variantSelectorProps;
   const isCustomerAuthed = useSelector((state) => state.customerAuth.status === "authenticated");
 
   const { addItem, isPending: isCartPending } = useCart();
@@ -132,17 +132,12 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
     toggle: toggleWishlist,
   } = useWishlist(product?._id);
 
-  const inStock = (selectedVariant?.stock || 0) > 0;
-  const price = selectedVariant?.salePrice || selectedVariant?.price;
-  const originalPrice = selectedVariant?.price;
-  const hasSale = !!selectedVariant?.salePrice && selectedVariant.salePrice < selectedVariant.price;
+  const { minimum, maximum } = purchaseLimits(selectedVariant);
+  const inStock = isPurchasable(selectedVariant);
+  const quantity = Math.max(minimum, Math.min(requestedQuantity, maximum));
 
-  const discountPercent = hasSale
-    ? Math.round((1 - selectedVariant.salePrice / selectedVariant.price) * 100)
-    : null;
   const deliveryDates = getDeliveryDates();
-  const sku =
-    selectedVariant?.sku || product?.sku || selectedVariant?._id?.slice(-8).toUpperCase() || "";
+  const sku = selectedVariant?.sku || (selectedVariant && product.sku) || "";
 
   // Auto scroll feature container every 4 seconds
   useEffect(() => {
@@ -161,7 +156,8 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
   };
 
   const handleAddToCart = async () => {
-    if (!selectedVariant?._id) return;
+    if (!inStock || !selectedVariant?._id || isCartPending(selectedVariant._id) || buyNowPending)
+      return;
     const result = await addItem(selectedVariant._id, quantity);
     if (result?.payload?.message) {
       toast.warning(result.payload.message);
@@ -171,7 +167,8 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
   };
 
   const handleBuyNow = async () => {
-    if (!selectedVariant?._id) return;
+    if (!inStock || !selectedVariant?._id || isCartPending(selectedVariant._id) || buyNowPending)
+      return;
     setBuyNowPending(true);
     try {
       sessionStorage.setItem(
@@ -226,87 +223,33 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
 
   return (
     <div className="grid gap-4 sm:gap-5 text-foreground w-full">
-      {/* Title & Brand Header */}
-      <div className="space-y-1">
-        <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground leading-tight">
-          {product.name}
-        </h1>
-        {product.brand && (
-          <p className="text-sm font-medium text-muted-foreground">
-            by{" "}
-            <span className="text-[#033936] dark:text-emerald-400 font-semibold">
-              {product.brand.name}
-            </span>
-          </p>
-        )}
-      </div>
-
-      {/* SKU Display with Copy Action (Above Price) */}
-      {sku && (
-        <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium pt-0.5">
-          <span className="uppercase tracking-wider font-semibold text-[11px] text-slate-500 dark:text-slate-400">
-            SKU:
-          </span>
-          <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[11px]">
-            {sku}
-          </span>
+      <ProductSummary
+        product={product}
+        variantSelector={variantSelectorProps}
+        skuAction={
           <button
             type="button"
             onClick={handleCopySku}
-            title="Copy SKU"
-            className="p-1 text-slate-400 hover:text-foreground transition-colors rounded hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            aria-label="Copy SKU"
+            className="rounded p-1 hover:bg-muted"
           >
-            {copiedSku ? (
-              <Check className="size-3.5 text-emerald-600 dark:text-emerald-400" />
-            ) : (
-              <Copy className="size-3.5" />
-            )}
+            {copiedSku ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
           </button>
-        </div>
-      )}
-
-      {/* Pricing & Stock Section */}
-      <div className="flex flex-wrap items-center gap-3 pt-0.5">
-        {hasSale ? (
-          <>
-            <span className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-              {formatPrice(price)}
-            </span>
-            <span className="text-base text-muted-foreground line-through decoration-slate-400">
-              MRP {formatPrice(originalPrice)}
-            </span>
-            {discountPercent && (
-              <span className="rounded-md bg-red-500 px-1.5 py-1 text-xs font-bold text-white uppercase tracking-wider shadow-xs">
-                {discountPercent}% OFF
-              </span>
-            )}
-          </>
-        ) : (
-          <span className="text-2xl sm:text-3xl font-bold tracking-tight">
-            {formatPrice(price)}
-          </span>
-        )}
-
-        <span
-          className={cn(
-            "ml-auto rounded-full px-3 py-1 text-xs font-semibold tracking-wide border",
-            inStock
-              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800"
-              : "bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300 border-red-200 dark:border-red-800"
-          )}
-        >
-          {inStock ? "In stock" : "Out of stock"}
-        </span>
-      </div>
-
-      {/* Variant Selector (Dropdown) */}
-      <VariantSelector
-        optionTypes={optionTypes}
-        selectedOptions={selectedOptions}
-        onSelect={setOption}
+        }
       />
 
-      <DeliveryOptions />
+      {product.paymentPolicy === "prepaid_only" && (
+        <p className="text-sm text-muted-foreground">Prepaid payment only</p>
+      )}
+      {product.paymentPolicy === "cod_only" && (
+        <p className="text-sm text-muted-foreground">Cash on delivery only</p>
+      )}
+      <DeliveryOptions
+        productId={product._id}
+        variantId={selectedVariant?._id}
+        quantity={quantity}
+        disabled={!inStock}
+      />
       {/* Action Controls (Quantity + Add to Cart + Wishlist in Row 1, Buy Now in Row 2) */}
       <div className="space-y-2.5 pt-1">
         {/* Row 1: Quantity + Add To Cart + Wishlist */}
@@ -316,7 +259,9 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
             <QuantitySelector
               value={quantity}
               onChange={setQuantity}
-              max={selectedVariant?.stock || 1}
+              min={minimum}
+              max={maximum}
+              disabled={!inStock}
             />
           </div>
 

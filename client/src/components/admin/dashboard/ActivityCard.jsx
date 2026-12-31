@@ -41,11 +41,8 @@ export function ActivityCard({ items = [] }) {
             const Icon = ACTION_ICONS[log.action] || Activity;
             const verb =
               ACTION_VERBS[log.action] ||
-              (log.action
-                ? log.action.charAt(0).toUpperCase() + log.action.slice(1)
-                : "Modified");
-            const res =
-              RESOURCE_LABELS[log.resource] || log.resource || "Item";
+              (log.action ? log.action.charAt(0).toUpperCase() + log.action.slice(1) : "Modified");
+            const res = RESOURCE_LABELS[log.resource] || log.resource || "Item";
 
             return (
               <div
@@ -53,10 +50,7 @@ export function ActivityCard({ items = [] }) {
                 className="flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-black/[0.03] dark:hover:bg-white/5"
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <Icon
-                    className="h-4 w-4 text-muted-foreground shrink-0"
-                    strokeWidth={1.75}
-                  />
+                  <Icon className="h-4 w-4 text-muted-foreground shrink-0" strokeWidth={1.75} />
                   <div className="min-w-0 truncate text-sm">
                     <span className="font-normal text-foreground">
                       {verb} {res}

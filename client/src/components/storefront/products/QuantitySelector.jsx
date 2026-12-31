@@ -1,7 +1,7 @@
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
-export function QuantitySelector({ value, onChange, max = 99 }) {
+export function QuantitySelector({ value, onChange, min = 1, max = 99, disabled = false }) {
   return (
     <div className="flex w-fit items-center">
       <Button
@@ -9,7 +9,8 @@ export function QuantitySelector({ value, onChange, max = 99 }) {
         variant="ghost"
         size="icon"
         className="size-7.5 shrink-0 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
-        disabled={value <= 1}
+        aria-label="Decrease quantity"
+        disabled={disabled || value <= min}
         onClick={() => onChange(value - 1)}
       >
         <Minus className="size-3.5" />
@@ -20,7 +21,8 @@ export function QuantitySelector({ value, onChange, max = 99 }) {
         variant="ghost"
         size="icon"
         className="size-7.5 shrink-0 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
-        disabled={value >= max}
+        aria-label="Increase quantity"
+        disabled={disabled || value >= max}
         onClick={() => onChange(value + 1)}
       >
         <Plus className="size-3.5" />

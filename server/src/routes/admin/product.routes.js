@@ -1,7 +1,10 @@
 import express from "express";
 import {
+  previewRemoval,
+  duplicateProduct,
   createProduct,
   getProducts,
+  getCatalogReadiness,
   getProductById,
   updateProduct,
   deleteProduct,
@@ -31,6 +34,8 @@ import {
   rollbackCsvImport,
   getImportJobs,
   getImportJobById,
+  downloadCatalogTemplate,
+  exportCatalog,
 } from "../../controllers/admin/csvImport.controller.js";
 import { csvUpload } from "../../middleware/csvUpload.middleware.js";
 
@@ -44,12 +49,33 @@ const router = express.Router();
  * @access  Private (any authenticated role)
  */
 router.get("/", authenticate, getProducts);
+router.get(
+  "/shipping-readiness",
+  authenticate,
+  authorize("super_admin", "admin"),
+  getCatalogReadiness
+);
+router.get(
+  "/import/template",
+  authenticate,
+  authorize("super_admin", "admin"),
+  downloadCatalogTemplate
+);
+router.post("/:id/duplicate", authenticate, authorize("super_admin", "admin"), duplicateProduct);
+router.post("/export", authenticate, authorize("super_admin", "admin"), exportCatalog);
+router.get("/export", authenticate, authorize("super_admin", "admin"), exportCatalog);
 
 /**
  * @route   PATCH /api/products/bulk
  * @desc    Bulk update product status or featured flag
  * @access  Private (super_admin, admin)
  */
+router.post(
+  "/bulk/preview-removal",
+  authenticate,
+  authorize("super_admin", "admin"),
+  previewRemoval
+);
 router.patch("/bulk", authenticate, authorize("super_admin", "admin"), bulkUpdateProducts);
 
 /**
@@ -58,7 +84,6 @@ router.patch("/bulk", authenticate, authorize("super_admin", "admin"), bulkUpdat
  * @access  Private (super_admin, admin)
  */
 router.delete("/bulk", authenticate, authorize("super_admin", "admin"), bulkDeleteProducts);
-
 
 // ---- CSV Import (confirm + rollback) ----
 

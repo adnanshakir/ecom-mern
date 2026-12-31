@@ -53,7 +53,11 @@ export const getPublicProducts = async (req, res, next) => {
       }
     }
 
-    if (search) filter.name = { $regex: escapeRegex(String(search).slice(0, 100)), $options: "i" };
+    if (search)
+      filter.name = {
+        $regex: escapeRegex(String(search).slice(0, 100)),
+        $options: "i",
+      };
 
     // Price range filtering via variants
     if (minPrice || maxPrice) {
@@ -98,7 +102,7 @@ export const getPublicProducts = async (req, res, next) => {
     const productIds = products.map((p) => p._id);
     const allVariants = await ProductVariant.find(
       { product: { $in: productIds }, isActive: true },
-      "product price salePrice stock"
+      "product price salePrice stock minPurchaseQuantity maxPurchaseQuantity"
     );
 
     // Group variants by product id
@@ -111,6 +115,8 @@ export const getPublicProducts = async (req, res, next) => {
         price: v.price,
         salePrice: v.salePrice,
         stock: v.stock,
+        minPurchaseQuantity: v.minPurchaseQuantity,
+        maxPurchaseQuantity: v.maxPurchaseQuantity,
       });
     }
 
@@ -121,7 +127,10 @@ export const getPublicProducts = async (req, res, next) => {
         name: obj.name,
         slug: obj.slug,
         description: obj.description,
-        images: (obj.images || []).map(({ url, altText }) => ({ url, altText })),
+        images: (obj.images || []).map(({ url, altText }) => ({
+          url,
+          altText,
+        })),
         brand: obj.brand ? { name: obj.brand.name } : null,
         category: obj.category ? { _id: obj.category._id, name: obj.category.name } : null,
         featured: obj.featured,
@@ -158,7 +167,7 @@ export const getPublicProductBySlug = async (req, res, next) => {
 
     const variants = await ProductVariant.find(
       { product: product._id, isActive: true },
-      "sku price salePrice stock images options"
+      "sku price salePrice stock images options minPurchaseQuantity maxPurchaseQuantity"
     );
 
     // Strip fileId from variant images — only url is needed publicly
@@ -170,6 +179,8 @@ export const getPublicProductBySlug = async (req, res, next) => {
         price: vo.price,
         salePrice: vo.salePrice,
         stock: vo.stock,
+        minPurchaseQuantity: vo.minPurchaseQuantity,
+        maxPurchaseQuantity: vo.maxPurchaseQuantity,
         images: (vo.images || []).map((img) => ({ url: img.url })),
         options: vo.options,
       };
@@ -193,8 +204,13 @@ export const getPublicProductBySlug = async (req, res, next) => {
             isActive: obj.category.isActive,
           }
         : null,
-      seo: { metaTitle: obj.seo?.metaTitle, metaDescription: obj.seo?.metaDescription },
+      seo: {
+        metaTitle: obj.seo?.metaTitle,
+        metaDescription: obj.seo?.metaDescription,
+      },
       featured: obj.featured,
+      paymentPolicy: obj.paymentPolicy ?? "all",
+      shippingPolicy: obj.shippingPolicy ?? "standard",
       optionTypes: obj.optionTypes,
       variants: trimmedVariants,
     };
@@ -216,7 +232,10 @@ export const getPublicSitemapProducts = async (req, res, next) => {
       throw new ApiError(400, "Invalid sitemap cursor");
     }
     const limit = 1000;
-    const rows = await Product.find({ status: "active", ...(after && { _id: { $gt: after } }) })
+    const rows = await Product.find({
+      status: "active",
+      ...(after && { _id: { $gt: after } }),
+    })
       .select("slug updatedAt")
       .sort({ _id: 1 })
       .limit(limit + 1)
@@ -256,7 +275,11 @@ export const getPublicCategories = async (req, res, next) => {
         },
         isActive: cat.isActive,
         parent: cat.parent
-          ? { _id: cat.parent._id, name: cat.parent.name, slug: cat.parent.slug }
+          ? {
+              _id: cat.parent._id,
+              name: cat.parent.name,
+              slug: cat.parent.slug,
+            }
           : null,
       }));
       return res.status(200).json({ success: true, data: formattedFlat });
@@ -397,7 +420,7 @@ export const getPublicSearchSuggestions = async (req, res, next) => {
 // Returns active banner configurations for the storefront
 export const getPublicBanners = async (req, res, next) => {
   try {
-    const result = await mergeBannersWithDefaults({ isActive: true });
+    const result = await mergeBannersWithDefaults({ publicOnly: true });
     res.status(200).json({ success: true, data: result });
   } catch (err) {
     next(err);

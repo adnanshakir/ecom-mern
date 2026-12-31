@@ -102,8 +102,7 @@ export function ShippingActions({ order, allowed, reload }) {
       else if (action === "awb") {
         const { data } = await api.get(base + "/awb");
         if (data.data.awb) setMessage("Carrier booking recovered.");
-      }
-      else {
+      } else {
         const { data } = await api.post(base + "/" + action);
         if (data.data.stale)
           setMessage("Carrier tracking is unavailable. Showing the last update.");
@@ -224,10 +223,16 @@ export function ShippingActions({ order, allowed, reload }) {
         {allowed && shipment?.cancellationPending && shipment.cancellationRequestedAt && (
           <p className="text-sm text-muted-foreground">
             Cancellation requested at{" "}
-            <time dateTime={shipment.cancellationRequestedAt}>{shipment.cancellationRequestedAt}</time>
+            <time dateTime={shipment.cancellationRequestedAt}>
+              {shipment.cancellationRequestedAt}
+            </time>
           </p>
         )}
-        {(canBook || canCancelShipment || canCancelOrder || canRecoverAwb || legacyTargets.length > 0) && (
+        {(canBook ||
+          canCancelShipment ||
+          canCancelOrder ||
+          canRecoverAwb ||
+          legacyTargets.length > 0) && (
           <div className="flex flex-wrap gap-2 border-t pt-3">
             {canBook && (
               <Button disabled={busy} onClick={() => run("create")}>
@@ -240,12 +245,20 @@ export function ShippingActions({ order, allowed, reload }) {
               </Button>
             )}
             {legacyTargets.includes("shipped") && (
-              <ConfirmOrderAction title="Mark shipped" description="Mark this paid order as shipped without a carrier booking."
-                disabled={busy} onConfirm={() => run("legacyStatus", false, "shipped")} />
+              <ConfirmOrderAction
+                title="Mark shipped"
+                description="Mark this paid order as shipped without a carrier booking."
+                disabled={busy}
+                onConfirm={() => run("legacyStatus", false, "shipped")}
+              />
             )}
             {legacyTargets.includes("delivered") && (
-              <ConfirmOrderAction title="Mark delivered" description="Mark this paid order as delivered without a carrier booking."
-                disabled={busy} onConfirm={() => run("legacyStatus", false, "delivered")} />
+              <ConfirmOrderAction
+                title="Mark delivered"
+                description="Mark this paid order as delivered without a carrier booking."
+                disabled={busy}
+                onConfirm={() => run("legacyStatus", false, "delivered")}
+              />
             )}
             {canRecoverAwb && (
               <Button disabled={busy} onClick={() => run("awb")}>

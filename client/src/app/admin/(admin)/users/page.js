@@ -12,8 +12,21 @@ import { RoleGate } from "@/components/admin/RoleGate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
-import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
@@ -22,7 +35,14 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
+import {
+  Form,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormControl,
+  FormMessage,
+} from "@/components/ui/form";
 
 export default function UsersPage() {
   return (
@@ -88,7 +108,10 @@ function UsersTable() {
           }}
         />
 
-        <Select value={filters.role || "all"} onValueChange={(v) => setFilter("role", v === "all" ? "" : v)}>
+        <Select
+          value={filters.role || "all"}
+          onValueChange={(v) => setFilter("role", v === "all" ? "" : v)}
+        >
           <SelectTrigger className="w-40">
             <SelectValue placeholder="Role">{filters.role || "All roles"}</SelectValue>
           </SelectTrigger>
@@ -102,10 +125,17 @@ function UsersTable() {
           </SelectContent>
         </Select>
 
-        <Select value={filters.isActive || "all"} onValueChange={(v) => setFilter("isActive", v === "all" ? "" : v)}>
+        <Select
+          value={filters.isActive || "all"}
+          onValueChange={(v) => setFilter("isActive", v === "all" ? "" : v)}
+        >
           <SelectTrigger className="w-36">
             <SelectValue placeholder="Status">
-              {filters.isActive === "true" ? "Active" : filters.isActive === "false" ? "Inactive" : "All statuses"}
+              {filters.isActive === "true"
+                ? "Active"
+                : filters.isActive === "false"
+                  ? "Inactive"
+                  : "All statuses"}
             </SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -152,12 +182,16 @@ function UsersTable() {
                     <TableRow key={user._id}>
                       <TableCell>
                         {user.name}
-                        {isSelf && <span className="ml-2 text-xs text-muted-foreground">(you)</span>}
+                        {isSelf && (
+                          <span className="ml-2 text-xs text-muted-foreground">(you)</span>
+                        )}
                       </TableCell>
                       <TableCell className="text-muted-foreground">{user.email}</TableCell>
                       <TableCell className="capitalize">{user.role}</TableCell>
                       <TableCell>
-                        <span className={user.isActive ? "text-emerald-500" : "text-muted-foreground"}>
+                        <span
+                          className={user.isActive ? "text-emerald-500" : "text-muted-foreground"}
+                        >
                           {user.isActive ? "Active" : "Inactive"}
                         </span>
                       </TableCell>
@@ -272,7 +306,11 @@ function UsersTable() {
                     <FormItem className="flex flex-row items-center justify-between">
                       <FormLabel>Active</FormLabel>
                       <FormControl>
-                        <Switch checked={field.value} onCheckedChange={field.onChange} disabled={isSelf} />
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                          disabled={isSelf}
+                        />
                       </FormControl>
                     </FormItem>
                   );
@@ -300,7 +338,11 @@ function UsersTable() {
           </DialogHeader>
 
           <Form {...createForm}>
-            <form onSubmit={createForm.handleSubmit(submitCreate)} className="grid gap-4" noValidate>
+            <form
+              onSubmit={createForm.handleSubmit(submitCreate)}
+              className="grid gap-4"
+              noValidate
+            >
               <FormField
                 control={createForm.control}
                 name="name"
@@ -322,7 +364,12 @@ function UsersTable() {
                   <FormItem>
                     <FormLabel>Email</FormLabel>
                     <FormControl>
-                      <Input type="email" autoComplete="email" placeholder="user@company.com" {...field} />
+                      <Input
+                        type="email"
+                        autoComplete="email"
+                        placeholder="user@company.com"
+                        {...field}
+                      />
                     </FormControl>
                     <FormMessage />
                   </FormItem>

@@ -13,9 +13,18 @@ const mockStatuses = [
   "rto_delivered",
   "cancelled",
 ];
-export const pincode = z.strictObject({
-  pincode: z.string().regex(/^[1-9]\d{5}$/, "Invalid pincode"),
-});
+export const pincode = z
+  .strictObject({
+    pincode: z.string().regex(/^[1-9]\d{5}$/, "Invalid pincode"),
+    productId: objectId.optional(),
+    variantId: objectId.optional(),
+    quantity: z.int().positive().optional(),
+  })
+  .refine(
+    ({ productId, variantId, quantity }) =>
+      (quantity === undefined && !variantId) || Boolean(productId && variantId && quantity),
+    "Supply product, variant and quantity together"
+  );
 export const booking = z.strictObject({
   orderId: objectId,
   ...(mockControls && { fault: fault.optional() }),

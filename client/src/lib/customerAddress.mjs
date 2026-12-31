@@ -28,7 +28,7 @@ export function addressDraft(user, address) {
     state: "",
     postalCode: "",
     ...address,
-    country: country === "in" ? "IN" : (country === "india" ? "India" : (address?.country || "India")),
+    country: country === "in" ? "IN" : country === "india" ? "India" : address?.country || "India",
     state: addressState(address?.state, user?.addressStates ?? {}) || address?.state || "",
     phone: mobileDigits(address ? address.phone : user?.phoneNumber),
     type: address?.type || (/^(work|office)$/i.test(address?.label || "") ? "work" : "home"),

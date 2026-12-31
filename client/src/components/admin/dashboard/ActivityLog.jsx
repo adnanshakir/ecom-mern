@@ -6,12 +6,7 @@ import { ActionBadge, RoleBadge } from "@/components/admin/dashboard/ActivityBad
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 const ACTION_ICONS = {
   create: { icon: Plus, color: "bg-emerald-500/10 text-emerald-500 ring-emerald-500/20" },
@@ -40,7 +35,10 @@ export function ActivityLog({ items = [] }) {
       {/* Scrollable list — fills full available card height */}
       <div className="h-full overflow-y-auto pr-1 space-y-1.5 custom-scrollbar">
         {items.map((log) => {
-          const actionConfig = ACTION_ICONS[log.action] || { icon: Activity, color: "bg-blue-500/10 text-blue-500 ring-blue-500/20" };
+          const actionConfig = ACTION_ICONS[log.action] || {
+            icon: Activity,
+            color: "bg-blue-500/10 text-blue-500 ring-blue-500/20",
+          };
           const IconComponent = actionConfig.icon;
 
           return (
@@ -51,7 +49,12 @@ export function ActivityLog({ items = [] }) {
               className="group flex w-full items-start gap-2.5 rounded-lg border border-border/50 bg-muted/20 px-2.5 py-2 text-left text-xs transition-all hover:bg-accent/60 hover:border-border overflow-hidden"
             >
               {/* Action Icon */}
-              <div className={cn("mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md ring-1", actionConfig.color)}>
+              <div
+                className={cn(
+                  "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md ring-1",
+                  actionConfig.color
+                )}
+              >
                 <IconComponent className="size-3" />
               </div>
 
@@ -68,9 +71,7 @@ export function ActivityLog({ items = [] }) {
 
                 <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground mt-0.5 overflow-hidden">
                   <ActionBadge action={log.action} />
-                  <span className="truncate">
-                    by {log.user?.name || "System"}
-                  </span>
+                  <span className="truncate">by {log.user?.name || "System"}</span>
                   <RoleBadge role={log.user?.role} />
                 </div>
               </div>
@@ -103,7 +104,9 @@ export function ActivityLog({ items = [] }) {
                 </div>
                 <div className="flex items-center justify-between border-b pb-2">
                   <span className="text-muted-foreground">Timestamp</span>
-                  <span className="font-medium">{new Date(selected.createdAt).toLocaleString()}</span>
+                  <span className="font-medium">
+                    {new Date(selected.createdAt).toLocaleString()}
+                  </span>
                 </div>
                 {selected.resourceId && (
                   <div className="flex items-center justify-between border-b pb-2">
@@ -114,7 +117,9 @@ export function ActivityLog({ items = [] }) {
                 {selected.description && (
                   <div className="pt-2 bg-muted/30 p-2.5 rounded-md border border-border/40">
                     <p className="text-xs text-muted-foreground mb-1 font-medium">Description</p>
-                    <p className="text-xs text-foreground leading-relaxed">{selected.description}</p>
+                    <p className="text-xs text-foreground leading-relaxed">
+                      {selected.description}
+                    </p>
                   </div>
                 )}
               </div>

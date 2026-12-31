@@ -12,7 +12,7 @@ const schema = new mongoose.Schema(
     reported: mongoose.Schema.Types.Mixed,
     reconciliation: mongoose.Schema.Types.Mixed,
   },
-  { timestamps: true },
+  { timestamps: true }
 );
 schema.index({ mode: 1, provider: 1, date: 1, type: 1, key: 1 }, { unique: true });
 schema.index({ mode: 1, provider: 1, type: 1, key: 1, date: -1 });
@@ -36,7 +36,7 @@ const auditSchema = new mongoose.Schema(
     snapshot: mongoose.Schema.Types.Mixed,
     actor: mongoose.Schema.Types.ObjectId,
   },
-  { timestamps: true },
+  { timestamps: true }
 );
 
 const daySchema = new mongoose.Schema(
@@ -51,7 +51,7 @@ const daySchema = new mongoose.Schema(
     lastSyncedAt: Date,
     mockScenario: String,
   },
-  { timestamps: true },
+  { timestamps: true }
 );
 daySchema.index({ mode: 1, nextSyncAt: 1 });
 

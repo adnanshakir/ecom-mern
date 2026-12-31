@@ -29,6 +29,8 @@ import {
 } from "../../services/orderRefund.js";
 import { priceCart, priceCustomerCart } from "../../services/cartPricing.js";
 import { normalizeShippingAddress } from "../../utils/shippingAddress.js";
+import { assertPaymentMethod, paymentEligibility } from "../../services/catalogPolicies.js";
+import { checkoutEligibility } from "../../services/shippingQuotes.js";
 
 const MAX_RECEIPT_ATTEMPTS = 5;
 const FINALIZED_PAYMENT_STATUSES = ["paid", "refund_pending", "refunded"];
@@ -112,14 +114,35 @@ async function checkPendingExemption(order, profile) {
   }
 }
 
+async function checkRetryEligibility(order, profile) {
+  const products = await Product.find({
+    _id: { $in: order.items.map(({ product }) => product).filter(Boolean) },
+  })
+    .select("name paymentPolicy")
+    .lean();
+  assertPaymentMethod(paymentEligibility(products), "prepaid");
+  if (order.shippingMode && order.shippingAddress?.postalCode) {
+    assertPaymentMethod(
+      paymentEligibility(products, await checkoutEligibility(order.shippingAddress)),
+      "prepaid"
+    );
+  }
+  await checkPendingExemption(order, profile);
+}
+
 export const quoteCheckout = async (req, res, next) => {
   try {
     const address = req.body.addressId && checkoutAddress(req.customerProfile, req.body.addressId);
-    const { items, pricing, delivery, eligibility, deliveryError } = await getCheckoutQuote(
-      req.customerProfile,
-      req.body,
-      address && { address, method: req.body.paymentMethod || "prepaid", includeEligibility: true }
-    );
+    const { items, pricing, delivery, eligibility, eligibilityReasons, deliveryError } =
+      await getCheckoutQuote(
+        req.customerProfile,
+        req.body,
+        address && {
+          address,
+          method: req.body.paymentMethod || "prepaid",
+          includeEligibility: true,
+        }
+      );
     res.json({
       success: true,
       data: {
@@ -127,6 +150,7 @@ export const quoteCheckout = async (req, res, next) => {
         pricing,
         delivery,
         eligibility,
+        eligibilityReasons,
         deliveryError,
         ...(address && { shippingAddress: address }),
       },
@@ -158,6 +182,7 @@ async function fulfillInventory(current, session) {
     movements.push({
       variant: previous._id,
       product: previous.product,
+      sku: item.sku || previous.sku,
       type: "sale",
       quantityChange: -item.quantity,
       previousStock: previous.stock,
@@ -292,7 +317,7 @@ export const createPaymentOrder = async (req, res, next) => {
         if (FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)) {
           throw new ApiError(409, "Payment has already been completed for this checkout");
         }
-        await checkPendingExemption(existing, req.customerProfile);
+        await checkRetryEligibility(existing, req.customerProfile);
         return res.status(200).json({
           success: true,
           data: buildGatewayResponse(existing),
@@ -306,6 +331,7 @@ export const createPaymentOrder = async (req, res, next) => {
       { variantId, quantity },
       { address, method: cod ? "cod" : "prepaid" }
     );
+    assertPaymentMethod({ reasons: quote.eligibilityReasons }, cod ? "cod" : "prepaid");
     if (quoteId && quoteId !== quote.pricing.quoteId) {
       throw new ApiError(
         409,
@@ -323,6 +349,7 @@ export const createPaymentOrder = async (req, res, next) => {
       name: item.variant.product.name,
       sku: item.variant.sku,
       hsnCode: item.variant.hsnCode,
+      gstRate: item.variant.gstRate,
       image: item.variant.images[0]?.url || item.variant.product.images[0]?.url || "",
       variant: item.variant.options?.map(({ name, value }) => `${name}: ${value}`).join(", ") || "",
       quantity: item.quantity,
@@ -413,7 +440,7 @@ export const createPaymentOrder = async (req, res, next) => {
               if (FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)) {
                 throw new ApiError(409, "Payment has already been completed for this checkout");
               }
-              await checkPendingExemption(existing, req.customerProfile);
+              await checkRetryEligibility(existing, req.customerProfile);
               return res.status(200).json({
                 success: true,
                 data: buildGatewayResponse(existing),
@@ -691,7 +718,7 @@ export async function retryPayment(req, res) {
   }
   if (attempts.items.some((p) => p.status !== "failed"))
     throw new ApiError(409, "Payment confirmation pending");
-  await checkPendingExemption(order, req.customerProfile);
+  await checkRetryEligibility(order, req.customerProfile);
   return res.json({ success: true, data: buildGatewayResponse(order) });
 }
 export async function customerOrderDetail(req, res) {

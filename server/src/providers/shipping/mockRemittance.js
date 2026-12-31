@@ -91,7 +91,7 @@ export async function mockRemittanceDetails(date) {
         airway_bill_no: "MOCKUNKNOWN",
         order_no: "UNKNOWN",
         price: "50.00",
-      }),
+      })
     );
   if (rows.length && scenario === "duplicate") rows.push({ ...rows[0] });
   if (rows.length && scenario === "mismatch") rows[0].amountPaise += 100;

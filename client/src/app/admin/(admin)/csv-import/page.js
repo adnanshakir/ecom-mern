@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { downloadCatalogCsv } from "@/services/admin/csvImport";
 import { Loader2, Upload, History, CheckCircle2, RotateCcw } from "lucide-react";
 
 import { useCsvImport } from "@/hooks/admin/useCsvImport";
@@ -57,6 +58,11 @@ function CsvImportFlow() {
 
   const recentImports = useRecentImports();
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
+  const [downloadError, setDownloadError] = useState(null);
+  const download = (kind) => {
+    setDownloadError(null);
+    downloadCatalogCsv(kind).catch(() => setDownloadError("Unable to download the catalog CSV."));
+  };
 
   return (
     <div className="grid gap-6 w-full">
@@ -65,7 +71,8 @@ function CsvImportFlow() {
         <div className="space-y-1">
           <h1 className="text-2xl font-bold tracking-tight text-foreground">CSV Product Import</h1>
           <p className="text-xs sm:text-sm text-muted-foreground">
-            Bulk upload products, variants, pricing, and category hierarchies via CSV.
+            Import new products as drafts. Use the product editor to update existing products or
+            inventory.
           </p>
         </div>
 
@@ -85,6 +92,22 @@ function CsvImportFlow() {
       </div>
 
       {/* Main Unified Upload & Guide Card — Outer wrapper is transparent */}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={() => download("example")}>
+          Download example CSV
+        </Button>
+        <Button variant="outline" onClick={() => download("template")}>
+          Download CSV template
+        </Button>
+        <Button variant="outline" onClick={() => download("catalog")}>
+          Export catalog CSV
+        </Button>
+      </div>
+      {downloadError && (
+        <p role="alert" className="text-sm text-destructive">
+          {downloadError}
+        </p>
+      )}
       <UnifiedCsvImportCard
         file={file}
         setFile={setFile}
@@ -105,8 +128,11 @@ function CsvImportFlow() {
           </CardHeader>
           <CardContent className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm">
             <p className="text-foreground">
-              Imported <span className="font-bold text-emerald-500">{confirmResult.successCount}</span> items,
-              skipped <span className="font-bold text-destructive">{confirmResult.skippedCount}</span> items.
+              Imported{" "}
+              <span className="font-bold text-emerald-500">{confirmResult.successCount}</span>{" "}
+              items, skipped{" "}
+              <span className="font-bold text-destructive">{confirmResult.skippedCount}</span>{" "}
+              items.
             </p>
             <div className="flex items-center gap-2 shrink-0">
               <Button
@@ -134,12 +160,46 @@ function CsvImportFlow() {
             <DialogDescription className="text-xs sm:text-sm">
               {preview &&
                 `${preview.validCount} valid, ${preview.invalidCount} invalid, out of ${preview.totalProducts} products (${preview.totalRows} rows)`}
+              {preview && (
+                <span className="block">
+                  {preview.validRows} valid rows ? {preview.totalRows - preview.validRows} invalid
+                  or skipped rows ? {preview.duplicateRows} duplicate rows ? {preview.warnings}{" "}
+                  shipping warnings
+                </span>
+              )}
             </DialogDescription>
           </DialogHeader>
 
           {preview && (
             <>
               <div className="flex-1 overflow-x-auto overflow-y-auto p-4 sm:p-6 py-4">
+                {(preview.invalidCount > 0 || preview.warnings > 0) && (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      const issues = preview.products.flatMap((p) => [
+                        ...(p.errors ?? []).map((message) => ({ handle: p.handle, message })),
+                        ...(p.variants ?? []).flatMap((v) =>
+                          [...v.errors, ...(v.warnings ?? [])].map((message) => ({
+                            row: v.rowNumber,
+                            sku: v.sku,
+                            message,
+                          }))
+                        ),
+                      ]);
+                      const url = URL.createObjectURL(
+                        new Blob([JSON.stringify(issues, null, 2)], { type: "application/json" })
+                      );
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = "catalog-import-issues.json";
+                      link.click();
+                      setTimeout(() => URL.revokeObjectURL(url), 1000);
+                    }}
+                  >
+                    Download error report
+                  </Button>
+                )}
                 <Table>
                   <TableHeader>
                     <TableRow className="text-xs">
@@ -147,7 +207,7 @@ function CsvImportFlow() {
                       <TableHead>Product</TableHead>
                       <TableHead>Variants</TableHead>
                       <TableHead>Status</TableHead>
-                      <TableHead>Errors</TableHead>
+                      <TableHead>Errors and shipping warnings</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody className="text-xs">
@@ -166,14 +226,34 @@ function CsvImportFlow() {
                           </span>
                         </TableCell>
                         <TableCell className="text-muted-foreground">
-                          {row.errors?.length ? row.errors.join("; ") : "—"}
+                          {row.errors?.map((message, index) => (
+                            <p key={index}>{message}</p>
+                          ))}
+                          {row.variants
+                            ?.filter(
+                              (variant) => variant.errors?.length || variant.warnings?.length
+                            )
+                            .map((variant) => (
+                              <p key={variant.rowNumber ?? variant.rowIndex}>
+                                Row {variant.rowNumber ?? variant.rowIndex + 2} (
+                                {variant.sku || "no SKU"}) ?{" "}
+                                {[
+                                  ...(variant.errors ?? []),
+                                  ...(variant.warnings ?? []).map((code) =>
+                                    code.toLowerCase().replaceAll("_", " ")
+                                  ),
+                                ].join("; ")}
+                              </p>
+                            ))}
                         </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
                 </Table>
 
-                {confirmError && <p className="mt-4 text-sm text-destructive font-medium">{confirmError}</p>}
+                {confirmError && (
+                  <p className="mt-4 text-sm text-destructive font-medium">{confirmError}</p>
+                )}
               </div>
 
               <DialogFooter className="shrink-0 border-t bg-muted/30 mx-0 mb-0 px-6 py-4 rounded-b-xl">
@@ -185,8 +265,12 @@ function CsvImportFlow() {
                   disabled={confirming || preview.validCount === 0}
                   className="gap-2"
                 >
-                  {confirming ? <Loader2 className="size-4 animate-spin" /> : <Upload className="size-4" />}
-                  Confirm import ({preview.validCount} rows)
+                  {confirming ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Upload className="size-4" />
+                  )}
+                  Confirm import ({preview.validCount} products)
                 </Button>
               </DialogFooter>
             </>

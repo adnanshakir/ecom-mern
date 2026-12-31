@@ -35,17 +35,21 @@ export function StatCard({ label, value, icon: Icon, color = "blue", subtitle, a
   const theme = COLOR_THEMES[color] || COLOR_THEMES.blue;
 
   return (
-    <Card className={cn(
-      "group relative overflow-hidden transition-colors duration-200 border-border/80 w-full min-w-0",
-      theme.glow
-    )}>
+    <Card
+      className={cn(
+        "group relative overflow-hidden transition-colors duration-200 border-border/80 w-full min-w-0",
+        theme.glow
+      )}
+    >
       <CardContent className="p-3 sm:p-4 md:p-5 overflow-hidden">
         <div className="flex items-start justify-between gap-2 sm:gap-3">
           <div className="space-y-1 min-w-0 flex-1 overflow-hidden">
-            <p className="text-[11px] sm:text-xs font-semibold tracking-wide uppercase text-muted-foreground truncate">{label}</p>
+            <p className="text-[11px] sm:text-xs font-semibold tracking-wide uppercase text-muted-foreground truncate">
+              {label}
+            </p>
             <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2 min-w-0">
               <span className="text-xl sm:text-2xl md:text-3xl font-extrabold tracking-tight text-foreground truncate">
-                {typeof value === "number" ? value.toLocaleString() : value ?? 0}
+                {typeof value === "number" ? value.toLocaleString() : (value ?? 0)}
               </span>
               {alertCount !== undefined && alertCount > 0 && (
                 <span className="rounded-full bg-rose-500/10 text-rose-500 text-[9px] sm:text-[10px] font-bold px-1.5 py-0.5 border border-rose-500/20 animate-pulse whitespace-nowrap">
@@ -54,11 +58,18 @@ export function StatCard({ label, value, icon: Icon, color = "blue", subtitle, a
               )}
             </div>
             {subtitle && (
-              <p className="text-[10px] sm:text-[11px] text-muted-foreground/80 truncate font-medium">{subtitle}</p>
+              <p className="text-[10px] sm:text-[11px] text-muted-foreground/80 truncate font-medium">
+                {subtitle}
+              </p>
             )}
           </div>
 
-          <div className={cn("flex size-9 sm:size-10 md:size-11 shrink-0 items-center justify-center rounded-lg sm:rounded-xl border shadow-xs", theme.bg)}>
+          <div
+            className={cn(
+              "flex size-9 sm:size-10 md:size-11 shrink-0 items-center justify-center rounded-lg sm:rounded-xl border shadow-xs",
+              theme.bg
+            )}
+          >
             <Icon className="size-4 sm:size-5" />
           </div>
         </div>

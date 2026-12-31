@@ -26,24 +26,14 @@ router.get("/mine/:productId", authenticateCustomer, getMyReview);
  * @desc    Create a review for a product (one per customer per product)
  * @access  Private (authenticateCustomer)
  */
-router.post(
-  "/:productId",
-  authenticateCustomer,
-  validate(createReviewSchema),
-  createReview
-);
+router.post("/:productId", authenticateCustomer, validate(createReviewSchema), createReview);
 
 /**
  * @route   PUT /api/customers/reviews/:reviewId
  * @desc    Update the authenticated customer's own review
  * @access  Private (authenticateCustomer)
  */
-router.put(
-  "/:reviewId",
-  authenticateCustomer,
-  validate(updateReviewSchema),
-  updateReview
-);
+router.put("/:reviewId", authenticateCustomer, validate(updateReviewSchema), updateReview);
 
 /**
  * @route   DELETE /api/customers/reviews/:reviewId

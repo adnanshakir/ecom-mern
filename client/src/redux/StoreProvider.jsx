@@ -11,11 +11,11 @@ import { fetchCart, loadGuestCart, selectDeliveryAddress } from "@/redux/slices/
 import { fetchWishlist, loadGuestWishlist } from "@/redux/slices/wishlistSlice";
 
 export default function StoreProvider({ children }) {
-  const [store] = useState(() => {
+  const [{ store, serverState }] = useState(() => {
     const s = makeStore();
     injectStore(s);
     injectCustomerStore(s);
-    return s;
+    return { store: s, serverState: s.getState() };
   });
 
   useEffect(() => {
@@ -82,5 +82,9 @@ export default function StoreProvider({ children }) {
     };
   }, [store]);
 
-  return <Provider store={store}>{children}</Provider>;
+  return (
+    <Provider store={store} serverState={serverState}>
+      {children}
+    </Provider>
+  );
 }

@@ -1,5 +1,6 @@
-export const storefront = "http://127.0.0.1:3139";
-export const backend = "http://127.0.0.1:5139";
+export const manualAdmin = process.env.FIBIO_MANUAL_ADMIN === "1";
+export const storefront = manualAdmin ? "http://127.0.0.1:3140" : "http://127.0.0.1:3139";
+export const backend = manualAdmin ? "http://127.0.0.1:5140" : "http://127.0.0.1:5139";
 
 export function assertSafeEnvironment(env = process.env) {
   for (const key of [

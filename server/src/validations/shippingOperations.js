@@ -60,7 +60,7 @@ export const receipt = z.strictObject({
         restockable: quantity,
         damaged: quantity,
         missing: quantity,
-      }),
+      })
     )
     .min(1)
     .max(250),

@@ -5,78 +5,138 @@ import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
 import Product from "../../models/admin/product.model.js";
 import ApiError from "../../utils/apiError.js";
+import { escapeRegex } from "../../utils/escapeRegex.js";
 import { notifyRestock } from "../../services/notificationTriggers.js";
+import { inventoryOverview } from "../../services/inventoryOverview.js";
+import { csvCell } from "../../utils/catalogCsv.js";
+import { once } from "node:events";
 
-export const createMovement = async (req, res, next) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
+export const listInventory = async (req, res) => {
+  res.json({ success: true, ...(await inventoryOverview(req.query)) });
+};
 
+export const exportInventory = async (req, res) => {
+  const cursor = await inventoryOverview(req.query, { exportCsv: true });
+  res.attachment("fibio-inventory.csv").type("text/csv");
+  res.write(
+    "Product,Variant,SKU,Available stock,Low-stock threshold,Active,Last inventory update\r\n"
+  );
   try {
-    const { variantId, type, quantity, reason } = req.body;
-
-    const variantDoc = await ProductVariant.findById(variantId).session(session);
-    let totalStockBefore = 0;
-    let productId = null;
-    if (variantDoc) {
-      productId = variantDoc.product;
-      const variantsBefore = await ProductVariant.find({ product: productId }).session(session);
-      totalStockBefore = variantsBefore.reduce((sum, v) => sum + (v.stock || 0), 0);
-    }
-
-    const { variant, movement } = await adjustStock({
-      variantId,
-      type,
-      quantity,
-      reason,
-      userId: req.user.id,
-      session,
-    });
-
-    await session.commitTransaction();
-
-    if (productId) {
-      try {
-        const variantsAfter = await ProductVariant.find({ product: productId });
-        const totalStockAfter = variantsAfter.reduce((sum, v) => sum + (v.stock || 0), 0);
-        if (totalStockBefore <= 0 && totalStockAfter > 0) {
-          const product = await Product.findById(productId);
-          if (product)
-            notifyRestock(product).catch((error) => logger.error("operation.failed", { error }));
+    for await (const row of cursor) {
+      if (res.destroyed) break;
+      const fields = [
+        row.product.name,
+        row.options?.map(({ value }) => value).join(" / "),
+        row.sku,
+        row.stock,
+        row.threshold,
+        row.active,
+        row.lastInventoryUpdate?.toISOString(),
+      ];
+      if (!res.write(fields.map(csvCell).join(",") + "\r\n")) {
+        const controller = new AbortController();
+        const onClose = () => controller.abort();
+        res.once("close", onClose);
+        try {
+          await once(res, "drain", { signal: controller.signal });
+        } catch (error) {
+          if (error.name !== "AbortError") throw error;
+        } finally {
+          res.off("close", onClose);
         }
-      } catch (notifyErr) {
-        logger.error("operation.error", {
-          details: ["Inventory restock notification error:", notifyErr],
-        });
       }
     }
-
-    res.status(201).json({
-      success: true,
-      data: { variant, movement },
-    });
-  } catch (err) {
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
-    return next(err);
+    res.end();
   } finally {
-    session.endSession();
+    await cursor.close();
   }
+};
+
+export const createMovement = async (req, res) => {
+  const { requestId, ...adjustment } = req.body;
+  const userId = req.user.id;
+  const requestDetails = requestId ? JSON.stringify(adjustment) : undefined;
+  const replay = async (session) => {
+    if (!requestId) return null;
+    const movement = await InventoryMovement.findOne({ user: userId, requestId }).session(session);
+    if (!movement) return null;
+    if (movement.requestDetails !== requestDetails) {
+      throw new ApiError(
+        409,
+        "This adjustment reference was already used for different details",
+        "ADJUSTMENT_CONFLICT"
+      );
+    }
+    return {
+      movement,
+      variant: await ProductVariant.findById(movement.variant).session(session),
+      replayed: true,
+    };
+  };
+  let result;
+  try {
+    result = await mongoose.connection.transaction(async (session) => {
+      const prior = await replay(session);
+      if (prior) return prior;
+      const result = await adjustStock({
+        ...adjustment,
+        userId,
+        requestId,
+        requestDetails,
+        session,
+      });
+      const { variant, movement } = result;
+      const productRestocked =
+        movement.previousStock === 0 &&
+        movement.newStock > 0 &&
+        !(await ProductVariant.exists({
+          product: variant.product,
+          _id: { $ne: variant._id },
+          stock: { $gt: 0 },
+        }).session(session));
+      return { ...result, productRestocked };
+    });
+  } catch (error) {
+    if (error.code !== 11000 || !requestId) throw error;
+    result = await replay(null);
+    if (!result) throw error;
+  }
+  const { variant, movement, replayed, productRestocked } = result;
+  if (productRestocked) {
+    Product.findById(variant.product)
+      .then((product) => product && notifyRestock(product))
+      .catch((error) => logger.error("operation.failed", { error }));
+  }
+  if (!replayed) logger.info("inventory.adjusted");
+  res.status(replayed ? 200 : 201).json({ success: true, data: { variant, movement } });
 };
 
 export const getMovementsByVariant = async (req, res, next) => {
   try {
     const { page = 1, limit = 20 } = req.query;
-    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-    const skip = (Number(page) - 1) * safeLimit;
+    const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 20, 1), 100);
+    const safePage = Math.min(100000, Math.max(1, Number.parseInt(page, 10) || 1));
+    const skip = (safePage - 1) * safeLimit;
 
+    const filter = { variant: req.params.variantId };
+    if (typeof req.query.type === "string" && req.query.type) filter.type = req.query.type;
+    if (typeof req.query.search === "string" && req.query.search.trim()) {
+      const expression = new RegExp(escapeRegex(req.query.search.trim().slice(0, 100)), "i");
+      filter.$or = [
+        { reason: expression },
+        { reference: expression },
+        { historicalOrderId: expression },
+        { sku: expression },
+      ];
+    }
     const [movements, total] = await Promise.all([
-      InventoryMovement.find({ variant: req.params.variantId })
+      InventoryMovement.find(filter)
+        .select("-requestDetails -requestId")
         .populate("user", "name role")
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(safeLimit),
-      InventoryMovement.countDocuments({ variant: req.params.variantId }),
+      InventoryMovement.countDocuments(filter),
     ]);
 
     res.status(200).json({
@@ -84,7 +144,7 @@ export const getMovementsByVariant = async (req, res, next) => {
       data: movements,
       pagination: {
         total,
-        page: Number(page),
+        page: safePage,
         pages: Math.ceil(total / safeLimit),
       },
     });

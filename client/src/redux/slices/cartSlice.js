@@ -29,6 +29,7 @@ const MAX_CART_ITEMS = 100;
 const initialState = {
   items: [],
   pricing: null,
+  eligibilityReasons: {},
   delivery: null,
   deliveryAddressId: "",
   paymentMethod: "prepaid",
@@ -185,6 +186,7 @@ const customerRequests = [
 const setCart = (state, payload) => {
   state.items = payload.items;
   state.pricing = payload.pricing;
+  state.eligibilityReasons = payload.eligibilityReasons ?? {};
   state.status = "succeeded";
   state.error = null;
 };
@@ -237,6 +239,7 @@ const cartSlice = createSlice({
         const previous = new Map(state.items.map((item) => [item.variantId, item]));
         state.items = stored.map((item) => ({ ...previous.get(item.variantId), ...item }));
         state.pricing = null;
+        state.eligibilityReasons = {};
       })
       .addCase(quoteGuestCart.fulfilled, (state, action) => {
         if (state.guestRequest !== action.meta.requestId) return;

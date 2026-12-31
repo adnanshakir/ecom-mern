@@ -1,5 +1,8 @@
 "use client";
 
+import { useState } from "react";
+import Link from "next/link";
+import { ImageThumbnail } from "@/components/admin/ImageThumbnail";
 import { useSelector } from "react-redux";
 import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 
@@ -9,7 +12,14 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
@@ -18,11 +28,24 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
+import {
+  Form,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormControl,
+  FormMessage,
+} from "@/components/ui/form";
 
 const CAN_WRITE_ROLES = ["super_admin", "admin"];
 
 export default function BrandsPage() {
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [desc, setDesc] = useState(false);
+  const matches = (item) =>
+    (item.name + " " + item.slug).toLowerCase().includes(search.toLowerCase()) &&
+    (!status || item.isActive === (status === "active"));
   const role = useSelector((state) => state.auth.user?.role);
   const canWrite = CAN_WRITE_ROLES.includes(role);
 
@@ -36,6 +59,7 @@ export default function BrandsPage() {
     formError,
     submitting,
     form,
+    toggleStatus,
     openCreateDialog,
     openEditDialog,
     submit: onSubmit,
@@ -43,7 +67,7 @@ export default function BrandsPage() {
     confirmState,
     handleConfirm,
     handleCancel,
-  } = useBrands();
+  } = useBrands(true);
 
   return (
     <div className="grid gap-4">
@@ -57,6 +81,29 @@ export default function BrandsPage() {
         )}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          type="search"
+          aria-label="Search brands"
+          className="sm:w-64"
+          placeholder="Search brands"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select
+          className="rounded border bg-background p-2"
+          aria-label="Filter by status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+        >
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+        <Button variant="outline" onClick={() => setDesc(!desc)}>
+          {desc ? "Name Z?A" : "Name A?Z"}
+        </Button>
+      </div>
       {loading && (
         <div className="flex items-center gap-2 text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
@@ -71,39 +118,92 @@ export default function BrandsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Name</TableHead>
+                <TableHead>Brand</TableHead>
+                <TableHead>Slug</TableHead>
+                {["Products", "Active", "Draft", "Low stock", "Out of stock"].map((h) => (
+                  <TableHead key={h}>{h}</TableHead>
+                ))}
                 <TableHead>Status</TableHead>
                 {canWrite && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {brands.length === 0 && (
+              {!brands.some(matches) && (
                 <TableRow>
                   <TableCell colSpan={canWrite ? 3 : 2} className="text-muted-foreground">
-                    No brands yet.
+                    No matching brands.
                   </TableCell>
                 </TableRow>
               )}
-              {brands.map((brand) => (
-                <TableRow key={brand._id}>
-                  <TableCell>{brand.name}</TableCell>
-                  <TableCell>
-                    <span className={brand.isActive ? "text-emerald-500" : "text-muted-foreground"}>
-                      {brand.isActive ? "Active" : "Inactive"}
-                    </span>
-                  </TableCell>
-                  {canWrite && (
-                    <TableCell className="text-right">
-                      <Button variant="ghost" size="icon" onClick={() => openEditDialog(brand)}>
-                        <Pencil className="size-4" />
-                      </Button>
-                      <Button variant="ghost" size="icon" onClick={() => remove(brand)}>
-                        <Trash2 className="size-4" />
-                      </Button>
+              {brands
+                .filter(matches)
+                .sort((a, b) => (desc ? -1 : 1) * a.name.localeCompare(b.name))
+                .map((brand) => (
+                  <TableRow key={brand._id}>
+                    <TableCell>
+                      <span className="flex items-center gap-2">
+                        <ImageThumbnail src={brand.logo} name={brand.name} />
+                        {brand.name}
+                      </span>
                     </TableCell>
-                  )}
-                </TableRow>
-              ))}
+                    <TableCell>{brand.slug}</TableCell>
+                    {[
+                      ["total", ""],
+                      ["active", "&status=active"],
+                      ["draft", "&status=draft"],
+                      ["low", "&stock=low"],
+                      ["out", "&stock=out"],
+                    ].map(([k, query]) => (
+                      <TableCell key={k}>
+                        <Link
+                          className="underline"
+                          href={"/admin/products?brand=" + brand._id + query}
+                        >
+                          {brand.counts?.[k] ?? 0}
+                        </Link>
+                      </TableCell>
+                    ))}
+                    <TableCell>
+                      {canWrite ? (
+                        <button
+                          className="rounded underline decoration-dotted underline-offset-4"
+                          title={"Change " + brand.name + " status"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleStatus(brand);
+                          }}
+                        >
+                          {brand.isActive ? "Active" : "Inactive"}
+                        </button>
+                      ) : (
+                        <span>{brand.isActive ? "Active" : "Inactive"}</span>
+                      )}
+                    </TableCell>
+                    {canWrite && (
+                      <TableCell className="text-right">
+                        <Link href={"/admin/products/new?brand=" + brand._id}>Add product</Link>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Edit brand"
+                          aria-label="Edit brand"
+                          onClick={() => openEditDialog(brand)}
+                        >
+                          <Pencil className="size-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Delete brand"
+                          aria-label="Delete brand"
+                          onClick={() => remove(brand)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                ))}
             </TableBody>
           </Table>
         </div>
@@ -115,7 +215,9 @@ export default function BrandsPage() {
           <DialogHeader>
             <DialogTitle>{editingBrand ? "Edit brand" : "New brand"}</DialogTitle>
             <DialogDescription>
-              {editingBrand ? "Update this brand's details." : "Add a new brand for products to reference."}
+              {editingBrand
+                ? "Update this brand's details."
+                : "Add a new brand for products to reference."}
             </DialogDescription>
           </DialogHeader>
 

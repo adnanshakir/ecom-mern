@@ -34,7 +34,8 @@ export function TemplatesTab({ notif }) {
         <div>
           <CardTitle className="text-lg">Notification Templates</CardTitle>
           <p className="text-xs text-muted-foreground">
-            Templates with placeholders like <code>{"{{discount}}"}</code> or <code>{"{{event}}"}</code>.
+            Templates with placeholders like <code>{"{{discount}}"}</code> or{" "}
+            <code>{"{{event}}"}</code>.
           </p>
         </div>
         <Button onClick={openCreateTemplateDialog} className="gap-2">
@@ -112,9 +113,7 @@ export function TemplatesTab({ notif }) {
                           </Badge>
                         )}
                       </TableCell>
-                      <TableCell className="max-w-xs truncate text-xs">
-                        {tpl.titleTpl}
-                      </TableCell>
+                      <TableCell className="max-w-xs truncate text-xs">{tpl.titleTpl}</TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-2">
                           {tpl.auto && (
@@ -161,4 +160,3 @@ export function TemplatesTab({ notif }) {
     </Card>
   );
 }
-

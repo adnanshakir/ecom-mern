@@ -128,10 +128,13 @@ function Checkout() {
   const addressVersion = addressFingerprint(selectedAddress);
   const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${addressVersion}:${paymentMethod}:${quoteAttempt}`;
   const quote = quoteResult?.key === quoteKey ? quoteResult.data : null;
-  const quoteError = quoteResult?.key === quoteKey ? (quoteResult.error ?? quote?.deliveryError) : null;
+  const quoteError =
+    quoteResult?.key === quoteKey ? (quoteResult.error ?? quote?.deliveryError) : null;
   const eligibility = quote?.eligibility;
   const canPlaceOrder = Boolean(
-    quote?.delivery?.options?.length && quote.pricing.canCheckout && eligibility?.[paymentMethod] !== false
+    quote?.delivery?.options?.length &&
+    quote.pricing.canCheckout &&
+    eligibility?.[paymentMethod] !== false
   );
   // Older servers can return a priced delivery without explicit method eligibility.
   const canTryMethod = (method) =>
@@ -371,7 +374,9 @@ function Checkout() {
         name: "Fibio Wholesale",
         description: `${checkoutCount} item${checkoutCount === 1 ? "" : "s"}`,
         order_id: order.razorpayOrderId,
-        prefill: { name: quote.shippingAddress?.fullName || selectedAddress?.fullName || user?.name || "" },
+        prefill: {
+          name: quote.shippingAddress?.fullName || selectedAddress?.fullName || user?.name || "",
+        },
         theme: { color: "#033936" },
         handler: async (payment) => {
           reconcilingRef.current = true;
@@ -565,21 +570,41 @@ function Checkout() {
                 Checking delivery…
               </p>
             )}
-            {eligibility && !eligibility.prepaid && !eligibility.cod && (
-              <p role="status" className="text-sm">
-                Delivery is unavailable for this pincode. Please select another address.
-              </p>
-            )}
-            {eligibility && (eligibility.prepaid || eligibility.cod) && !eligibility.cod && (
-              <p className="text-sm text-muted-foreground">
-                Cash on Delivery is unavailable for this pincode.
-              </p>
-            )}
-            {eligibility && !eligibility.prepaid && eligibility.cod && (
-              <p className="text-sm text-muted-foreground">
-                Online payment is unavailable for this pincode.
-              </p>
-            )}
+            {Object.entries(quote?.eligibilityReasons ?? {})
+              .filter(([, reason]) => reason.code !== "DELIVERY_UNAVAILABLE")
+              .map(([method, reason]) => (
+                <p key={method} role="status" className="text-sm text-muted-foreground">
+                  {reason.message}
+                </p>
+              ))}
+            {selectedAddressId &&
+              eligibility &&
+              !eligibility.prepaid &&
+              !eligibility.cod &&
+              (!Object.keys(quote?.eligibilityReasons ?? {}).length ||
+                Object.values(quote.eligibilityReasons).some(
+                  (reason) => reason.code === "DELIVERY_UNAVAILABLE"
+                )) && (
+                <p role="status" className="text-sm">
+                  Delivery is unavailable for this pincode. Please select another address.
+                </p>
+              )}
+            {eligibility?.prepaid &&
+              !eligibility.cod &&
+              !quote?.eligibilityReasons?.cod?.products && (
+                <p className="text-sm text-muted-foreground">
+                  Cash on Delivery is unavailable for this pincode.
+                </p>
+              )}
+            {eligibility &&
+              !eligibility.prepaid &&
+              eligibility.cod &&
+              (!quote?.eligibilityReasons?.prepaid ||
+                quote.eligibilityReasons.prepaid.code === "DELIVERY_UNAVAILABLE") && (
+                <p className="text-sm text-muted-foreground">
+                  Online payment is unavailable for this pincode.
+                </p>
+              )}
             {quote?.delivery && (
               <p className="text-sm">
                 Delivery available

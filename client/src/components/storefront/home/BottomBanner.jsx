@@ -13,11 +13,14 @@ export function BottomBanner() {
 
   const rawImageUrl = bottom.image?.url || "/bottom-banner.webp";
   const imageUrl =
-    typeof rawImageUrl === "string" && (rawImageUrl.startsWith("/") || !rawImageUrl.startsWith("http"))
+    typeof rawImageUrl === "string" &&
+    (rawImageUrl.startsWith("/") || !rawImageUrl.startsWith("http"))
       ? rawImageUrl.replace(/\.(png|webp)$/i, ".webp")
       : rawImageUrl;
   const title = bottom.title || "Buying in Bulk?";
-  const subtitle = bottom.subtitle || "Get special tier discounts, customized tax invoices, and personalized quotations for large wholesale orders.";
+  const subtitle =
+    bottom.subtitle ||
+    "Get special tier discounts, customized tax invoices, and personalized quotations for large wholesale orders.";
   const href = bottom.href || "/contact-us";
   const ctaText = bottom.ctaText || "Request a Quote";
 
@@ -41,13 +44,9 @@ export function BottomBanner() {
           <ClipboardList className="size-6" />
         </div>
 
-        <h2 className="text-2xl font-black tracking-tight text-white sm:text-4xl">
-          {title}
-        </h2>
+        <h2 className="text-2xl font-black tracking-tight text-white sm:text-4xl">{title}</h2>
 
-        <p className="mt-2 text-sm font-normal text-slate-200 sm:text-base">
-          {subtitle}
-        </p>
+        <p className="mt-2 text-sm font-normal text-slate-200 sm:text-base">{subtitle}</p>
 
         <div className="mt-6">
           <Button

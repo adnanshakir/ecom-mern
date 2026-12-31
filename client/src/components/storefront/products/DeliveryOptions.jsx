@@ -5,42 +5,51 @@ import api from "@/services/storefront/customerAxios";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 const cache = new Map();
-export function DeliveryOptions() {
+export function DeliveryOptions({ productId, variantId, quantity, disabled }) {
   const saved = useSelector((s) => s.customerAuth.user?.addresses);
   const [manual, setManual] = useState(null),
     [result, setResult] = useState(null);
   const pin = manual ?? (saved?.find((a) => a.isDefault) || saved?.[0])?.postalCode ?? "";
   const active = useRef();
-  useEffect(() => () => active.current?.abort(), []);
+  const key = disabled ? null : JSON.stringify([productId, variantId, quantity, pin]);
+  useEffect(() => () => active.current?.abort(), [key]);
+  if (result && result.key !== key) setResult(null);
   async function check(e) {
     e.preventDefault();
+    if (!key) return;
     active.current?.abort();
-    const cached = cache.get(pin);
+    const cached = cache.get(key);
     if (cached?.until > Date.now()) {
-      setResult({ pin, data: cached.data });
+      setResult({ key, data: cached.data });
       return;
     }
     const controller = new AbortController();
     active.current = controller;
-    setResult({ pin, loading: true });
+    setResult({ key, loading: true });
     try {
       const response = await api.post(
         "/shipping/serviceability",
-        { pincode: pin },
+        { pincode: pin, productId, variantId, quantity },
         { signal: controller.signal }
       );
       const data = response.data.data;
       if (!controller.signal.aborted) {
         if (cache.size >= 100) cache.delete(cache.keys().next().value);
-        cache.set(pin, { data, until: Date.now() + 300000 });
-        setResult({ pin, data });
+        cache.set(key, { data, until: Date.now() + 300000 });
+        setResult({ key, data });
       }
-    } catch {
+    } catch (error) {
       if (!controller.signal.aborted)
-        setResult({ pin, error: "Unable to check delivery. Try again." });
+        setResult({
+          key,
+          error:
+            error.response?.status === 422
+              ? "The selected quantity is unavailable."
+              : "Unable to check delivery. Try again.",
+        });
     }
   }
-  const shown = result?.pin === pin ? result : null;
+  const shown = result?.key === key ? result : null;
   return (
     <form onSubmit={check} className="grid gap-2 py-3">
       <label htmlFor="delivery-pin" className="text-sm font-medium">
@@ -57,7 +66,7 @@ export function DeliveryOptions() {
           value={pin}
           onChange={(e) => setManual(e.target.value)}
         />
-        <Button type="submit" variant="outline" disabled={shown?.loading}>
+        <Button type="submit" variant="outline" disabled={disabled || shown?.loading}>
           {shown?.loading ? "Checking…" : "Check"}
         </Button>
       </div>

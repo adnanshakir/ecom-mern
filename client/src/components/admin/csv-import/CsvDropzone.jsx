@@ -1,23 +1,11 @@
 "use client";
 
 import { useState, useRef } from "react";
-import {
-  UploadCloud,
-  FileCheck2,
-  Loader2,
-  X,
-  AlertCircle,
-} from "lucide-react";
+import { UploadCloud, FileCheck2, Loader2, X, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export function CsvDropzone({
-  file,
-  setFile,
-  previewing,
-  previewError,
-  reset,
-}) {
+export function CsvDropzone({ file, setFile, previewing, previewError, reset }) {
   const [isDragOver, setIsDragOver] = useState(false);
   const fileInputRef = useRef(null);
 
@@ -77,8 +65,8 @@ export function CsvDropzone({
           isDragOver
             ? "border-primary bg-primary/10 scale-[1.002]"
             : file
-            ? "border-emerald-500/40 bg-emerald-500/5 dark:bg-emerald-950/20"
-            : "border-border/80 bg-card hover:bg-accent/40 hover:border-primary/50 cursor-pointer"
+              ? "border-emerald-500/40 bg-emerald-500/5 dark:bg-emerald-950/20"
+              : "border-border/80 bg-card hover:bg-accent/40 hover:border-primary/50 cursor-pointer"
         )}
       >
         {previewing ? (
@@ -88,7 +76,9 @@ export function CsvDropzone({
             </div>
             <div className="space-y-1">
               <p className="text-sm font-semibold text-foreground">Parsing and validating CSV...</p>
-              <p className="text-xs text-muted-foreground">Reading headers, row count, and product variants.</p>
+              <p className="text-xs text-muted-foreground">
+                Reading headers, row count, and product variants.
+              </p>
             </div>
           </div>
         ) : file ? (
@@ -120,7 +110,8 @@ export function CsvDropzone({
 
             <div className="space-y-1">
               <p className="text-sm font-semibold text-foreground">
-                Drag & drop your CSV file here, or <span className="text-primary underline underline-offset-2">click to browse</span>
+                Drag & drop your CSV file here, or{" "}
+                <span className="text-primary underline underline-offset-2">click to browse</span>
               </p>
               <p className="text-xs text-muted-foreground">
                 Supports standard CSV files with headers (Max 10MB)

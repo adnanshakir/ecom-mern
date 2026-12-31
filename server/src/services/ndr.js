@@ -204,7 +204,7 @@ export async function requestNdrAction(orderId, kind, { attemptId, ...input }, a
           },
           $inc: { __v: 1 },
         },
-        { session },
+        { session }
       );
     }
     return current;
@@ -219,7 +219,7 @@ export async function requestNdrAction(orderId, kind, { attemptId, ...input }, a
 export async function reconcileNdrAction(
   orderId,
   { attemptId, claimId, requestedAt, outcome, note },
-  admin,
+  admin
 ) {
   const result = await mongoose.connection.transaction(async (session) => {
     const { shipment, ndr } = await activeAttempt(orderId, attemptId, session);
@@ -232,7 +232,7 @@ export async function reconcileNdrAction(
       Date.now() - action.requestedAt.getTime() < settlingMs
     )
       throw conflict(
-        "No settled carrier request matches this action. Refresh and verify with the carrier.",
+        "No settled carrier request matches this action. Refresh and verify with the carrier."
       );
     const accepted = outcome === "accepted";
     ndr.set({
@@ -280,7 +280,7 @@ export async function receiveReturn(orderId, { items, notes }, admin) {
       )
         throw new ApiError(
           400,
-          "Received and missing units must match the shipment quantity for every item",
+          "Received and missing units must match the shipment quantity for every item"
         );
       return { ...item, variantId: original.variantId, name: original.name };
     });

@@ -20,7 +20,7 @@ export const metadata = pageMetadata({ path: "/" });
 export default async function Home() {
   await connection();
   const [banners, categories, products] = await Promise.all([
-    fetchCatalog("/banners", 300)
+    fetchCatalog("/banners")
       .then((result) => result.data)
       .catch(() => null),
     getCategories().catch(() => null),

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 
 /**
  *
@@ -18,6 +18,7 @@ import { useState, useCallback } from "react";
  *   // Render <ConfirmDialog {...confirmState} onConfirm={handleConfirm} onCancel={handleCancel} />
  */
 export function useConfirm() {
+  const executing = useRef(false);
   const [confirmState, setConfirmState] = useState({
     open: false,
     title: "",
@@ -46,11 +47,13 @@ export function useConfirm() {
   );
 
   const handleCancel = useCallback(() => {
+    if (executing.current) return;
     setConfirmState((prev) => ({ ...prev, open: false, error: null }));
   }, []);
 
   const handleConfirm = useCallback(async () => {
-    if (!confirmState.onConfirm) return;
+    if (executing.current || !confirmState.onConfirm) return;
+    executing.current = true;
 
     setConfirmState((prev) => ({ ...prev, loading: true, error: null }));
 
@@ -63,8 +66,10 @@ export function useConfirm() {
         err?.message ||
         (typeof err === "string" ? err : "Something went wrong");
       setConfirmState((prev) => ({ ...prev, loading: false, error: message }));
+    } finally {
+      executing.current = false;
     }
-  }, [confirmState.onConfirm]);
+  }, [confirmState]);
 
   return { confirmState, requestConfirm, handleConfirm, handleCancel };
 }

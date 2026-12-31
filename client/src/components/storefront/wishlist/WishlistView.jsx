@@ -6,7 +6,11 @@ import { useSelector, useDispatch } from "react-redux";
 import Link from "next/link";
 import { Loader2, Heart, Trash2 } from "lucide-react";
 
-import { removeFromWishlist, removeGuestWishlist, selectWishlistPending } from "@/redux/slices/wishlistSlice";
+import {
+  removeFromWishlist,
+  removeGuestWishlist,
+  selectWishlistPending,
+} from "@/redux/slices/wishlistSlice";
 import { getDisplayPrice, isInStock } from "@/lib/productPrice";
 import { formatPrice } from "@/lib/formatCurrency";
 import { Button } from "@/components/ui/button";
@@ -101,7 +105,8 @@ export function WishlistView() {
             );
             const isRemovePending = pendingWishlist.includes(product._id?.toString());
             const inStockVariant = product.variants?.find((v) => v.stock > 0);
-            const isCartPending = inStockVariant && isCartPendingCheck(inStockVariant._id?.toString());
+            const isCartPending =
+              inStockVariant && isCartPendingCheck(inStockVariant._id?.toString());
 
             return (
               <div
@@ -133,7 +138,10 @@ export function WishlistView() {
                 </Link>
 
                 <div className="flex flex-1 flex-col gap-2 p-3">
-                  <Link href={`/product/${product.slug}`} className="line-clamp-1 text-sm font-medium hover:underline">
+                  <Link
+                    href={`/product/${product.slug}`}
+                    className="line-clamp-1 text-sm font-medium hover:underline"
+                  >
                     {product.name}
                   </Link>
                   <div className="flex items-baseline gap-1.5">
@@ -147,9 +155,7 @@ export function WishlistView() {
                         </span>
                       </>
                     ) : (
-                      <span className="text-sm font-bold">
-                        {formatPrice(price)}
-                      </span>
+                      <span className="text-sm font-bold">{formatPrice(price)}</span>
                     )}
                   </div>
 
@@ -160,11 +166,7 @@ export function WishlistView() {
                       disabled={!inStock || isCartPending}
                       onClick={() => handleAddToCart(product)}
                     >
-                      {isCartPending ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        "Add to cart"
-                      )}
+                      {isCartPending ? <Loader2 className="size-3 animate-spin" /> : "Add to cart"}
                     </Button>
 
                     <Button

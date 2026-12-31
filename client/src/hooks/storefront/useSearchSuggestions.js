@@ -4,40 +4,29 @@ import { useState, useEffect } from "react";
 import { getSearchSuggestions } from "@/services/storefront/publicCatalog";
 import { useDebouncedValue } from "@/hooks/shared/useDebouncedValue";
 
+const empty = { products: [], categories: [] };
+
 export function useSearchSuggestions(searchTerm) {
-  const debouncedQuery = useDebouncedValue(searchTerm?.trim() || "", 300);
-  const [suggestions, setSuggestions] = useState({ products: [], categories: [] });
-  const [loading, setLoading] = useState(false);
+  const query = useDebouncedValue(searchTerm?.trim() || "", 300);
+  const [result, setResult] = useState(null);
+  const canSearch = query.length >= 2;
+  const current = canSearch && result?.query === query ? result : null;
 
   useEffect(() => {
-    if (!debouncedQuery || debouncedQuery.length < 2) {
-      setSuggestions({ products: [], categories: [] });
-      setLoading(false);
-      return;
-    }
-
-    let isMounted = true;
-    setLoading(true);
-
-    getSearchSuggestions(debouncedQuery)
-      .then(({ data }) => {
-        if (isMounted) {
-          setSuggestions(data.data || { products: [], categories: [] });
-        }
-      })
-      .catch(() => {
-        if (isMounted) {
-          setSuggestions({ products: [], categories: [] });
-        }
-      })
-      .finally(() => {
-        if (isMounted) setLoading(false);
-      });
-
+    if (!canSearch) return;
+    let active = true;
+    getSearchSuggestions(query).then(
+      ({ data }) => {
+        if (active) setResult({ query, suggestions: data.data || empty });
+      },
+      () => {
+        if (active) setResult({ query, suggestions: empty });
+      }
+    );
     return () => {
-      isMounted = false;
+      active = false;
     };
-  }, [debouncedQuery]);
+  }, [query, canSearch]);
 
-  return { suggestions, loading, query: debouncedQuery };
+  return { suggestions: current?.suggestions ?? empty, loading: canSearch && !current, query };
 }

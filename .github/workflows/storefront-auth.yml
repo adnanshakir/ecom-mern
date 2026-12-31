@@ -1,14 +1,15 @@
 name: Storefront auth
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   push:
-    branches: [main]
+    branches: [main, dev]
     paths:
       - "client/**"
       - "server/**"
       - "e2e/**"
       - "package.json"
+      - "prettier.config.mjs"
       - ".github/workflows/storefront-auth.yml"
   workflow_dispatch:
     inputs:
@@ -30,19 +31,29 @@ jobs:
         with:
           node-version: 24
       - uses: pnpm/action-setup@v4
+      - run: pnpm install --frozen-lockfile
+        env:
+          HUSKY: "0"
       - run: pnpm --dir server install --frozen-lockfile
       - run: pnpm --dir client install --frozen-lockfile
       - run: pnpm --dir e2e install --frozen-lockfile
       - run: pnpm --dir e2e exec playwright install --with-deps chromium
         id: install-browser
-      - if: github.event_name != 'push'
-        run: pnpm --dir server run test --runTestsByPath src/tests/environment.test.js
-      - if: github.event_name != 'push'
-        run: pnpm test:auth
-      - if: always() && !cancelled() && steps.install-browser.outcome == 'success' && github.event_name == 'workflow_dispatch' && inputs.full_shipping
+      - run: pnpm --dir server test
+      - run: pnpm --dir client test
+      - run: pnpm lint
+      - run: pnpm format:check
+      - run: pnpm test:auth
+      - if: always() && !cancelled() && steps.install-browser.outcome == 'success' && (github.event_name != 'workflow_dispatch' || inputs.full_shipping)
         run: pnpm test:shipping:e2e
-      - if: always() && !cancelled() && steps.install-browser.outcome == 'success' && (github.event_name != 'workflow_dispatch' || !inputs.full_shipping)
+      - if: always() && !cancelled() && steps.install-browser.outcome == 'success' && github.event_name == 'workflow_dispatch' && !inputs.full_shipping
         run: pnpm test:shipping:smoke
+      - run: pnpm --dir client build
+        env:
+          APP_ENV: testing
+          NEXT_PUBLIC_API_URL: /api
+          NEXT_PUBLIC_SITE_URL: https://storefront.example
+          SERVER_API_URL: https://backend.example
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

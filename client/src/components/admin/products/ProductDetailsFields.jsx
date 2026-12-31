@@ -3,7 +3,13 @@ import { ChevronDown, Plus, Minus } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
 import { FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
 import { createCategory } from "@/services/admin/categories";
 import { createBrand } from "@/services/admin/brands";
@@ -11,7 +17,13 @@ import { QuickCreateEntityDialog } from "@/components/admin/products/QuickCreate
 import { ImageUploader } from "@/components/admin/products/ImageUploader";
 import { OptionTypesEditor } from "@/components/admin/products/OptionTypesEditor";
 
-export function ProductDetailsFields({ form, categories, brands, refetchCategories, refetchBrands }) {
+export function ProductDetailsFields({
+  form,
+  categories,
+  brands,
+  refetchCategories,
+  refetchBrands,
+}) {
   const [detailsBucketOpen, setDetailsBucketOpen] = useState(false);
 
   const descriptionValue = form.watch("description") || "";
@@ -40,14 +52,16 @@ export function ProductDetailsFields({ form, categories, brands, refetchCategori
         render={({ field }) => (
           <FormItem>
             <div className="flex items-center justify-between">
-              <FormLabel>Description <span className="text-destructive">*</span></FormLabel>
+              <FormLabel>
+                Description <span className="text-destructive">*</span>
+              </FormLabel>
               <span
                 className={`text-xs ${
                   isOverWordLimit
                     ? "text-destructive font-bold"
                     : wordCount > 400
-                    ? "text-amber-500 font-medium"
-                    : "text-muted-foreground"
+                      ? "text-amber-500 font-medium"
+                      : "text-muted-foreground"
                 }`}
               >
                 {wordCount} / 500 words
@@ -113,7 +127,9 @@ export function ProductDetailsFields({ form, categories, brands, refetchCategori
               name="productDimensions"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel className="text-xs font-semibold">Product Dimensions (Optional)</FormLabel>
+                  <FormLabel className="text-xs font-semibold">
+                    Product Dimensions (Optional)
+                  </FormLabel>
                   <FormControl>
                     <Textarea
                       rows={2}
@@ -273,12 +289,18 @@ export function ProductDetailsFields({ form, categories, brands, refetchCategori
               <FormItem>
                 <div className="flex items-center justify-between">
                   <FormLabel className="text-xs">Meta Title</FormLabel>
-                  <span className={`text-[10px] ${length > 60 ? "text-amber-500 font-medium" : "text-muted-foreground"}`}>
+                  <span
+                    className={`text-[10px] ${length > 60 ? "text-amber-500 font-medium" : "text-muted-foreground"}`}
+                  >
                     {length}/60 chars
                   </span>
                 </div>
                 <FormControl>
-                  <Input placeholder="Custom title tag for search engines..." {...field} value={field.value || ""} />
+                  <Input
+                    placeholder="Custom title tag for search engines..."
+                    {...field}
+                    value={field.value || ""}
+                  />
                 </FormControl>
               </FormItem>
             );
@@ -294,7 +316,9 @@ export function ProductDetailsFields({ form, categories, brands, refetchCategori
               <FormItem>
                 <div className="flex items-center justify-between">
                   <FormLabel className="text-xs">Meta Description</FormLabel>
-                  <span className={`text-[10px] ${length > 160 ? "text-amber-500 font-medium" : "text-muted-foreground"}`}>
+                  <span
+                    className={`text-[10px] ${length > 160 ? "text-amber-500 font-medium" : "text-muted-foreground"}`}
+                  >
                     {length}/160 chars
                   </span>
                 </div>

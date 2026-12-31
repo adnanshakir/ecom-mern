@@ -38,6 +38,6 @@ export const review = async (req, res) =>
       req.body.id,
       req.body.evidenceVersion,
       req.body.note,
-      req.user.id,
-    ),
+      req.user.id
+    )
   );

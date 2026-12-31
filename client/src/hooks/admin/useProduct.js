@@ -1,25 +1,37 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { getProduct } from "@/services/admin/products";
 
 export function useProduct(productId) {
-  const [product, setProduct] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  const fetchProduct = useCallback(() => {
-    if (!productId) return;
-    setLoading(true);
-    getProduct(productId)
-      .then(({ data }) => setProduct(data.data))
-      .catch((err) => setError(err.response?.data?.message || "Failed to load product"))
-      .finally(() => setLoading(false));
-  }, [productId]);
+  const [result, setResult] = useState(null);
+  const [revision, setRevision] = useState(0);
+  const current = result?.id === productId && result?.revision === revision ? result : null;
 
   useEffect(() => {
-    fetchProduct();
-  }, [fetchProduct]);
+    if (!productId) return;
+    const controller = new AbortController();
+    getProduct(productId, controller.signal).then(
+      ({ data }) => {
+        if (!controller.signal.aborted) setResult({ id: productId, revision, product: data.data });
+      },
+      (err) => {
+        if (!controller.signal.aborted) {
+          setResult({
+            id: productId,
+            revision,
+            error: err.response?.data?.message || "Failed to load product",
+          });
+        }
+      }
+    );
+    return () => controller.abort();
+  }, [productId, revision]);
 
-  return { product, loading, error, refetch: fetchProduct };
+  return {
+    product: current?.product ?? null,
+    error: current?.error ?? null,
+    loading: !current,
+    refetch: () => setRevision((value) => value + 1),
+  };
 }

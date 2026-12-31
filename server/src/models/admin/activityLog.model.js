@@ -21,6 +21,7 @@ const activityLogSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       required: true,
     },
+    resourceIds: { type: [mongoose.Schema.Types.ObjectId], default: undefined },
     description: {
       type: String,
       required: true,

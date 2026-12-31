@@ -149,7 +149,9 @@ export function OrderDetail({ id }) {
       if (kind === "cancel") await api.post(base + "/cancel");
       if (kind === "track") {
         const { data } = await api.get("/shipping/" + id + "/track");
-        setMessage(data.data.stale ? "Showing the last available tracking update." : "Tracking refreshed.");
+        setMessage(
+          data.data.stale ? "Showing the last available tracking update." : "Tracking refreshed."
+        );
       }
     } catch (actionError) {
       setMessage(actionError.response?.data?.message || "Action unavailable");
@@ -257,7 +259,8 @@ export function OrderDetail({ id }) {
           <OrderSection
             title="Delivery progress"
             actions={
-              hasTracking && !terminalShipment(shipment.status) && (
+              hasTracking &&
+              !terminalShipment(shipment.status) && (
                 <Button variant="outline" size="sm" disabled={busy} onClick={() => action("track")}>
                   Refresh tracking
                 </Button>

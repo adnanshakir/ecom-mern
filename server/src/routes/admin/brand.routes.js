@@ -9,7 +9,10 @@ import {
 import { authenticate } from "../../middleware/authenticate.middleware.js";
 import { authorize } from "../../middleware/authorize.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
-import { createBrandSchema, updateBrandSchema } from "../../validations/admin/product.validation.js";
+import {
+  createBrandSchema,
+  updateBrandSchema,
+} from "../../validations/admin/product.validation.js";
 
 const router = express.Router();
 

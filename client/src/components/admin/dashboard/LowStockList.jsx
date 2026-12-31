@@ -90,10 +90,14 @@ export function LowStockList({ items = [], threshold = 5 }) {
                   <span
                     className={cn(
                       "font-semibold px-2 py-0.5 rounded text-xs",
-                      selected.stock === 0 ? "bg-rose-500/10 text-rose-500" : "bg-amber-500/10 text-amber-500"
+                      selected.stock === 0
+                        ? "bg-rose-500/10 text-rose-500"
+                        : "bg-amber-500/10 text-amber-500"
                     )}
                   >
-                    {selected.stock === 0 ? "Out of stock (0)" : `${selected.stock} units remaining`}
+                    {selected.stock === 0
+                      ? "Out of stock (0)"
+                      : `${selected.stock} units remaining`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between border-b pb-2">

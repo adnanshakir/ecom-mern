@@ -19,7 +19,9 @@ test("checkout keeps the latest address when a previous quote returns late", asy
   const cod = page.getByRole("radio", { name: "Cash on Delivery" });
   const prepaid = page.getByRole("radio", { name: "Pay online with Razorpay" });
   const submit = page.getByRole("button", { name: "Place order", exact: true });
-  await cod.check();
+  await expect(cod).toBeEnabled();
+  await cod.click();
+  await expect(cod).toBeChecked();
   await expect(submit).toBeEnabled();
 
   const quote = "**/api/customers/payments/quote";

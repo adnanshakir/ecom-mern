@@ -115,42 +115,52 @@ describe("storefront cleanup safeguards", () => {
       executeStorefrontReset(db, client, plan, null, db.databaseName, true)
     ).rejects.toThrow(/backup/);
   });
-  it("round-trips the backup, preserves indexes and catalog, and is safe to repeat", async () => {
+  it("round-trips all records and indexes through a verified backup", async () => {
+    await fixtures();
+    const before = await snapshotDatabase(db);
+    const backup = await createVerifiedBackup(before, directory);
+    const recovery = client.db("fibio_restore_fixture");
+    try {
+      const result = await restoreStorefrontBackup(
+        recovery,
+        backup.filename,
+        recovery.databaseName
+      );
+      expect(result.verified).toBe(true);
+      const restored = await snapshotDatabase(recovery);
+      expect(restored.collections).toEqual(before.collections);
+    } finally {
+      const collections = await recovery.collections();
+      await Promise.all(collections.map((collection) => collection.deleteMany({})));
+    }
+  });
+
+  it("preserves indexes and catalog when repeating a verified reset", async () => {
     await fixtures();
     const before = await snapshotDatabase(db);
     const plan = await planStorefrontReset(before);
     const backup = await createVerifiedBackup(before, directory);
-    const recovery = client.db("fibio_restore_fixture");
-    try {
-      expect(
-        (await restoreStorefrontBackup(recovery, backup.filename, recovery.databaseName)).verified
-      ).toBe(true);
-      const restored = await snapshotDatabase(recovery);
-      expect(restored.collections).toEqual(before.collections);
-      expect(
-        (await executeStorefrontReset(db, client, plan, backup, db.databaseName, true)).verified
-      ).toBe(true);
-      const after = await snapshotDatabase(db);
-      for (const name of [
-        "users",
-        "refreshtokens",
-        "products",
-        "categories",
-        "productvariants",
-        "rateLimit",
-      ])
-        expect(after.collections[name]).toEqual(before.collections[name]);
-      for (const [name, entry] of Object.entries(before.collections))
-        expect(after.collections[name].indexes).toEqual(entry.indexes);
-      const repeated = await planStorefrontReset(after);
-      const secondBackup = await createVerifiedBackup(after, directory);
-      expect(
-        (await executeStorefrontReset(db, client, repeated, secondBackup, db.databaseName, true))
-          .deleted
-      ).toBe(0);
-    } finally {
-      for (const collection of await recovery.collections()) await collection.deleteMany({});
-    } // isolated in-memory test database only
+    expect(
+      (await executeStorefrontReset(db, client, plan, backup, db.databaseName, true)).verified
+    ).toBe(true);
+    const after = await snapshotDatabase(db);
+    for (const name of [
+      "users",
+      "refreshtokens",
+      "products",
+      "categories",
+      "productvariants",
+      "rateLimit",
+    ])
+      expect(after.collections[name]).toEqual(before.collections[name]);
+    for (const [name, entry] of Object.entries(before.collections))
+      expect(after.collections[name].indexes).toEqual(entry.indexes);
+    const repeated = await planStorefrontReset(after);
+    const secondBackup = await createVerifiedBackup(after, directory);
+    expect(
+      (await executeStorefrontReset(db, client, repeated, secondBackup, db.databaseName, true))
+        .deleted
+    ).toBe(0);
   });
   it("aborts if records change after backup", async () => {
     await fixtures();

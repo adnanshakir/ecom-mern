@@ -18,7 +18,8 @@ export default function NotificationsPage() {
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-bold tracking-tight">Notification Center</h1>
         <p className="text-sm text-muted-foreground">
-          Broadcast push notifications to the mobile app, manage website ticker announcements, and schedule broadcasts.
+          Broadcast push notifications to the mobile app, manage website ticker announcements, and
+          schedule broadcasts.
         </p>
       </div>
 
@@ -56,7 +57,11 @@ export default function NotificationsPage() {
       <TemplateFormDialog notif={notif} />
 
       {/* Confirm Dialog */}
-      <ConfirmDialog {...notif.confirmState} onConfirm={notif.handleConfirm} onCancel={notif.handleCancel} />
+      <ConfirmDialog
+        {...notif.confirmState}
+        onConfirm={notif.handleConfirm}
+        onCancel={notif.handleCancel}
+      />
     </div>
   );
 }

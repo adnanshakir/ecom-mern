@@ -2,6 +2,7 @@ import { jest } from "@jest/globals";
 import { assertShippable } from "../services/shipping.js";
 import { shippingConfig } from "../config/shipping.js";
 import { ithinkProvider } from "../providers/shipping/ithink.js";
+import { assertParcel, packedWeightKg, shippingReadiness } from "../services/catalogShipping.js";
 
 const credentials = {
   ITHINK_ACCESS_TOKEN: "fixture-token",
@@ -14,6 +15,29 @@ const provider = ithinkProvider(settings);
 const stub = (body) =>
   jest.spyOn(global, "fetch").mockResolvedValue({ ok: true, json: async () => body });
 afterEach(() => jest.restoreAllMocks());
+
+it("converts packed weight, applies shared dimensions and rejects invalid overrides and over-limit parcels", () => {
+  const product = {
+    shippingDefaults: {
+      weight: { value: 250, unit: "g" },
+      dimensionsCm: { length: 20, width: 12, height: 4 },
+    },
+  };
+  expect(shippingReadiness({}, product)).toMatchObject({ ready: true, weightKg: 0.25 });
+  expect(packedWeightKg({ value: 1, unit: "lb" })).toBeCloseTo(0.45359237);
+  expect(packedWeightKg({ value: 16, unit: "oz" })).toBeCloseTo(0.45359237);
+  expect(
+    shippingReadiness({ weight: { value: 0, unit: "kg" }, dimensionsCm: { length: 5 } }, product)
+  ).toMatchObject({
+    ready: false,
+    reasons: ["INVALID_WEIGHT", "INVALID_DIMENSIONS"],
+  });
+  const parcel = { lengthCm: 10, widthCm: 10, heightCm: 5, weightKg: 10 };
+  expect(() => assertParcel(parcel, 40)).not.toThrow();
+  expect(() => assertParcel(parcel, 41)).toThrow(/40 product lines/);
+  expect(() => assertParcel({ ...parcel, weightKg: 10.001 }, 1)).toThrow(/rate limits/);
+  expect(() => assertParcel({ ...parcel, sample: true }, 1)).toThrow(/valid packed measurements/);
+});
 
 it("uses AWB-keyed NDR acknowledgements and the documented per-shipment fields", async () => {
   const call = stub({
@@ -31,8 +55,8 @@ it("uses AWB-keyed NDR acknowledgements and the documented per-shipment fields",
         phone: "9876500111",
         address: "42 Market Road",
         addressType: "work",
-      },
-    ),
+      }
+    )
   ).resolves.toMatchObject({ accepted: true });
   expect(call.mock.calls[0][0]).toBe(settings.base + "/ndr/add-reattempt-rto.json");
   expect(JSON.parse(call.mock.calls[0][1].body).data).toMatchObject({
@@ -57,7 +81,7 @@ it("uses AWB-keyed NDR acknowledgements and the documented per-shipment fields",
     },
   ]);
   await expect(
-    provider.requestRto({ awb: "AWB2" }, { reason: "Customer refused delivery" }),
+    provider.requestRto({ awb: "AWB2" }, { reason: "Customer refused delivery" })
   ).rejects.toMatchObject({ statusCode: 502 });
 });
 
@@ -144,7 +168,7 @@ it("requires staging remittance detail opt-in and preserves zero, unknown and si
       SHIPPING_MODE: "staging",
       ITHINK_STAGING_REMITTANCE_DETAILS_URL:
         "https://my.ithinklogistics.com/api_v3/remittance/get_details.json",
-    }),
+    })
   ).toThrow("staging remittance details URL");
   const staging = ithinkProvider({ ...settings, remittanceDetailsUrl: path });
   call.mockResolvedValue({
@@ -183,14 +207,14 @@ it("validates environment isolation and credentials at startup", () => {
         SHIPPING_MODE: "production",
         NODE_ENV: env,
         ...credentials,
-      }),
+      })
     ).toThrow("production");
   expect(() =>
     shippingConfig({
       SHIPPING_MODE: "staging",
       ITHINK_STAGING_BASE_URL: "https://my.ithinklogistics.com/api_v3",
       ...credentials,
-    }),
+    })
   ).toThrow("base URL");
 });
 it("normalizes documented pincode flags without returning provider payloads", async () => {
@@ -272,7 +296,7 @@ it("sends collectable rupees and parcel units and rejects a missing AWB", async 
       order,
       parcel: { weightKg: 0.5, lengthCm: 10, widthCm: 8, heightCm: 4 },
       option: { courier: "Delhivery", service: "surface" },
-    }),
+    })
   ).rejects.toMatchObject({ statusCode: 502 });
   const body = JSON.parse(call.mock.calls[0][1].body);
   expect(body.data.pickup_address_id).toBe("12");
@@ -349,7 +373,7 @@ it("rates the configured pickup location and filters couriers by payment method"
           pincode: "400001",
           status: "approved",
         },
-      ]),
+      ])
     )
     .mockResolvedValueOnce(
       success([
@@ -362,7 +386,7 @@ it("rates the configured pickup location and filters couriers by payment method"
           delivery_tat: "2",
         },
         { logistic_name: "Other", cod: "N", pickup: "Y", rate: 1 },
-      ]),
+      ])
     );
   const result = await provider.getShippingRates({
     pincode: "560001",
@@ -431,7 +455,7 @@ it.each(["invoice", "manifest"])(
     const [url, options] = call.mock.calls.at(-1);
     expect(url).toBe(settings.base + "/shipping/" + kind + ".json");
     expect(JSON.parse(options.body).data.awb_numbers).toBe("123");
-  },
+  }
 );
 it("recovers only an unambiguous AWB for the original order number", async () => {
   const row = { order: "ORD-A", awb_no: "A123" };

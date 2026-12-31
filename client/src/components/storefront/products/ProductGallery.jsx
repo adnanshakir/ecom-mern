@@ -12,7 +12,12 @@ const extractUrl = (item) => {
   return null;
 };
 
-export function ProductGallery({ productName, productImages, variantImages, allVariants }) {
+export function ProductGallery({
+  productName,
+  productImages,
+  variantImages,
+  allowFullscreen = true,
+}) {
   const images = useMemo(() => {
     const list = [];
     const seen = new Set();
@@ -34,21 +39,10 @@ export function ProductGallery({ productName, productImages, variantImages, allV
       });
     };
 
-    // 1. Prioritize images of the currently selected variant
     addSource(variantImages);
-
-    // 2. Add main product images
-    addSource(productImages);
-
-    // 3. Add images from all other variants so no images are missed
-    if (allVariants && Array.isArray(allVariants)) {
-      allVariants.forEach((v) => {
-        addSource(v?.images);
-      });
-    }
-
+    if (!list.length) addSource(productImages);
     return list;
-  }, [productName, productImages, variantImages, allVariants]);
+  }, [productName, productImages, variantImages]);
 
   // Compute unique key for the active variant's images
   const variantKey = useMemo(() => {
@@ -91,16 +85,17 @@ export function ProductGallery({ productName, productImages, variantImages, allV
 
     window.addEventListener("keydown", handleKeyDown);
     // Prevent scrolling when modal is open
+    const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      document.body.style.overflow = "unset";
+      document.body.style.overflow = previousOverflow;
     };
   }, [isFullscreen, handlePrev, handleNext]);
 
   return (
-    <div className="w-full">
+    <div className="w-full min-w-0" role="group" aria-label="Product images">
       {/* Gallery Layout: Left Thumbnails + Main Display Image */}
       <div className="flex flex-col-reverse md:flex-row gap-4 items-start w-full">
         {/* Thumbnails Column (Stacked Vertically on MD+, Always visible if images exist) */}
@@ -113,7 +108,7 @@ export function ProductGallery({ productName, productImages, variantImages, allV
                 onClick={() => setActive(i)}
                 aria-label={`Select image ${i + 1} of ${productName}`}
                 className={cn(
-                  "relative size-16 sm:size-18 shrink-0 rounded-xl p-0.5 bg-background transition-all duration-200 focus:outline-hidden cursor-pointer group",
+                  "relative size-16 sm:size-18 shrink-0 rounded-xl p-0.5 bg-background transition-all duration-200 focus-visible:outline-2 focus-visible:outline-ring cursor-pointer group",
                   active === i
                     ? "border border-black/20 dark:ring-white/50 ring-offset-2 ring-offset-background opacity-100 scale-102 shadow-xs"
                     : "border border-white/20 dark:ring-slate-800 hover:ring-slate-400 dark:hover:ring-slate-600 opacity-70 hover:opacity-100"
@@ -134,14 +129,14 @@ export function ProductGallery({ productName, productImages, variantImages, allV
         )}
 
         {/* Main Display Image */}
-        <div className="relative flex-1 aspect-square max-w-[500px] w-full mx-auto overflow-hidden bg-muted border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs group/main">
+        <div className="relative aspect-square max-w-[500px] w-full md:flex-1 mx-auto overflow-hidden bg-muted border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-xs group/main">
           {images[active] ? (
             <StorefrontImage
               src={images[active].url}
               alt={images[active].alt}
               fill
               sizes="(max-width: 768px) 100vw, 500px"
-              className="object-cover transition-transform duration-300 group-hover/main:scale-105"
+              className="object-contain"
               fetchPriority={active === 0 ? "high" : "auto"}
               loading="eager"
             />
@@ -152,7 +147,7 @@ export function ProductGallery({ productName, productImages, variantImages, allV
           )}
 
           {/* Fullscreen Trigger Button */}
-          {images[active] && (
+          {allowFullscreen && images[active] && (
             <button
               type="button"
               onClick={() => setIsFullscreen(true)}

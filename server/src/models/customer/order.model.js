@@ -6,6 +6,7 @@ const orderItemSchema = new mongoose.Schema(
     variantId: { type: mongoose.Schema.Types.ObjectId, ref: "ProductVariant" },
     sku: String,
     hsnCode: String,
+    gstRate: Number,
     cartItemId: mongoose.Schema.Types.ObjectId,
     name: { type: String, required: true, trim: true },
     image: { type: String, default: "" },

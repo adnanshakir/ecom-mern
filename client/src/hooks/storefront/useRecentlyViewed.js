@@ -18,7 +18,9 @@ const createProductSnapshot = (product) => {
     images: product.images || [],
     variants: product.variants || [],
     brand: product.brand ? { _id: product.brand._id, name: product.brand.name } : null,
-    category: product.category ? { _id: product.category._id, name: product.category.name, slug: product.category.slug } : null,
+    category: product.category
+      ? { _id: product.category._id, name: product.category.name, slug: product.category.slug }
+      : null,
     viewedAt: Date.now(),
   };
 };

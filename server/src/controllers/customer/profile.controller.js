@@ -1,7 +1,11 @@
 import mongoose from "mongoose";
 import { objectId } from "../../validations/shared.js";
 import ApiError from "../../utils/apiError.js";
-import { customerDisplayName, customerView, writeCustomerName } from "../../services/customerIdentity.js";
+import {
+  customerDisplayName,
+  customerView,
+  writeCustomerName,
+} from "../../services/customerIdentity.js";
 import {
   deliveryAddressSchema,
   profileUpdateSchema,
@@ -92,9 +96,10 @@ export const updateCustomerProfile = async (req, res, next) => {
           })),
       ];
       const updated = entries.map((entry, index) => {
-        const input = entry._id === undefined
-          ? entry
-          : { ...entry, _id: parsed(objectId, entry._id).toLowerCase() };
+        const input =
+          entry._id === undefined
+            ? entry
+            : { ...entry, _id: parsed(objectId, entry._id).toLowerCase() };
         return prepareAddress(input, address && index === 0 ? primary : current.get(input._id));
       });
       const ids = updated

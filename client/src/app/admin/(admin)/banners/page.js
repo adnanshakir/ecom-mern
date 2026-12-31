@@ -7,7 +7,13 @@ import { toast } from "sonner";
 
 import { getAdminBanners, updateAdminBanner } from "@/services/admin/banners";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ApiErrorSummary } from "@/components/shared/ApiErrorSummary";
 import { HeroBannersTab } from "@/components/admin/banners/HeroBannersTab";
 import { BudgetBannersTab } from "@/components/admin/banners/BudgetBannersTab";
@@ -30,23 +36,24 @@ export default function AdminBannersPage() {
   const [banners, setBanners] = useState({});
   const [savingKey, setSavingKey] = useState(null);
 
-  const fetchBanners = async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const { data } = await getAdminBanners();
-      const loaded = data.data || {};
-      setSavedBanners(loaded);
-      setBanners(JSON.parse(JSON.stringify(loaded)));
-    } catch (err) {
-      setError(err.response?.data?.message || "Failed to load storefront banners");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchBanners();
+    let active = true;
+    getAdminBanners()
+      .then(({ data }) => {
+        if (!active) return;
+        const loaded = data.data || {};
+        setSavedBanners(loaded);
+        setBanners(JSON.parse(JSON.stringify(loaded)));
+      })
+      .catch((err) => {
+        if (active) setError(err.response?.data?.message || "Failed to load storefront banners");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleUndo = (key) => {
@@ -124,7 +131,11 @@ export default function AdminBannersPage() {
 
       <ApiErrorSummary message={error} />
 
-      <Tabs value={activeTab} onValueChange={(val) => val && setActiveTab(val)} className="w-full space-y-4">
+      <Tabs
+        value={activeTab}
+        onValueChange={(val) => val && setActiveTab(val)}
+        className="w-full space-y-4"
+      >
         {/* Mobile Dropdown Select (< 640px) */}
         <div className="sm:hidden w-full">
           <Select value={activeTab} onValueChange={(val) => val && setActiveTab(val)}>
@@ -132,7 +143,10 @@ export default function AdminBannersPage() {
               <div className="flex items-center justify-between w-full pr-2">
                 <span className="font-semibold text-foreground text-sm">{BAN_NAME(activeTab)}</span>
                 {isDirty(activeTab) && (
-                  <span className="ml-2 size-2 rounded-full bg-amber-500 inline-block shrink-0" title="Unsaved changes" />
+                  <span
+                    className="ml-2 size-2 rounded-full bg-amber-500 inline-block shrink-0"
+                    title="Unsaved changes"
+                  />
                 )}
               </div>
             </SelectTrigger>
@@ -142,7 +156,10 @@ export default function AdminBannersPage() {
                   <div className="flex items-center justify-between w-full">
                     <span className="font-medium">{cfg.name}</span>
                     {isDirty(cfg.key) && (
-                      <span className="ml-2 size-2 rounded-full bg-amber-500 inline-block shrink-0" title="Unsaved changes" />
+                      <span
+                        className="ml-2 size-2 rounded-full bg-amber-500 inline-block shrink-0"
+                        title="Unsaved changes"
+                      />
                     )}
                   </div>
                 </SelectItem>
@@ -162,13 +179,15 @@ export default function AdminBannersPage() {
               >
                 <span>{cfg.name}</span>
                 {isDirty(cfg.key) && (
-                  <span className="ml-2 size-2 rounded-full bg-amber-500 inline-block shrink-0" title="Unsaved changes" />
+                  <span
+                    className="ml-2 size-2 rounded-full bg-amber-500 inline-block shrink-0"
+                    title="Unsaved changes"
+                  />
                 )}
               </TabsTrigger>
             ))}
           </TabsList>
         </div>
-
 
         <TabsContent value="hero">
           <HeroBannersTab

@@ -17,7 +17,14 @@ import {
   DialogFooter,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
+import {
+  Form,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormControl,
+  FormMessage,
+} from "@/components/ui/form";
 
 const quickNameSchema = z.object({ name: z.string().min(1, "Name is required") });
 
@@ -53,7 +60,13 @@ export function QuickCreateEntityDialog({ label, createFn, onCreated }) {
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         render={
-          <Button type="button" variant="ghost" size="icon" className="size-6" title={`New ${label.toLowerCase()}`}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-6"
+            title={`New ${label.toLowerCase()}`}
+          >
             <Plus className="size-3.5" />
           </Button>
         }
@@ -61,10 +74,19 @@ export function QuickCreateEntityDialog({ label, createFn, onCreated }) {
       <DialogContent className="w-[95vw] max-w-[95vw] sm:max-w-md">
         <DialogHeader>
           <DialogTitle>New {label.toLowerCase()}</DialogTitle>
-          <DialogDescription>Quickly add a {label.toLowerCase()} without leaving this form.</DialogDescription>
+          <DialogDescription>
+            Quickly add a {label.toLowerCase()} without leaving this form.
+          </DialogDescription>
         </DialogHeader>
         <Form {...form}>
-          <form onSubmit={form.handleSubmit(submit)} className="grid gap-4" noValidate>
+          <form
+            onSubmit={(event) => {
+              event.stopPropagation();
+              void form.handleSubmit(submit)(event);
+            }}
+            className="grid gap-4"
+            noValidate
+          >
             <FormField
               control={form.control}
               name="name"

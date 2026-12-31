@@ -6,6 +6,7 @@ import Brand from "../models/admin/brand.model.js";
 import Product from "../models/admin/product.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
+import { randomUUID } from "node:crypto";
 
 let adminToken;
 let variantId;
@@ -68,6 +69,63 @@ describe("Product creation sets stock via ledger", () => {
   it("variant.stock matches the ledger total", async () => {
     const variant = await ProductVariant.findById(variantId);
     expect(variant.stock).toBe(10);
+  });
+});
+
+it("serializes concurrent movements, deduplicates retries, and rejects stale absolute corrections", async () => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const adjust = (body) =>
+    request(app)
+      .post("/api/inventory/movements")
+      .set(headers)
+      .send({ variantId, ...body });
+  const receipt = { type: "restock", quantity: 5, requestId: randomUUID(), reference: "PO-101" };
+  const responses = await Promise.all([
+    adjust(receipt),
+    adjust(receipt),
+    adjust({ type: "damage", quantity: 2, requestId: randomUUID() }),
+  ]);
+  expect(responses.map((res) => res.status).sort()).toEqual([200, 201, 201]);
+  expect((await adjust({ ...receipt, quantity: 4 })).status).toBe(409);
+  expect(
+    (
+      await adjust({
+        type: "correction",
+        targetStock: 8,
+        expectedStock: 10,
+        reason: "Physical count",
+      })
+    ).body.code
+  ).toBe("STOCK_CHANGED");
+  expect(
+    (
+      await adjust({
+        type: "correction",
+        targetStock: 8,
+        expectedStock: 13,
+        reason: "Physical count",
+      })
+    ).body.data.movement.quantityChange
+  ).toBe(-5);
+  const history = await request(app)
+    .get(`/api/inventory/movements/${variantId}`)
+    .query({ search: "PO-101" })
+    .set(headers);
+  expect(history.body.data).toHaveLength(1);
+  const overview = await request(app)
+    .get("/api/inventory")
+    .query({ search: "SHIRT-001", limit: 1 })
+    .set(headers);
+  expect(overview.body.data).toMatchObject([
+    { _id: variantId, stock: 8, sku: "SHIRT-001", lastInventoryUpdate: expect.any(String) },
+  ]);
+  const reconciliation = await request(app)
+    .get(`/api/inventory/reconcile/${variantId}`)
+    .set(headers);
+  expect(reconciliation.body.data).toMatchObject({
+    currentStock: 8,
+    computedStock: 8,
+    hasDrift: false,
   });
 });
 

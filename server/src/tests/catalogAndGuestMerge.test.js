@@ -206,12 +206,13 @@ describe("Categories API — Single Route & Empty State Handling", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("Product Description & Detail Modules", () => {
-  it("rejects product creation when description is missing/empty", async () => {
+  it("rejects active product creation when description is missing/empty", async () => {
     const res = await request(app)
       .post("/api/products")
       .set("Authorization", `Bearer ${adminToken}`)
       .send({
         name: "Invalid Product",
+        status: "active",
         description: "",
         category: categoryId,
         brand: brandId,

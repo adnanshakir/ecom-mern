@@ -1,5 +1,6 @@
 import { MongoMemoryReplSet } from "mongodb-memory-server";
 import mongoose from "mongoose";
+import { randomUUID } from "node:crypto";
 import { normalizePhoneNumber } from "../utils/phoneUtils.js";
 
 Object.assign(process.env, {
@@ -61,12 +62,33 @@ export const getTestPhoneOtp = async (phoneNumber) => {
 export const elapseSmsCooldown = async () => {
   await mongoose.connection.db.collection("customerSmsLimits").updateMany({}, [
     {
-      $set: { requests: { $map: { input: "$requests", in: { $subtract: ["$$this", 61_000] } } } },
+      $set: {
+        requests: {
+          $map: { input: "$requests", in: { $subtract: ["$$this", 61_000] } },
+        },
+      },
     },
   ]);
 };
 
 export const connectTestDB = async (databaseName = undefined) => {
+  if (process.env.JEST_WORKER_ID) {
+    const uri = new URL(process.env.FIBIO_JEST_MONGO_URI);
+    if (
+      uri.protocol !== "mongodb:" ||
+      uri.hostname !== "127.0.0.1" ||
+      uri.username ||
+      uri.password ||
+      !uri.searchParams.has("replicaSet")
+    ) {
+      throw new Error("Expected a disposable loopback Jest replica set");
+    }
+    // An independent database for every suite, even when the worker process is reused.
+    const dbName = "jest_" + randomUUID().replaceAll("-", "");
+    await mongoose.connect(uri.href, { dbName });
+    uri.pathname = "/" + dbName;
+    return uri.href;
+  }
   mongoServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   const uri = mongoServer.getUri(databaseName);
   await mongoose.connect(uri);

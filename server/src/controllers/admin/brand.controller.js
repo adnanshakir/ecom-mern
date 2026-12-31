@@ -1,3 +1,4 @@
+import { entityCounts } from "../../services/adminCatalog.js";
 import Brand from "../../models/admin/brand.model.js";
 import ApiError from "../../utils/apiError.js";
 import { generateUniqueSlug } from "../../utils/slugify.js";
@@ -28,8 +29,16 @@ export const createBrand = async (req, res, next) => {
 
 export const getBrands = async (req, res, next) => {
   try {
-    const brands = await Brand.find().sort({ name: 1 });
-    res.status(200).json({ success: true, data: brands });
+    const [brands, counts] = await Promise.all([
+      Brand.find().sort({ name: 1 }).lean(),
+      req.query.counts === "1" ? entityCounts("brand") : null,
+    ]);
+    res.json({
+      success: true,
+      data: counts
+        ? brands.map((item) => ({ ...item, counts: counts.get(String(item._id)) ?? {} }))
+        : brands,
+    });
   } catch (err) {
     next(err);
   }

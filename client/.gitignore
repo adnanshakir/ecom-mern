@@ -57,3 +57,4 @@ Thumbs.db
 
 # Internal docs (not for public repo)
 docs/
+/.next-e2e*/

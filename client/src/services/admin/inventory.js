@@ -1,6 +1,11 @@
 import api from "@/services/admin/axios";
 
-export const getMovements = (variantId, params) => api.get(`/inventory/movements/${variantId}`, { params });
+export const getInventory = (params, signal) => api.get("/inventory", { params, signal });
+export const exportInventory = (params) =>
+  api.get("/inventory/export", { params, responseType: "blob" });
+
+export const getMovements = (variantId, params, signal) =>
+  api.get(`/inventory/movements/${variantId}`, { params, signal });
 
 export const createMovement = (payload) => api.post("/inventory/movements", payload);
 

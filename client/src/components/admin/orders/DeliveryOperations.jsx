@@ -259,7 +259,7 @@ export function DeliveryOperations({ order, reload }) {
                     claim: current?.action,
                   }),
                 }
-              : null,
+              : null
           );
           setMessage("");
         }}

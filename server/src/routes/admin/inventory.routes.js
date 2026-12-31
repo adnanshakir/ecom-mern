@@ -1,5 +1,11 @@
 import express from "express";
-import { createMovement, getMovementsByVariant, reconcileStock } from "../../controllers/admin/inventory.controller.js";
+import {
+  createMovement,
+  getMovementsByVariant,
+  reconcileStock,
+  listInventory,
+  exportInventory,
+} from "../../controllers/admin/inventory.controller.js";
 import { authenticate } from "../../middleware/authenticate.middleware.js";
 import { authorize } from "../../middleware/authorize.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
@@ -7,12 +13,21 @@ import { createMovementSchema } from "../../validations/admin/inventory.validati
 
 const router = express.Router();
 
+router.get("/", authenticate, listInventory);
+router.get("/export", authenticate, exportInventory);
+
 /**
  * @route   POST /api/inventory/movements
  * @desc    Record a stock movement (restock, sale, return, damage, correction) and update variant.stock
  * @access  Private (super_admin, admin)
  */
-router.post("/movements", authenticate, authorize("super_admin", "admin"), validate(createMovementSchema), createMovement);
+router.post(
+  "/movements",
+  authenticate,
+  authorize("super_admin", "admin"),
+  validate(createMovementSchema),
+  createMovement
+);
 
 /**
  * @route   GET /api/inventory/movements/:variantId
@@ -26,6 +41,11 @@ router.get("/movements/:variantId", authenticate, getMovementsByVariant);
  * @desc    Recompute stock from the full ledger, to detect drift from variant.stock
  * @access  Private (super_admin, admin)
  */
-router.get("/reconcile/:variantId", authenticate, authorize("super_admin", "admin"), reconcileStock);
+router.get(
+  "/reconcile/:variantId",
+  authenticate,
+  authorize("super_admin", "admin"),
+  reconcileStock
+);
 
 export default router;

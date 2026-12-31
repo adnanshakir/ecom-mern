@@ -1,5 +1,11 @@
 import express from "express";
-import { getUsers, getUserById, updateUser, deleteUser, getMe } from "../../controllers/admin/user.controller.js";
+import {
+  getUsers,
+  getUserById,
+  updateUser,
+  deleteUser,
+  getMe,
+} from "../../controllers/admin/user.controller.js";
 import { authenticate } from "../../middleware/authenticate.middleware.js";
 import { authorize } from "../../middleware/authorize.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
