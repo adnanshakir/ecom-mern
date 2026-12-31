@@ -8,9 +8,7 @@ const wishlistSchema = new mongoose.Schema(
       required: true,
       unique: true, // one wishlist per customer
     },
-    products: [
-      { type: mongoose.Schema.Types.ObjectId, ref: "Product" },
-    ],
+    products: [{ type: mongoose.Schema.Types.ObjectId, ref: "Product" }],
   },
   { timestamps: true }
 );

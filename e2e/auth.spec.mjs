@@ -13,9 +13,13 @@ test.beforeAll(async ({}, info) => {
     throw new Error("Local fixtures cannot run inside Railway");
   fixture = await import("../server/src/tests/setup.js");
   Object.assign(process.env, {
-    APP_ENV: "development", FRONTEND_URL: "http://127.0.0.1:3138",
-    BETTER_AUTH_URL: "http://127.0.0.1:3138", TRUSTED_ORIGINS: "",
-    COOKIE_SAME_SITE: "lax", RAZORPAY_MODE: "mock", SMS_PROVIDER: "mock",
+    APP_ENV: "development",
+    FRONTEND_URL: "http://127.0.0.1:3138",
+    BETTER_AUTH_URL: "http://127.0.0.1:3138",
+    TRUSTED_ORIGINS: "",
+    COOKIE_SAME_SITE: "lax",
+    RAZORPAY_MODE: "mock",
+    SMS_PROVIDER: "mock",
   });
   await fixture.connectTestDB();
   const requireServer = createRequire(new URL("../server/package.json", import.meta.url));
@@ -32,19 +36,20 @@ test.beforeEach(async ({ context }, info) => {
   // Only the disposable replica set created by setup.js may be cleared.
   if (!db || !api?.listening) throw new Error("Missing local test fixture");
   await fixture.clearTestDB();
-  await context.route("**/*", route =>
+  await context.route("**/*", (route) =>
     new URL(route.request().url()).origin === "http://127.0.0.1:3138"
-      ? route.continue() : route.abort()
+      ? route.continue()
+      : route.abort()
   );
 });
 
 test.afterAll(async () => {
-  if (api?.listening) await new Promise(resolve => api.close(resolve));
+  if (api?.listening) await new Promise((resolve) => api.close(resolve));
   await fixture?.closeTestDB();
 });
 
 async function signedIn(page) {
-  return page.evaluate(async path => {
+  return page.evaluate(async (path) => {
     const response = await fetch(path, { cache: "no-store" });
     if (!response.ok) throw new Error("Session check failed: " + response.status);
     return Boolean((await response.json())?.user?.id);
@@ -76,7 +81,9 @@ async function exerciseSession(page, context) {
 test("customer OTP, session and logout", async ({ page, context }, info) => {
   if (info.project.name === "railway") {
     await page.goto(login);
-    console.log("Enter your number, request the SMS and verify it in this browser within 3 minutes.");
+    console.log(
+      "Enter your number, request the SMS and verify it in this browser within 3 minutes."
+    );
     await page.waitForURL(/\/account\/profile\/?$/, { timeout: 180000 });
     await exerciseSession(page, context);
     return;
@@ -88,7 +95,7 @@ test("customer OTP, session and logout", async ({ page, context }, info) => {
   const submit = page.getByRole("button", { name: "Continue", exact: true });
   const otp = page.locator("#signin-otp");
   const verify = page.getByRole("button", { name: "Verify and continue" });
-  const count = name => db.collection(name).countDocuments();
+  const count = (name) => db.collection(name).countDocuments();
   await input.fill("1234567890");
   await submit.click();
   await expect(page.locator("#signin-error")).toBeVisible();
@@ -126,13 +133,14 @@ test.describe("isolated storefront", () => {
 
   // Exercise the Next rewrite with a real browser-context cookie jar.
   function challenge(request, number) {
-    const post = (action, code) => request.post(auth + "/phone-number/" + action, {
-      headers: { Origin: "http://127.0.0.1:3138" },
-      data: { phoneNumber: number, ...(code ? { code } : {}) },
-    });
+    const post = (action, code) =>
+      request.post(auth + "/phone-number/" + action, {
+        headers: { Origin: "http://127.0.0.1:3138" },
+        data: { phoneNumber: number, ...(code ? { code } : {}) },
+      });
     return {
       send: () => post("send-otp"),
-      verify: code => post("verify", code),
+      verify: (code) => post("verify", code),
       async issue() {
         expect((await post("send-otp")).status()).toBe(200);
         const code = await fixture.getTestPhoneOtp(number);
@@ -151,10 +159,12 @@ test.describe("isolated storefront", () => {
   test("expired code cannot register a customer", async ({ request }) => {
     const otp = challenge(request, "+919876500992");
     const code = await otp.issue();
-    const result = await db.collection("customerSmsLimits").updateOne(
-      { "challenge.codeHash": { $exists: true } },
-      { $set: { "challenge.expiresAt": new Date(Date.now() - 1000) } }
-    );
+    const result = await db
+      .collection("customerSmsLimits")
+      .updateOne(
+        { "challenge.codeHash": { $exists: true } },
+        { $set: { "challenge.expiresAt": new Date(Date.now() - 1000) } }
+      );
     expect(result.modifiedCount).toBe(1);
     await rejected(await otp.verify(code));
     expect(await db.collection("customerUser").countDocuments()).toBe(0);
@@ -173,7 +183,8 @@ test.describe("isolated storefront", () => {
     expect((await otp.verify(second)).status()).toBe(200);
     expect(await db.collection("customerSession").countDocuments()).toBe(1);
     const logout = await request.post(auth + "/sign-out", {
-      headers: { Origin: "http://127.0.0.1:3138" }, data: {},
+      headers: { Origin: "http://127.0.0.1:3138" },
+      data: {},
     });
     expect(logout.ok()).toBe(true);
     expect(await db.collection("customerSession").countDocuments()).toBe(0);
@@ -188,22 +199,40 @@ test.describe("isolated storefront", () => {
     const category = await Category.create({ name: "Clothing", slug: "clothing" });
     const brand = await Brand.create({ name: "Sample", slug: "sample" });
     const product = await Product.create({
-      name: "Test Shirt", slug: "test-shirt", category: category._id,
-      brand: brand._id, status: "active",
+      name: "Test Shirt",
+      slug: "test-shirt",
+      category: category._id,
+      brand: brand._id,
+      status: "active",
     });
     const variant = await Variant.create({
-      product: product._id, sku: "SHIRT-001", price: 299, stock: 10,
+      product: product._id,
+      sku: "SHIRT-001",
+      price: 299,
+      stock: 10,
     });
     const productId = String(product._id);
     const variantId = String(variant._id);
     await page.goto(login);
     await page.locator("#signin-phone").waitFor();
-    await page.evaluate(({ productId, variantId }) => {
-      localStorage.setItem("ecommerce_guest_cart", JSON.stringify([{ variantId, quantity: 2 }]));
-      localStorage.setItem("ecommerce_guest_wishlist", JSON.stringify([{
-        _id: productId, name: "Test Shirt", slug: "test-shirt", images: [], variants: [],
-      }]));
-    }, { productId, variantId });
+    await page.evaluate(
+      ({ productId, variantId }) => {
+        localStorage.setItem("ecommerce_guest_cart", JSON.stringify([{ variantId, quantity: 2 }]));
+        localStorage.setItem(
+          "ecommerce_guest_wishlist",
+          JSON.stringify([
+            {
+              _id: productId,
+              name: "Test Shirt",
+              slug: "test-shirt",
+              images: [],
+              variants: [],
+            },
+          ])
+        );
+      },
+      { productId, variantId }
+    );
     await page.reload();
     await page.locator("#signin-phone").fill(phone);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -214,22 +243,27 @@ test.describe("isolated storefront", () => {
     await expect(page).toHaveURL(/\/account\/profile\/?$/, { timeout: 60000 });
 
     async function contents() {
-      const read = async path => {
+      const read = async (path) => {
         const r = await page.request.get("/api/customers/" + path);
         expect(r.ok()).toBe(true);
         return (await r.json()).data;
       };
       return {
-        cart: (await read("cart")).items.map(item => [item.variantId, item.quantity]),
-        wishlist: (await read("wishlist")).products.map(item => item._id),
+        cart: (await read("cart")).items.map((item) => [item.variantId, item.quantity]),
+        wishlist: (await read("wishlist")).products.map((item) => item._id),
       };
     }
     const expected = { cart: [[variantId, 2]], wishlist: [productId] };
     await expect.poll(contents).toEqual(expected);
-    await expect.poll(() => page.evaluate(() =>
-      ["ecommerce_guest_cart", "ecommerce_guest_wishlist"].every(key =>
-        JSON.parse(localStorage.getItem(key) || "[]").length === 0)
-    )).toBe(true);
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          ["ecommerce_guest_cart", "ecommerce_guest_wishlist"].every(
+            (key) => JSON.parse(localStorage.getItem(key) || "[]").length === 0
+          )
+        )
+      )
+      .toBe(true);
     await exerciseSession(page, context);
     await page.goto("/account/profile");
     await expect(page.getByText("Sign in to view your account", { exact: true })).toBeVisible();
@@ -241,7 +275,8 @@ test.describe("isolated storefront", () => {
     await fixture.elapseSmsCooldown();
     const original = challenge(context.request, "+91" + phone);
     const logout = await page.request.post(auth + "/sign-out", {
-      headers: { Origin: "http://127.0.0.1:3138" }, data: {},
+      headers: { Origin: "http://127.0.0.1:3138" },
+      data: {},
     });
     expect(logout.ok()).toBe(true);
     expect((await original.verify(await original.issue())).status()).toBe(200);
@@ -260,18 +295,33 @@ test.describe("isolated storefront", () => {
       ["Travel Comb", "travel-comb", 699, 199],
     ]) {
       const product = await Product.create({
-        name, slug, category: category._id, brand: brand._id, status: "active",
+        name,
+        slug,
+        category: category._id,
+        brand: brand._id,
+        status: "active",
       });
-      await Variant.create({ product: product._id, sku: slug, price, salePrice, stock: 10, minPurchaseQuantity: slug === "travel-comb" ? 3 : 1 });
+      await Variant.create({
+        product: product._id,
+        sku: slug,
+        price,
+        salePrice,
+        stock: 10,
+        minPurchaseQuantity: slug === "travel-comb" ? 3 : 1,
+      });
     }
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/");
-    const card = name => page.locator("div.group").filter({
-      has: page.getByRole("link", { name, exact: true }),
-    }).first();
+    const card = (name) =>
+      page
+        .locator("div.group")
+        .filter({
+          has: page.getByRole("link", { name, exact: true }),
+        })
+        .first();
     const kit = card("Compact Sewing Kit");
     const comb = card("Travel Comb");
-    const button = item => item.locator("button[aria-busy]");
+    const button = (item) => item.locator("button[aria-busy]");
     await expect(button(comb)).toBeVisible();
     await expect(button(kit)).toBeVisible();
     for (const width of [320, 375, 390, 430]) {
@@ -280,11 +330,15 @@ test.describe("isolated storefront", () => {
       const b = await button(comb).boundingBox();
       expect(Math.abs(a.y - b.y)).toBeLessThan(1);
       expect(Math.abs(a.height - b.height)).toBeLessThan(1);
-      expect(Math.abs((await kit.boundingBox()).height - (await comb.boundingBox()).height)).toBeLessThan(1);
+      expect(
+        Math.abs((await kit.boundingBox()).height - (await comb.boundingBox()).height)
+      ).toBeLessThan(1);
     }
     let release;
-    const hold = new Promise(resolve => { release = resolve; });
-    await page.route("**/api/customers/cart/quote", async route => {
+    const hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    await page.route("**/api/customers/cart/quote", async (route) => {
       await hold;
       await route.continue();
     });
@@ -299,7 +353,9 @@ test.describe("isolated storefront", () => {
       release();
     }
     await expect(button(comb)).toHaveText(/In Cart/i);
-    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("ecommerce_guest_cart")));
+    const saved = await page.evaluate(() =>
+      JSON.parse(localStorage.getItem("ecommerce_guest_cart"))
+    );
     expect(saved).toMatchObject([{ quantity: 3 }]);
     await expect(button(kit)).toBeEnabled();
   });

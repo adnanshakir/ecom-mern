@@ -64,7 +64,7 @@ export async function approveReturnRefund(orderId, admin) {
         },
       },
     ],
-    { returnDocument: "before", updatePipeline: true },
+    { returnDocument: "before", updatePipeline: true }
   );
   if (!order) {
     const existing = await Order.findById(orderId).select("payment");
@@ -81,7 +81,7 @@ export async function approveReturnRefund(orderId, admin) {
       order,
       claim,
       "return_received",
-      Boolean(order.returnRefundApprovedAt),
+      Boolean(order.returnRefundApprovedAt)
     );
     const processed = refund.status === "processed";
     const result = await Order.updateOne(claim, {
@@ -133,7 +133,7 @@ export async function resolveOrderRefund(order, claimFilter, reason, reconcile =
         {
           $set: { "payment.refundAttempt": attempt },
           $unset: { "payment.refundId": 1 },
-        },
+        }
       );
       if (!reserved.matchedCount)
         throw new ApiError(409, "Refund is being reconciled by another request");
@@ -162,7 +162,7 @@ export async function resolveOrderRefund(order, claimFilter, reason, reconcile =
       orderNumber: order.orderNumber,
       reason,
     },
-    attempt,
+    attempt
   );
 }
 
@@ -202,7 +202,7 @@ export const recoverRefundForOrder = async (order) => {
         "payment.refundClaimedAt": claimedAt,
       },
     },
-    { returnDocument: "after" },
+    { returnDocument: "after" }
   );
   if (!claimed) {
     return (await Order.findById(order._id)) || order;
@@ -219,7 +219,7 @@ export const recoverRefundForOrder = async (order) => {
       claimed,
       claimFilter,
       "insufficient_stock_after_payment",
-      Boolean(claimed.payment.refundError || claimed.payment.refundAttempt),
+      Boolean(claimed.payment.refundError || claimed.payment.refundAttempt)
     );
     const processed = refund.status === "processed";
     const updated = await Order.findOneAndUpdate(
@@ -236,7 +236,7 @@ export const recoverRefundForOrder = async (order) => {
           fulfillmentRecoveryNeeded: !processed,
         },
       },
-      { returnDocument: "after" },
+      { returnDocument: "after" }
     );
     return updated || (await Order.findById(claimed._id)) || claimed;
   } catch (refundError) {
@@ -250,7 +250,7 @@ export const recoverRefundForOrder = async (order) => {
           fulfillmentRecoveryNeeded: true,
         },
       },
-      { returnDocument: "after" },
+      { returnDocument: "after" }
     );
     return updated || (await Order.findById(claimed._id)) || claimed;
   }

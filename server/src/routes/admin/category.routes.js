@@ -9,7 +9,10 @@ import {
 import { authenticate } from "../../middleware/authenticate.middleware.js";
 import { authorize } from "../../middleware/authorize.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
-import { createCategorySchema, updateCategorySchema } from "../../validations/admin/product.validation.js";
+import {
+  createCategorySchema,
+  updateCategorySchema,
+} from "../../validations/admin/product.validation.js";
 
 const router = express.Router();
 
@@ -32,14 +35,26 @@ router.get("/:id", authenticate, getCategoryById);
  * @desc    Create a category (top-level or nested via `parent`)
  * @access  Private (super_admin, admin)
  */
-router.post("/", authenticate, authorize("super_admin", "admin"), validate(createCategorySchema), createCategory);
+router.post(
+  "/",
+  authenticate,
+  authorize("super_admin", "admin"),
+  validate(createCategorySchema),
+  createCategory
+);
 
 /**
  * @route   PUT /api/categories/:id
  * @desc    Update a category
  * @access  Private (super_admin, admin)
  */
-router.put("/:id", authenticate, authorize("super_admin", "admin"), validate(updateCategorySchema), updateCategory);
+router.put(
+  "/:id",
+  authenticate,
+  authorize("super_admin", "admin"),
+  validate(updateCategorySchema),
+  updateCategory
+);
 
 /**
  * @route   DELETE /api/categories/:id

@@ -46,9 +46,7 @@ export function ConfirmDialog({
           <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
 
-        {error && (
-          <p className="text-sm text-destructive px-1">{error}</p>
-        )}
+        {error && <p className="text-sm text-destructive px-1">{error}</p>}
 
         <AlertDialogFooter>
           <AlertDialogCancel disabled={loading} onClick={onCancel}>

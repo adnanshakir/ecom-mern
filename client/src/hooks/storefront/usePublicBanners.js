@@ -37,9 +37,7 @@ export function BannersProvider({ initialBanners, children }) {
   return (
     <BannersContext.Provider
       value={{
-        banners: initialBanners
-          ? normalizePublicBanners(initialBanners)
-          : banners,
+        banners: initialBanners ? normalizePublicBanners(initialBanners) : banners,
         loading: !initialBanners && loading,
         error: initialBanners ? null : error,
       }}

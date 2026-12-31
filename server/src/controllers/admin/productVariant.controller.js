@@ -149,8 +149,13 @@ export const deleteVariant = async (req, res, next) => {
       }).session(session);
       if (!variant) throw new ApiError(404, "Variant not found");
       await guardRemoval(variant.product, variant._id, session);
-      if ((await ProductVariant.countDocuments({ product: variant.product }).session(session)) === 1) {
-        throw new ApiError(400, "Cannot delete the only variant of a product. Delete the product instead.");
+      if (
+        (await ProductVariant.countDocuments({ product: variant.product }).session(session)) === 1
+      ) {
+        throw new ApiError(
+          400,
+          "Cannot delete the only variant of a product. Delete the product instead."
+        );
       }
       await variant.deleteOne({ session });
     });

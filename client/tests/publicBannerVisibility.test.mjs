@@ -38,10 +38,7 @@ test("enabled custom content and server-supplied defaults still render normally"
   const banners = normalizePublicBanners({
     hero: {
       key: "hero",
-      slides: [
-        { image: { url: "/banner-1.png" }, order: 1 },
-        { isActive: false },
-      ],
+      slides: [{ image: { url: "/banner-1.png" }, order: 1 }, { isActive: false }],
     },
     bottom: {
       key: "bottom",
@@ -51,8 +48,5 @@ test("enabled custom content and server-supplied defaults still render normally"
   });
   assert.equal(banners.hero.slides.length, 1);
   assert.equal(banners.hero.slides[0].image.url, "/banner-1.webp");
-  assert.equal(
-    banners.bottom.image.url,
-    "https://ik.imagekit.io/test/real.jpg",
-  );
+  assert.equal(banners.bottom.image.url, "https://ik.imagekit.io/test/real.jpg");
 });

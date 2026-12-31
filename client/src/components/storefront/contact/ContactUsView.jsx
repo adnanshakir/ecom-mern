@@ -59,7 +59,10 @@ export function ContactUsView() {
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         {/* Hero Header */}
         <div className="mx-auto max-w-3xl text-center">
-          <Badge variant="outline" className="mb-3 px-3 py-1 text-xs font-semibold uppercase tracking-wide border-primary/30 text-primary bg-primary/5">
+          <Badge
+            variant="outline"
+            className="mb-3 px-3 py-1 text-xs font-semibold uppercase tracking-wide border-primary/30 text-primary bg-primary/5"
+          >
             <Sparkles className="mr-1.5 size-3.5" />
             24/7 Dedicated Support & Wholesale Desk (India)
           </Badge>
@@ -67,8 +70,9 @@ export function ContactUsView() {
             Get in Touch with <span className="text-primary">Fibio India</span>
           </h1>
           <p className="mt-3 text-base text-muted-foreground sm:text-lg">
-            Have questions about bulk orders, product availability, GST invoicing, shipping rates across India, or account management?
-            Our team is here to assist you every step of the way.
+            Have questions about bulk orders, product availability, GST invoicing, shipping rates
+            across India, or account management? Our team is here to assist you every step of the
+            way.
           </p>
         </div>
 
@@ -125,16 +129,24 @@ export function ContactUsView() {
               </div>
               <div>
                 <h2 className="text-xl font-bold text-foreground">Send Us a Message</h2>
-                <p className="text-xs text-muted-foreground">Fill out the form below and a representative will get back to you shortly.</p>
+                <p className="text-xs text-muted-foreground">
+                  Fill out the form below and a representative will get back to you shortly.
+                </p>
               </div>
             </div>
 
             {submitted ? (
               <div className="mt-8 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-6 text-center">
                 <CheckCircle2 className="mx-auto size-12 text-emerald-600" />
-                <h3 className="mt-3 text-lg font-bold text-foreground">Message Sent Successfully!</h3>
+                <h3 className="mt-3 text-lg font-bold text-foreground">
+                  Message Sent Successfully!
+                </h3>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  Thank you, <span className="font-semibold text-foreground">{formData.name}</span>. Your message regarding &quot;{formData.subject}&quot; has been received. Our team will contact you at <span className="font-semibold text-foreground">{formData.email}</span> within 2 hours.
+                  Thank you, <span className="font-semibold text-foreground">{formData.name}</span>.
+                  Your message regarding &quot;{formData.subject}&quot; has been received. Our team
+                  will contact you at{" "}
+                  <span className="font-semibold text-foreground">{formData.email}</span> within 2
+                  hours.
                 </p>
                 <Button className="mt-5" variant="outline" onClick={resetForm}>
                   Send Another Message
@@ -144,7 +156,9 @@ export function ContactUsView() {
               <form onSubmit={handleSubmit} className="mt-6 space-y-4">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-foreground">Your Name *</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-foreground">
+                      Your Name *
+                    </label>
                     <Input
                       name="name"
                       required
@@ -155,7 +169,9 @@ export function ContactUsView() {
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-foreground">Email Address *</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-foreground">
+                      Email Address *
+                    </label>
                     <Input
                       type="email"
                       name="email"
@@ -169,7 +185,9 @@ export function ContactUsView() {
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-foreground">Phone Number</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-foreground">
+                      Phone Number
+                    </label>
                     <Input
                       name="phone"
                       value={formData.phone}
@@ -179,7 +197,9 @@ export function ContactUsView() {
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-foreground">Company / Organization</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-foreground">
+                      Company / Organization
+                    </label>
                     <Input
                       name="company"
                       value={formData.company}
@@ -191,7 +211,9 @@ export function ContactUsView() {
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-foreground">Inquiry Type</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-foreground">
+                      Inquiry Type
+                    </label>
                     <select
                       name="inquiryType"
                       value={formData.inquiryType}
@@ -207,7 +229,9 @@ export function ContactUsView() {
                   </div>
 
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-foreground">Subject *</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-foreground">
+                      Subject *
+                    </label>
                     <Input
                       name="subject"
                       required
@@ -219,7 +243,9 @@ export function ContactUsView() {
                 </div>
 
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-foreground">Message Details *</label>
+                  <label className="mb-1.5 block text-xs font-semibold text-foreground">
+                    Message Details *
+                  </label>
                   <Textarea
                     name="message"
                     required
@@ -231,7 +257,12 @@ export function ContactUsView() {
                 </div>
 
                 <div className="pt-2">
-                  <Button type="submit" size="lg" className="w-full sm:w-auto px-8" disabled={submitting}>
+                  <Button
+                    type="submit"
+                    size="lg"
+                    className="w-full sm:w-auto px-8"
+                    disabled={submitting}
+                  >
                     {submitting ? (
                       "Sending Message..."
                     ) : (
@@ -254,7 +285,8 @@ export function ContactUsView() {
                 <h3 className="font-bold text-foreground">Wholesale & Enterprise Buyers</h3>
               </div>
               <p className="mt-2 text-xs text-muted-foreground leading-relaxed">
-                Interested in volume purchases across India or establishing a trade account with custom pricing, credit terms, and GST invoicing?
+                Interested in volume purchases across India or establishing a trade account with
+                custom pricing, credit terms, and GST invoicing?
               </p>
               <div className="mt-4 space-y-2 text-xs">
                 <div className="flex items-center gap-2 text-foreground">
@@ -277,16 +309,30 @@ export function ContactUsView() {
 
               <div className="mt-4 space-y-3 divide-y text-xs">
                 <div className="pt-3 first:pt-0">
-                  <p className="font-semibold text-foreground">What is the standard response time?</p>
-                  <p className="mt-1 text-muted-foreground">Our team responds to all customer inquiries within 1 to 2 business hours.</p>
+                  <p className="font-semibold text-foreground">
+                    What is the standard response time?
+                  </p>
+                  <p className="mt-1 text-muted-foreground">
+                    Our team responds to all customer inquiries within 1 to 2 business hours.
+                  </p>
                 </div>
                 <div className="pt-3">
-                  <p className="font-semibold text-foreground">How do I request a GST-compliant wholesale invoice?</p>
-                  <p className="mt-1 text-muted-foreground">Provide your GSTIN during checkout or select &quot;GST & Invoicing&quot; in the form dropdown above.</p>
+                  <p className="font-semibold text-foreground">
+                    How do I request a GST-compliant wholesale invoice?
+                  </p>
+                  <p className="mt-1 text-muted-foreground">
+                    Provide your GSTIN during checkout or select &quot;GST & Invoicing&quot; in the
+                    form dropdown above.
+                  </p>
                 </div>
                 <div className="pt-3">
-                  <p className="font-semibold text-foreground">Where can I track an existing order?</p>
-                  <p className="mt-1 text-muted-foreground">You can use our Track Order tool at top navigation or view your Order History under your Account menu.</p>
+                  <p className="font-semibold text-foreground">
+                    Where can I track an existing order?
+                  </p>
+                  <p className="mt-1 text-muted-foreground">
+                    You can use our Track Order tool at top navigation or view your Order History
+                    under your Account menu.
+                  </p>
                 </div>
               </div>
             </div>
@@ -297,7 +343,9 @@ export function ContactUsView() {
                 <div className="absolute inset-0 bg-gradient-to-tr from-primary/20 to-secondary/30 opacity-70" />
                 <div className="relative z-10 text-center p-4">
                   <MapPin className="mx-auto size-7 text-primary animate-bounce" />
-                  <p className="mt-1 text-xs font-bold text-foreground">Fibio Distribution HQ (India)</p>
+                  <p className="mt-1 text-xs font-bold text-foreground">
+                    Fibio Distribution HQ (India)
+                  </p>
                   <p className="text-[10px] text-muted-foreground">Bengaluru, Karnataka • India</p>
                 </div>
               </div>

@@ -57,11 +57,11 @@ const shipmentSchema = new mongoose.Schema(
     mockNdrFault: String,
     mockCancelOutcome: String,
   },
-  { timestamps: true, optimisticConcurrency: true },
+  { timestamps: true, optimisticConcurrency: true }
 );
 shipmentSchema.index(
   { mode: 1, awb: 1 },
-  { unique: true, partialFilterExpression: { awb: { $type: "string" } } },
+  { unique: true, partialFilterExpression: { awb: { $type: "string" } } }
 );
 
 shipmentSchema.index({ mode: 1, nextPollAt: 1 });

@@ -103,16 +103,11 @@ export const mergeBannersWithDefaults = async ({ publicOnly = false } = {}) => {
       }
       if (key === "hero" || key === "budget") {
         // An explicitly empty collection must remain empty.
-        let slides = Array.isArray(bannerMap[key].slides)
-          ? bannerMap[key].slides
-          : [];
+        let slides = Array.isArray(bannerMap[key].slides) ? bannerMap[key].slides : [];
 
         slides = slides.map((s) => {
           const u = s.image?.url || "";
-          if (
-            typeof u === "string" &&
-            (u.startsWith("/") || !u.startsWith("http"))
-          ) {
+          if (typeof u === "string" && (u.startsWith("/") || !u.startsWith("http"))) {
             return {
               ...s,
               image: { ...s.image, url: u.replace(/\.(png|webp)$/i, ".webp") },
@@ -211,8 +206,7 @@ export const updateBannerByKey = async (req, res) => {
           if (href.startsWith("/") && !href.startsWith("//")) return false;
           const url = new URL(href);
           return (
-            !["https:", "http:"].includes(url.protocol) ||
-            Boolean(url.username || url.password)
+            !["https:", "http:"].includes(url.protocol) || Boolean(url.username || url.password)
           );
         } catch {
           return true;
@@ -221,8 +215,7 @@ export const updateBannerByKey = async (req, res) => {
     )
       return res.status(400).json({
         success: false,
-        message:
-          "Enter a storefront path or a valid HTTP or HTTPS destination.",
+        message: "Enter a storefront path or a valid HTTP or HTTPS destination.",
       });
     let banner;
     if (key === "hero" || key === "budget") {
@@ -248,10 +241,7 @@ export const updateBannerByKey = async (req, res) => {
 
       const formattedSlides = slides.map((s, idx) => {
         let url = s.image?.url || "";
-        if (
-          typeof url === "string" &&
-          (url.startsWith("/") || !url.startsWith("http"))
-        ) {
+        if (typeof url === "string" && (url.startsWith("/") || !url.startsWith("http"))) {
           url = url.replace(/\.(png|webp)$/i, ".webp");
         }
         return {
@@ -276,7 +266,7 @@ export const updateBannerByKey = async (req, res) => {
             ...(isActive === undefined ? {} : { isActive }),
           },
         },
-        { returnDocument: "after", upsert: true, runValidators: true },
+        { returnDocument: "after", upsert: true, runValidators: true }
       );
     } else {
       const { title, subtitle, image, href, ctaText, isActive } = req.body;
@@ -301,7 +291,7 @@ export const updateBannerByKey = async (req, res) => {
       banner = await Banner.findOneAndUpdate(
         { key: "bottom" },
         { $set: updateData },
-        { returnDocument: "after", upsert: true, runValidators: true },
+        { returnDocument: "after", upsert: true, runValidators: true }
       );
     }
 

@@ -103,7 +103,7 @@ function Details({ records, review, busy }) {
 
 export default function RemittancesPage() {
   const [date, setDate] = useState(() =>
-    new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10),
+    new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10)
   );
   const [tab, setTab] = useState("details");
   const [search, setSearch] = useState("");
@@ -121,7 +121,7 @@ export default function RemittancesPage() {
           params: { date, page: summaryPage },
         })
       ).data,
-    [date, summaryPage],
+    [date, summaryPage]
   );
   const loadDetails = useCallback(
     async () =>
@@ -133,15 +133,15 @@ export default function RemittancesPage() {
           },
         })
       ).data.data,
-    [tab, page, date, search],
+    [tab, page, date, search]
   );
   const summaries = useOrderResource(
     allowed && date && "cod-summary:" + date + ":" + summaryPage,
-    loadSummaries,
+    loadSummaries
   );
   const details = useOrderResource(
     allowed && date && `cod-${tab}:${date}:${page}:${search}`,
-    loadDetails,
+    loadDetails
   );
   const mock = summaries.data?.mode === "mock";
   if (!allowed) return <p>Admin permission is required.</p>;
@@ -154,14 +154,14 @@ export default function RemittancesPage() {
       if (action === "mock") await api.patch("/shipping/mock/remittances", { date, scenario });
       const response = await api.post(
         "/shipping/remittances/" + (action === "review" ? "review" : "sync"),
-        body || { date },
+        body || { date }
       );
       setMessage(
         action === "review"
           ? "Review note saved."
           : response.data.data.detailsEnabled
             ? "Remittance date synchronized."
-            : "Summaries synchronized. Staging remittance details require a verified endpoint.",
+            : "Summaries synchronized. Staging remittance details require a verified endpoint."
       );
       summaries.reload();
       details.reload();

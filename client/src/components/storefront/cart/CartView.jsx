@@ -135,7 +135,10 @@ export function CartView() {
               const thumbnail = variant?.images?.[0]?.url || product?.images?.[0]?.url;
               const pending = isPending(item.variantId);
               const minimum = variant?.minPurchaseQuantity ?? 1;
-              const maximum = Math.min(variant?.stock ?? 0, variant?.maxPurchaseQuantity ?? Infinity);
+              const maximum = Math.min(
+                variant?.stock ?? 0,
+                variant?.maxPurchaseQuantity ?? Infinity
+              );
 
               return (
                 <div

@@ -21,9 +21,7 @@ export function RecentlyViewedProducts({ currentProductId }) {
         <h2 className="text-xl font-bold tracking-tight text-foreground sm:text-2xl">
           Recently Viewed Products
         </h2>
-        <p className="text-xs text-muted-foreground mt-1">
-          Items you recently looked at.
-        </p>
+        <p className="text-xs text-muted-foreground mt-1">Items you recently looked at.</p>
       </div>
 
       <ProductScrollRow products={items} />

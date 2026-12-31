@@ -1,7 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, RotateCcw, FileSpreadsheet, CheckCircle2, AlertTriangle, Undo2 } from "lucide-react";
+import {
+  Loader2,
+  RotateCcw,
+  FileSpreadsheet,
+  CheckCircle2,
+  AlertTriangle,
+  Undo2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -82,9 +89,11 @@ export function ImportJobsList({ jobs, showRollback, rollingBackId, onRollback }
                     {job.fileName}
                   </p>
                   <p className="text-[11px] text-muted-foreground">
-                    <span className="font-semibold text-foreground">{job.successCount || 0}</span> imported,{" "}
-                    <span>{job.skippedCount || 0}</span> skipped
-                    {job.user?.name && <span className="hidden sm:inline"> · by {job.user.name}</span>}
+                    <span className="font-semibold text-foreground">{job.successCount || 0}</span>{" "}
+                    imported, <span>{job.skippedCount || 0}</span> skipped
+                    {job.user?.name && (
+                      <span className="hidden sm:inline"> · by {job.user.name}</span>
+                    )}
                     <span> · {timeAgo(job.createdAt)}</span>
                   </p>
                 </div>
@@ -128,7 +137,8 @@ export function ImportJobsList({ jobs, showRollback, rollingBackId, onRollback }
           <AlertDialogHeader>
             <AlertDialogTitle>Undo Import</AlertDialogTitle>
             <AlertDialogDescription>
-              Undo import &quot;{jobToRollback?.fileName}&quot;? This will remove all products, variants, categories, and brands created by this import.
+              Undo import &quot;{jobToRollback?.fileName}&quot;? This will remove all products,
+              variants, categories, and brands created by this import.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

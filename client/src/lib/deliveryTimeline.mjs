@@ -140,7 +140,7 @@ export function deliveryMilestones(order, shipment, events = trackingEvents(ship
     cancelled || paymentPending ? -1 : stages.findIndex(([key]) => key === order.orderStatus);
   return stages.map(([key, label, statuses], index) => {
     const scanTime = events.find(
-      (event) => statuses.includes(event.status) && Number.isFinite(Date.parse(event.at)),
+      (event) => statuses.includes(event.status) && Number.isFinite(Date.parse(event.at))
     )?.at;
     const complete =
       index < active || (key === "delivered" && index === active) || (index === 0 && active === -1);

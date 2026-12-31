@@ -42,16 +42,12 @@ export function LowStockCard({ items = [], count = 0 }) {
                 <p className="truncate text-sm font-medium text-foreground">
                   {item.product?.name || "Product"}
                 </p>
-                <p className="truncate text-xs text-muted-foreground font-mono">
-                  {item.sku}
-                </p>
+                <p className="truncate text-xs text-muted-foreground font-mono">{item.sku}</p>
               </div>
               <span
                 className={cn(
                   "shrink-0 inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium tabular-nums",
-                  item.stock === 0
-                    ? "bg-red-500/10 text-red-400"
-                    : "bg-amber-500/10 text-amber-400"
+                  item.stock === 0 ? "bg-red-500/10 text-red-400" : "bg-amber-500/10 text-amber-400"
                 )}
               >
                 {item.stock === 0 ? "Out of stock" : `${item.stock} left`}

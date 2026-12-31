@@ -36,7 +36,7 @@ const schema = new mongoose.Schema(
       },
     },
   },
-  { timestamps: true },
+  { timestamps: true }
 );
 schema.index({ mode: 1, provider: 1, awb: 1, scanKey: 1 }, { unique: true });
 schema.index({ mode: 1, status: 1, failedAt: -1, _id: -1 });
