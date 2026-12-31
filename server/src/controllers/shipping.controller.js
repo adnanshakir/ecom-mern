@@ -4,9 +4,20 @@ import { config } from "../config/config.js";
 import { customerCartRates } from "../services/cartPricing.js";
 import Order from "../models/customer/order.model.js";
 import ApiError from "../utils/apiError.js";
+import Product from "../models/admin/product.model.js";
+import { paymentEligibility } from "../services/catalogPolicies.js";
 const send = (res, data) => res.json({ success: true, mode: config.shipping.mode, data });
-export const serviceability = async (req, res) =>
-  send(res, await provider.checkServiceability(req.body.pincode));
+export const serviceability = async (req, res) => {
+  const { pincode, productId } = req.body;
+  if (!productId) return send(res, await provider.checkServiceability(pincode));
+  const product = await Product.findOne({ _id: productId, status: "active" })
+    .select("name paymentPolicy")
+    .lean();
+  if (!product) throw new ApiError(404, "Product not found");
+  const destination = await provider.checkServiceability(pincode);
+  const { eligibility, reasons } = paymentEligibility([product], destination);
+  return send(res, { ...destination, ...eligibility, eligibilityReasons: reasons });
+};
 export const rates = async (req, res) => {
   const { orderId, addressId, paymentMethod } = req.body;
   const profile = req.customerProfile;
@@ -16,12 +27,12 @@ export const rates = async (req, res) => {
     );
     if (!order) throw new ApiError(404, "Order not found");
     const method = order.payment.method === "cod" ? "cod" : "prepaid";
+    if (paymentMethod && paymentMethod !== method)
+      throw new ApiError(422, "Payment method differs from the order");
     if (
-      order.paymentTestShippingApplied &&
       order.shippingMode === config.shipping.mode &&
       order.shippingPackage &&
-      order.shippingOption &&
-      (!paymentMethod || paymentMethod === method)
+      order.shippingOption
     ) {
       return send(res, {
         mode: order.shippingMode,

@@ -6,3 +6,6 @@ shipping-test-results/
 blob-report/
 .auth/
 .env*
+
+manual-admin-results/
+manual-admin-report/

@@ -1,18 +1,34 @@
 "use client";
 
 import { useState } from "react";
-import { Loader2, Plus, Upload, Link as LinkIcon, X, CheckCircle2, AlertCircle } from "lucide-react";
+import {
+  Loader2,
+  Plus,
+  Upload,
+  Link as LinkIcon,
+  X,
+  CheckCircle2,
+  AlertCircle,
+} from "lucide-react";
 import { uploadImages as adminUploadImages } from "@/services/admin/images";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024; // 5MB limit
-const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif"];
+const ALLOWED_IMAGE_TYPES = [
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+];
 
 export function ImageUploader({
   images = [],
   value,
   onChange,
+  sortable = false,
   maxImages = 4,
   singleImage = false,
   label = "Images",
@@ -30,10 +46,10 @@ export function ImageUploader({
   const currentImages = Array.isArray(rawValue)
     ? rawValue.map((img) => (typeof img === "string" ? { url: img, fileId: "" } : img))
     : rawValue?.url
-    ? [rawValue]
-    : typeof rawValue === "string" && rawValue
-    ? [{ url: rawValue, fileId: "" }]
-    : [];
+      ? [rawValue]
+      : typeof rawValue === "string" && rawValue
+        ? [{ url: rawValue, fileId: "" }]
+        : [];
 
   const effectiveMax = singleImage ? 1 : maxImages;
 
@@ -69,8 +85,14 @@ export function ImageUploader({
         );
         return;
       }
-      if (file.type && !ALLOWED_IMAGE_TYPES.includes(file.type.toLowerCase()) && !file.type.startsWith("image/")) {
-        setError(`File "${file.name}" is not a supported image format. Please upload JPEG, PNG, or WebP.`);
+      if (
+        file.type &&
+        !ALLOWED_IMAGE_TYPES.includes(file.type.toLowerCase()) &&
+        !file.type.startsWith("image/")
+      ) {
+        setError(
+          `File "${file.name}" is not a supported image format. Please upload JPEG, PNG, or WebP.`
+        );
         return;
       }
     }
@@ -93,7 +115,8 @@ export function ImageUploader({
       emitChange([...currentImages, ...uploaded]);
     } catch (err) {
       setError(
-        err.response?.data?.message || "Failed to upload image. Please verify file size is under 5MB and try again."
+        err.response?.data?.message ||
+          "Failed to upload image. Please verify file size is under 5MB and try again."
       );
     } finally {
       setUploading(false);
@@ -120,6 +143,19 @@ export function ImageUploader({
     emitChange(currentImages.filter((_, i) => i !== index));
   };
 
+  const [drag, setDrag] = useState(null);
+  function move(from, to) {
+    if (uploading || from === to || !currentImages[to]) return;
+    const next = [...currentImages];
+    next.splice(to, 0, ...next.splice(from, 1));
+    emitChange(next);
+  }
+  function target(event) {
+    const tile = document.elementFromPoint(event.clientX, event.clientY)?.closest("[data-tile]");
+    return tile && tile.parentElement === event.currentTarget.parentElement.parentElement
+      ? Number(tile.dataset.tile)
+      : -1;
+  }
   const canAddMore = currentImages.length < effectiveMax;
 
   return (
@@ -161,6 +197,11 @@ export function ImageUploader({
       </div>
 
       {/* Image Preview Cards */}
+      {sortable && currentImages.length > 1 && (
+        <p className="text-xs text-muted-foreground">
+          Drag photos to reorder or focus a photo and use the arrow keys. First photo is primary.
+        </p>
+      )}
       {currentImages.length > 0 && (
         <div className="flex flex-wrap gap-3 pt-1">
           {currentImages.map((img, i) => {
@@ -174,6 +215,8 @@ export function ImageUploader({
             return (
               <div
                 key={img.fileId || img.url || i}
+                data-tile={i}
+                style={drag?.to === i ? { outline: "2px solid currentColor" } : undefined}
                 className={
                   isSingle
                     ? "group relative w-full max-w-lg h-48 sm:h-60 overflow-hidden rounded-lg border bg-muted/30 shrink-0 flex items-center justify-center"
@@ -186,20 +229,54 @@ export function ImageUploader({
                   alt=""
                   className={isSingle ? "size-full object-contain" : "size-full object-cover"}
                 />
+                {sortable && (
+                  <button
+                    type="button"
+                    disabled={uploading}
+                    className="absolute inset-0 flex touch-none select-none items-end justify-center cursor-grab active:cursor-grabbing focus-visible:ring-2 focus-visible:ring-inset"
+                    aria-label={`Move photo ${i + 1} of ${currentImages.length}`}
+                    onPointerDown={(event) => {
+                      if (event.button !== 0 || !event.isPrimary) return;
+                      event.currentTarget.setPointerCapture(event.pointerId);
+                      setDrag({ from: i, to: i });
+                    }}
+                    onPointerMove={(event) => {
+                      if (drag?.from === i) setDrag({ from: i, to: target(event) });
+                    }}
+                    onPointerUp={(event) => {
+                      if (drag?.from === i) move(i, target(event));
+                      setDrag(null);
+                    }}
+                    onLostPointerCapture={() => setDrag(null)}
+                    onKeyDown={(event) => {
+                      const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[
+                        event.key
+                      ];
+                      if (!delta) return;
+                      event.preventDefault();
+                      move(i, i + delta);
+                    }}
+                  >
+                    <span className="w-full bg-black/70 py-1 text-[10px] text-white">
+                      {i === 0 ? "Primary image" : i + 1}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
+                  disabled={uploading}
                   onClick={() => handleRemove(i)}
                   className={
                     isSingle
                       ? "absolute right-2.5 top-2.5 flex items-center gap-1.5 rounded-full bg-black/75 px-3 py-1 text-xs font-medium text-white shadow-md transition-opacity hover:bg-destructive"
-                      : "absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100"
+                      : "absolute right-1 top-1 rounded-full bg-black/70 p-1 text-white opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100"
                   }
                   title="Remove image"
                 >
                   <X className="size-3.5" />
                   {isSingle && <span>Remove</span>}
                 </button>
-                {img.fileId && (
+                {!sortable && img.fileId && (
                   <span className="absolute bottom-2.5 left-2.5 rounded bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white">
                     ImageKit
                   </span>
@@ -223,9 +300,12 @@ export function ImageUploader({
               ) : (
                 <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 w-full">
                   <Upload className="size-5 text-muted-foreground" />
-                  <span className="text-xs font-medium text-foreground">Click to upload file(s)</span>
+                  <span className="text-xs font-medium text-foreground">
+                    Click to upload file(s)
+                  </span>
                   <span className="text-[10px] text-muted-foreground">
-                    PNG, JPG, WEBP up to 5MB ({effectiveMax - currentImages.length} slot{effectiveMax - currentImages.length === 1 ? "" : "s"} remaining)
+                    PNG, JPG, WEBP up to 5MB ({effectiveMax - currentImages.length} slot
+                    {effectiveMax - currentImages.length === 1 ? "" : "s"} remaining)
                   </span>
                   <span className="mt-1 inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
                     💡 Tip: Upload .WEBP images for 90%+ faster loading & smaller size

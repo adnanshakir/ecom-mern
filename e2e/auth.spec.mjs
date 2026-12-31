@@ -262,7 +262,7 @@ test.describe("isolated storefront", () => {
       const product = await Product.create({
         name, slug, category: category._id, brand: brand._id, status: "active",
       });
-      await Variant.create({ product: product._id, sku: slug, price, salePrice, stock: 10 });
+      await Variant.create({ product: product._id, sku: slug, price, salePrice, stock: 10, minPurchaseQuantity: slug === "travel-comb" ? 3 : 1 });
     }
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto("/");
@@ -289,6 +289,7 @@ test.describe("isolated storefront", () => {
       await route.continue();
     });
     try {
+      await expect(button(comb)).toHaveText(/Add 3 to Cart/i);
       await button(comb).click();
       await expect(button(comb)).toBeDisabled();
       await expect(button(comb).locator(".animate-spin")).toHaveCount(1);
@@ -298,6 +299,8 @@ test.describe("isolated storefront", () => {
       release();
     }
     await expect(button(comb)).toHaveText(/In Cart/i);
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("ecommerce_guest_cart")));
+    expect(saved).toMatchObject([{ quantity: 3 }]);
     await expect(button(kit)).toBeEnabled();
   });
 });

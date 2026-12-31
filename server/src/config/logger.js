@@ -3,10 +3,11 @@ import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
 import { runtimeEnv } from "./env.js";
 
+const lastPollLog = new Map();
 const context = new AsyncLocalStorage();
 const ranks = { debug: 10, info: 20, warn: 30, error: 40, silent: 100 };
 const sensitiveKey =
-  /phone|mobile|recipient|authorization|cookie|password|secret|token|authkey|api.?key|private.?key|otp|body|headers|mongo.*uri|serviceAccount/i;
+  /address|postal|street|line[12]|payload|csv|phone|mobile|recipient|authorization|cookie|password|secret|token|authkey|api.?key|private.?key|otp|body|headers|mongo.*uri|serviceAccount/i;
 
 export function sanitize(value, key = "", depth = 0) {
   if (sensitiveKey.test(key)) return "[REDACTED]";
@@ -44,6 +45,8 @@ export function sanitize(value, key = "", depth = 0) {
 
 export function createLogger({
   level = () => config.logLevel,
+  pretty = config.appEnv === "development" && !config.isTest,
+  color = Boolean(process.stdout.isTTY),
   write = (line, severity) => console[severity === "debug" ? "info" : severity](line),
 } = {}) {
   return Object.fromEntries(
@@ -55,14 +58,39 @@ export function createLogger({
           if (ranks[severity] < ranks[level()]) return;
           // Logging must never break authentication or a business operation.
           try {
+            const record = {
+              time: new Date().toISOString(),
+              level: severity,
+              event: sanitize(event),
+              requestId: context.getStore()?.requestId,
+              ...sanitize(fields),
+            };
+            if (!pretty) return write(JSON.stringify(record), severity);
+            const colors = { GET: 36, POST: 32, PUT: 33, PATCH: 33, DELETE: 31 };
+            const method = color
+              ? "\x1b[" + (colors[record.method] ?? 37) + "m" + record.method + "\x1b[0m"
+              : record.method;
+            const details = record.method
+              ? [method, record.route, record.status, record.durationMs + "ms", record.event].join(
+                  " "
+                )
+              : severity.toUpperCase() +
+                " " +
+                record.event +
+                " " +
+                JSON.stringify(sanitize(fields));
+            const frames =
+              fields.error instanceof Error
+                ? String(fields.error.stack ?? "")
+                    .split("\n")
+                    .slice(1, 9)
+                    .filter((line) => line.trimStart().startsWith("at "))
+                    .map((line) => sanitize(line))
+                    .join("\n")
+                : "";
             write(
-              JSON.stringify({
-                time: new Date().toISOString(),
-                level: severity,
-                event: sanitize(event),
-                requestId: context.getStore()?.requestId,
-                ...sanitize(fields),
-              }),
+              [record.time.slice(11, 19), details, record.requestId].filter(Boolean).join(" ") +
+                (frames ? "\n" + frames : ""),
               severity
             );
           } catch {
@@ -84,7 +112,17 @@ export function requestLogging(req, res, next) {
   context.run({ requestId }, () => {
     res.on("finish", () => {
       // Route patterns avoid logging customer IDs, phone numbers or query values.
-      const route = req.route?.path ? `${req.baseUrl || ""}${req.route.path}` : "unmatched";
+      const preflight =
+        req.method === "OPTIONS" &&
+        Boolean(req.headers["access-control-request-method"]) &&
+        Boolean(res.getHeader("Access-Control-Allow-Methods"));
+      const route = req.route?.path
+        ? `${req.baseUrl || ""}${req.route.path}`
+        : preflight
+          ? "cors.preflight"
+          : res.statusCode === 404
+            ? "unmatched"
+            : "middleware";
       const fields = {
         requestId,
         method: req.method,
@@ -94,7 +132,19 @@ export function requestLogging(req, res, next) {
       };
       if (res.statusCode >= 500) logger.error("http.completed", fields);
       else if (res.statusCode >= 400) logger.warn("http.completed", fields);
-      else logger.debug("http.completed", fields);
+      else if (fields.durationMs >= 1500) logger.warn("http.slow", fields);
+      else if (!preflight && route !== "/health") {
+        const poll =
+          req.method === "GET" &&
+          ["/api/orders/stats", "/api/shipping/operations/alerts", "/api/dashboard/stats"].includes(
+            route
+          );
+        const now = Date.now();
+        if (!poll || now - (lastPollLog.get(route) ?? 0) >= 60000) {
+          if (poll) lastPollLog.set(route, now);
+          logger.debug("http.completed", fields);
+        }
+      }
     });
     next();
   });

@@ -33,6 +33,10 @@ const inventoryMovementSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    sku: String,
+    reference: { type: String, trim: true },
+    requestId: String,
+    requestDetails: String,
     user: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
@@ -48,6 +52,15 @@ const inventoryMovementSchema = new mongoose.Schema(
     },
   },
   { timestamps: true }
+);
+
+inventoryMovementSchema.index({ variant: 1, createdAt: -1, _id: -1 });
+inventoryMovementSchema.index(
+  { user: 1, requestId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { requestId: { $type: "string" } },
+  }
 );
 
 const InventoryMovement = mongoose.model("InventoryMovement", inventoryMovementSchema);

@@ -2,7 +2,7 @@
 // effective price (salePrice if set, else price) across all variants.
 export function getDisplayPrice(variants) {
   if (!variants?.length) return null;
-  const prices = variants.map((v) => v.salePrice || v.price);
+  const prices = variants.map((v) => v.salePrice ?? v.price);
   return Math.min(...prices);
 }
 

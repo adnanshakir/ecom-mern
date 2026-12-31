@@ -1,3 +1,9 @@
+import {
+  nestedCreateVariantSchema,
+  updateProductSchema,
+} from "../validations/admin/product.validation.js";
+import { combinationKey, normalizeSku } from "../services/catalogProducts.js";
+import { shippingReadiness } from "../services/catalogShipping.js";
 import Category from "../models/admin/category.model.js";
 import Brand from "../models/admin/brand.model.js";
 import Product from "../models/admin/product.model.js";
@@ -19,18 +25,14 @@ function findCategoryCI(name, parentId, session) {
     name: { $regex: pattern, $options: "i" },
     parent: parentId,
   };
-  return session
-    ? Category.findOne(query).session(session)
-    : Category.findOne(query);
+  return session ? Category.findOne(query).session(session) : Category.findOne(query);
 }
 
 function findBrandCI(name, session) {
   const trimmed = name.trim();
   const pattern = `^${escapeRegex(trimmed)}$`;
   const query = { name: { $regex: pattern, $options: "i" } };
-  return session
-    ? Brand.findOne(query).session(session)
-    : Brand.findOne(query);
+  return session ? Brand.findOne(query).session(session) : Brand.findOne(query);
 }
 
 // ── Preview-time helpers (read-only — no session, no create) ─────────────────
@@ -77,6 +79,8 @@ export const HEADER_CANDIDATES = {
   barcode: ["Barcode", "Variant Barcode"],
   price: ["Price", "Sale Price", "Discount Price"],
   compareAtPrice: ["Compare-at price", "Compare-at Price", "Regular Price", "Original Price"],
+  mrp: ["MRP"],
+  sellingPrice: ["Selling price"],
   costPrice: ["Cost per item", "Cost Per Item", "Cost Price", "Cost"],
   stock: ["Inventory quantity", "Stock", "Quantity"],
   vendor: ["Vendor", "Brand"],
@@ -107,11 +111,27 @@ const getRowValue = (row, candidateKeys) => {
   return "";
 };
 
+function gallery(row, column, errors) {
+  const cell = getRowValue(row, [column]);
+  if (!cell) return null;
+  try {
+    const urls = JSON.parse(cell);
+    if (!Array.isArray(urls) || urls.some((value) => typeof value !== "string" || !value.trim()))
+      throw new Error();
+    if (column === "Variant gallery" && urls.length > 4) throw new Error();
+    return [...new Set(urls)];
+  } catch {
+    errors.push("Row " + row.__rowNumber + ", " + column + " must be a JSON array of image URLs");
+    return [];
+  }
+}
+
 // groups raw CSV rows into { product, variants[] } structures by "URL handle"
 export const groupRowsByProduct = (rows) => {
   const groups = new Map();
 
-  for (const row of rows) {
+  for (const [index, record] of rows.entries()) {
+    const row = { ...record, __rowNumber: index + 2 };
     const handle = getRowValue(row, HEADER_CANDIDATES.handle);
     if (!handle) continue; // rows without a handle can't be grouped — flagged as an error elsewhere
 
@@ -124,7 +144,7 @@ export const groupRowsByProduct = (rows) => {
     // the parent row is the one carrying Title/Name (Shopify leaves it blank on variant-only rows)
     const title = getRowValue(row, HEADER_CANDIDATES.title);
     if (title) {
-      group.parentRow = row;
+      group.parentRow ??= row;
     }
     group.variantRows.push(row);
   }
@@ -166,6 +186,15 @@ export const mapGroupToProduct = async (group) => {
   }
 
   for (const row of variantRows) {
+    const urls = gallery(row, "Product gallery", errors);
+    if (urls) {
+      for (const url of urls)
+        if (!seenUrls.has(url)) {
+          seenUrls.add(url);
+          productImages.push({ url, position: productImages.length, altText: "" });
+        }
+      continue;
+    }
     const src = getRowValue(row, HEADER_CANDIDATES.productImage);
     if (src && !seenUrls.has(src)) {
       seenUrls.add(src);
@@ -182,8 +211,11 @@ export const mapGroupToProduct = async (group) => {
   productImages.sort((a, b) => a.position - b.position);
 
   const variants = variantRows.map((row, index) => {
+    const field = (label) => getRowValue(row, [label]);
+    const numeric = (label) => (field(label) === "" ? undefined : Number(field(label)));
     const variantErrors = [];
-    const sku = getRowValue(row, HEADER_CANDIDATES.sku);
+    const imageUrls = gallery(row, "Variant gallery", variantErrors);
+    const sku = normalizeSku(getRowValue(row, HEADER_CANDIDATES.sku));
     const barcode = getRowValue(row, HEADER_CANDIDATES.barcode) || undefined;
     const rawPrice = getRowValue(row, HEADER_CANDIDATES.price);
     const rawComparePrice = getRowValue(row, HEADER_CANDIDATES.compareAtPrice);
@@ -196,16 +228,27 @@ export const mapGroupToProduct = async (group) => {
     // - `price`: Regular / Original Price (e.g. ₹5,499)
     // - `salePrice`: Discounted / Sale Price (e.g. ₹4,499)
     const numPrice = rawPrice && !isNaN(Number(rawPrice)) ? Number(rawPrice) : null;
-    const numCompare = rawComparePrice && !isNaN(Number(rawComparePrice)) ? Number(rawComparePrice) : null;
+    const numCompare =
+      rawComparePrice && !isNaN(Number(rawComparePrice)) ? Number(rawComparePrice) : null;
 
-    if (numPrice === null && numCompare === null) {
+    const mrp = numeric("MRP");
+    const sellingPrice = numeric("Selling price");
+    if (
+      mrp === undefined &&
+      sellingPrice === undefined &&
+      numPrice === null &&
+      numCompare === null
+    ) {
       variantErrors.push("Missing or invalid Price");
     }
 
     let price = 0;
     let salePrice = undefined;
 
-    if (numPrice !== null && numCompare !== null) {
+    if (mrp !== undefined || sellingPrice !== undefined) {
+      price = mrp;
+      salePrice = sellingPrice;
+    } else if (numPrice !== null && numCompare !== null) {
       if (numPrice === numCompare) {
         price = numPrice;
         salePrice = undefined;
@@ -224,30 +267,26 @@ export const mapGroupToProduct = async (group) => {
     }
 
     const rawCost = getRowValue(row, HEADER_CANDIDATES.costPrice);
-    const costPrice =
-      rawCost && !isNaN(Number(rawCost)) && Number(rawCost) >= 0 ? Number(rawCost) : undefined;
-
-    if (rawStock && isNaN(Number(rawStock))) {
-      variantErrors.push("Invalid Inventory quantity");
-    }
-    const stock = rawStock ? Number(rawStock) || 0 : 0;
+    const costPrice = rawCost ? Number(rawCost) : undefined;
+    if ((rawPrice && numPrice === null) || (rawComparePrice && numCompare === null))
+      variantErrors.push("Invalid legacy price column");
+    const stock = rawStock ? Number(rawStock) : 0;
 
     const options = [];
-    if (row["Option1 name"] && row["Option1 value"]) {
-      options.push({ name: row["Option1 name"], value: row["Option1 value"] });
+    for (let ordinal = 1; ordinal <= 4; ordinal++) {
+      const name = field("Option" + ordinal + " name");
+      const value = field("Option" + ordinal + " value");
+      if (Boolean(name) !== Boolean(value))
+        variantErrors.push("Enter both name and value for option " + ordinal);
+      if (name && value) options.push({ name, value });
     }
-    if (row["Option2 name"] && row["Option2 value"]) {
-      options.push({ name: row["Option2 name"], value: row["Option2 value"] });
-    }
-    if (row["Option3 name"] && row["Option3 value"]) {
-      options.push({ name: row["Option3 name"], value: row["Option3 value"] });
-    }
-
-    const variantImage = getRowValue(row, HEADER_CANDIDATES.variantImage) || null;
-    const rawWeight = getRowValue(row, HEADER_CANDIDATES.weight);
-
-    return {
-      rowIndex: index,
+    const rawWeight = field("Packed weight") || getRowValue(row, HEADER_CANDIDATES.weight);
+    const dimensionHeaders = [
+      ["length", "Packed length (cm)"],
+      ["width", "Packed width (cm)"],
+      ["height", "Packed height (cm)"],
+    ];
+    const input = {
       sku,
       barcode,
       price,
@@ -255,14 +294,63 @@ export const mapGroupToProduct = async (group) => {
       costPrice,
       stock,
       options,
-      image: variantImage,
-      weight: rawWeight && !isNaN(Number(rawWeight))
-        ? { value: Number(rawWeight), unit: "g" }
+      hsnCode: field("HSN code") || undefined,
+      gstRate: numeric("GST rate (%)"),
+      minPurchaseQuantity: numeric("Minimum quantity"),
+      maxPurchaseQuantity: numeric("Maximum quantity"),
+      lowStockThreshold: numeric("Low-stock threshold"),
+      weight: rawWeight
+        ? { value: Number(rawWeight), unit: field("Packed weight unit") || "g" }
         : undefined,
+      dimensionsCm: dimensionHeaders.some(([, column]) => field(column))
+        ? Object.fromEntries(dimensionHeaders.map(([key, column]) => [key, numeric(column)]))
+        : undefined,
+      ...(field("Variant active") && {
+        isActive: field("Variant active").toLowerCase() === "true",
+      }),
+    };
+    if (
+      field("Variant active") &&
+      !["true", "false"].includes(field("Variant active").toLowerCase())
+    )
+      variantErrors.push("Variant active must be true or false");
+    const validated = nestedCreateVariantSchema.safeParse(input);
+    if (!validated.success)
+      variantErrors.push(
+        ...validated.error.issues.map(({ path, message }) => path.join(".") + ": " + message)
+      );
+    if (
+      input.maxPurchaseQuantity != null &&
+      input.maxPurchaseQuantity < (input.minPurchaseQuantity ?? 1)
+    )
+      variantErrors.push("Maximum quantity must be at least the minimum");
+    return {
+      ...(validated.success ? validated.data : input),
+      rowIndex: index,
+      rowNumber: row.__rowNumber,
+      imageUrls,
+      image: getRowValue(row, HEADER_CANDIDATES.variantImage) || null,
       errors: variantErrors,
       valid: variantErrors.length === 0,
     };
   });
+
+  const combinations = new Set();
+  for (const variant of variants.filter(
+    (entry) => entry.isActive !== false && entry.options.length
+  )) {
+    const names = variant.options.map(({ name }) => name.trim().toLowerCase());
+    if (new Set(names).size !== names.length) {
+      variant.valid = false;
+      variant.errors.push("Duplicate option name within a variant");
+    }
+    const key = combinationKey(variant.options);
+    if (combinations.has(key)) {
+      variant.valid = false;
+      variant.errors.push("Duplicate variant combination");
+    }
+    combinations.add(key);
+  }
 
   // Derive optionTypes from variant options
   const optionTypesMap = new Map();
@@ -284,9 +372,41 @@ export const mapGroupToProduct = async (group) => {
   const metaTitle = getRowValue(parentRow, HEADER_CANDIDATES.seoTitle);
   const metaDescription = getRowValue(parentRow, HEADER_CANDIDATES.seoDescription);
   const rawKeywords = getRowValue(parentRow, HEADER_CANDIDATES.seoKeywords);
-  const keywords = rawKeywords ? rawKeywords.split(",").map((k) => k.trim()).filter(Boolean) : [];
+  const keywords = rawKeywords
+    ? rawKeywords
+        .split(",")
+        .map((k) => k.trim())
+        .filter(Boolean)
+    : [];
 
+  const shared = (label) => getRowValue(parentRow, [label]);
+  const weight = shared("Shared packed weight");
+  const size = [
+    ["length", "Shared length (cm)"],
+    ["width", "Shared width (cm)"],
+    ["height", "Shared height (cm)"],
+  ];
+  const catalogFields = {
+    featured: shared("Featured").toLowerCase() === "true",
+    keyFeatures: shared("Key features"),
+    productDimensions: shared("Product dimensions"),
+    paymentPolicy: shared("Payment policy") || undefined,
+    shippingPolicy: shared("Shipping policy") || undefined,
+    shippingDefaults: {
+      weight: weight
+        ? { value: Number(weight), unit: shared("Shared weight unit") || "g" }
+        : undefined,
+      dimensionsCm: size.some(([, label]) => shared(label))
+        ? Object.fromEntries(
+            size.map(([key, label]) => [key, shared(label) ? Number(shared(label)) : undefined])
+          )
+        : undefined,
+    },
+  };
+  for (const variant of variants)
+    variant.warnings = shippingReadiness(variant, catalogFields).reasons;
   const productData = {
+    ...catalogFields,
     name: title,
     description: getRowValue(parentRow, HEADER_CANDIDATES.description),
     images: productImages,
@@ -304,6 +424,11 @@ export const mapGroupToProduct = async (group) => {
     },
   };
 
+  const productValidation = updateProductSchema.safeParse(productData);
+  if (!productValidation.success)
+    errors.push(
+      ...productValidation.error.issues.map(({ path, message }) => path.join(".") + ": " + message)
+    );
   const allVariantsValid = variants.every((v) => v.valid);
 
   return {

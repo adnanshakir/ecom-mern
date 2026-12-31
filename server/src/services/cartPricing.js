@@ -4,17 +4,23 @@ import ProductVariant from "../models/admin/productVariant.model.js";
 import { config } from "../config/config.js";
 import { logger } from "../config/logger.js";
 import Cart from "../models/customer/cart.model.js";
+import ApiError from "../utils/apiError.js";
 import { qualifiesForPaymentTestShipping } from "./paymentTestShipping.js";
 import { normalizeShippingAddress } from "../utils/shippingAddress.js";
+import { applyFreeShipping, assertPaymentMethod, paymentEligibility } from "./catalogPolicies.js";
 
 const publicImages = (images) => (images || []).map(({ url }) => ({ url }));
 
 export async function priceCart(requestedItems, delivery, customerProfile) {
   const variants = await ProductVariant.find(
     { _id: { $in: requestedItems.map((item) => item.variantId ?? item.variant) }, isActive: true },
-    "sku hsnCode price salePrice stock images options product"
+    "sku hsnCode gstRate price salePrice stock images options product minPurchaseQuantity maxPurchaseQuantity"
   )
-    .populate({ path: "product", match: { status: "active" }, select: "name slug images" })
+    .populate({
+      path: "product",
+      match: { status: "active" },
+      select: "name slug images paymentPolicy shippingPolicy",
+    })
     .lean();
   const variantsById = new Map(variants.map((variant) => [String(variant._id), variant]));
   const requestedQuantities = new Map();
@@ -47,8 +53,15 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
       hasUnavailableItems = true;
       return { _id: item._id, variantId, quantity, availability: "unavailable" };
     }
-    const availability =
-      requestedQuantities.get(variantId) > variant.stock ? "insufficient_stock" : "available";
+    const requested = requestedQuantities.get(variantId);
+    const quantityRestricted =
+      requested < (variant.minPurchaseQuantity ?? 1) ||
+      requested > (variant.maxPurchaseQuantity ?? Infinity);
+    const availability = quantityRestricted
+      ? "unavailable"
+      : requestedQuantities.get(variantId) > variant.stock
+        ? "insufficient_stock"
+        : "available";
     hasUnavailableItems ||= availability !== "available";
     subtotalPaise += linePaise;
     discountPaise += listLinePaise - linePaise;
@@ -57,6 +70,12 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
       variantId,
       quantity,
       availability,
+      ...(quantityRestricted && {
+        quantityLimits: {
+          minimum: variant.minPurchaseQuantity ?? 1,
+          maximum: variant.maxPurchaseQuantity ?? null,
+        },
+      }),
       unitPrice: unitPaise / 100,
       lineTotal: linePaise / 100,
       listLineTotal: listLinePaise / 100,
@@ -64,29 +83,36 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
         _id: variant._id,
         sku: variant.sku,
         hsnCode: variant.hsnCode,
+        gstRate: variant.gstRate,
         price: variant.price,
         salePrice: variant.salePrice,
         stock: variant.stock,
+        minPurchaseQuantity: variant.minPurchaseQuantity ?? 1,
+        maxPurchaseQuantity: variant.maxPurchaseQuantity ?? null,
         images: publicImages(variant.images),
         options: variant.options,
         product: { ...variant.product, images: publicImages(variant.product.images) },
       },
     };
   });
-  const eligibility = delivery?.includeEligibility
+  const products = [
+    ...new Map(
+      items
+        .filter((item) => item.variant)
+        .map(({ variant: { product } }) => [String(product._id), product])
+    ).values(),
+  ];
+  const destination = delivery?.includeEligibility
     ? await checkoutEligibility(delivery.address)
     : null;
+  const policy = paymentEligibility(products, destination);
+  const { eligibility, reasons: eligibilityReasons } = policy;
   let deliveryQuote;
   let deliveryError;
   let paymentTestShippingApplied = false;
-  if (
-    delivery &&
-    items.length &&
-    !hasUnavailableItems &&
-    (!eligibility || eligibility[delivery.method])
-  ) {
+  if (delivery && items.length && !hasUnavailableItems && eligibility[delivery.method]) {
     try {
-      deliveryQuote = await shippingRates(items, delivery.address, delivery.method, eligibility);
+      deliveryQuote = await shippingRates(items, delivery.address, delivery.method, destination);
       paymentTestShippingApplied = qualifiesForPaymentTestShipping({
         customerProfile,
         items,
@@ -95,15 +121,33 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
       });
       if (paymentTestShippingApplied) {
         normalizeShippingAddress(delivery.address);
-        const selected = { ...deliveryQuote.options[0], chargePaise: 0 };
+        const selected = {
+          ...deliveryQuote.options[0],
+          carrierChargePaise: deliveryQuote.options[0].chargePaise,
+          chargePaise: 0,
+        };
         deliveryQuote = {
           ...deliveryQuote,
           options: [selected, ...deliveryQuote.options.slice(1)],
         };
         logger.info("checkout.shipping_exemption_applied", { shippingMode: deliveryQuote.mode });
+      } else if (
+        products.length &&
+        products.every((product) => product.shippingPolicy === "free")
+      ) {
+        deliveryQuote = applyFreeShipping(deliveryQuote, delivery.method);
       }
     } catch (error) {
-      if (!eligibility || error.code !== "NO_ELIGIBLE_COURIER") throw error;
+      if (
+        !delivery.includeEligibility ||
+        ![
+          "NO_ELIGIBLE_COURIER",
+          "INVALID_PARCEL",
+          "PARCEL_LIMIT_EXCEEDED",
+          "SHIPPING_MEASUREMENTS_REQUIRED",
+        ].includes(error.code)
+      )
+        throw error;
       deliveryError = { message: error.message, code: error.code };
     }
   }
@@ -132,6 +176,9 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
               deliveryQuote.options[0].courier,
               deliveryQuote.options[0].service,
               deliveryQuote.parcel,
+              ...(deliveryQuote.options[0].carrierChargePaise != null
+                ? [deliveryQuote.options[0].carrierChargePaise]
+                : []),
             ]
           : []),
         items
@@ -148,7 +195,8 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
   return {
     items,
     ...(paymentTestShippingApplied && { paymentTestShippingApplied }),
-    ...(eligibility && { eligibility }),
+    eligibility,
+    eligibilityReasons,
     ...(deliveryQuote && { delivery: deliveryQuote }),
     ...(deliveryError && { deliveryError }),
     pricing: {
@@ -166,6 +214,7 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
         items.length > 0 &&
         !hasUnavailableItems &&
         hasSafeTotal &&
+        (eligibility.prepaid || eligibility.cod) &&
         (!delivery || Boolean(deliveryQuote)),
     },
   };
@@ -183,12 +232,8 @@ export async function priceCustomerCart(profile, delivery) {
 export async function customerCartRates(profile, address, method) {
   const items = await customerCartItems(profile);
   const quote = await priceCart(items, { address, method }, profile);
-  return (
-    quote.delivery ??
-    shippingRates(
-      items.map(({ variant, quantity }) => ({ variantId: variant, quantity })),
-      address,
-      method
-    )
-  );
+  assertPaymentMethod({ reasons: quote.eligibilityReasons }, method);
+  if (!quote.delivery)
+    throw new ApiError(422, "Cart contains items unavailable for delivery", "CART_UNAVAILABLE");
+  return quote.delivery;
 }

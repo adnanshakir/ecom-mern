@@ -63,7 +63,7 @@ const statusMap = new Map(
     "rto out for delivery": "rto_in_transit",
     "rto undelivered": "rto_in_transit",
     "rto delivered": "rto_delivered",
-  }),
+  })
 );
 const normalize = (value) => statusMap.get(String(value).toLowerCase()) ?? "unknown";
 
@@ -223,6 +223,8 @@ export function ithinkProvider(settings) {
           product_price: i.unitPrice,
           product_sku: i.sku,
           product_hsn_code: i.hsnCode,
+          product_tax_rate: i.gstRate ?? undefined,
+          product_img_url: i.image || undefined,
         })),
         shipment_length: parcel.lengthCm,
         shipment_width: parcel.widthCm,
@@ -322,7 +324,7 @@ export function ithinkProvider(settings) {
       const { data } = await post(
         "remittance/get_details",
         { remittance_date: date },
-        settings.remittanceDetailsUrl,
+        settings.remittanceDetailsUrl
       );
       return remittanceRows(data, remittanceDetail);
     },
@@ -348,7 +350,7 @@ export function ithinkProvider(settings) {
       const matches = rows(data).filter(
         (row) =>
           String(row.order) === bookingReference &&
-          (!shipment.awb || String(row.awb_no) === shipment.awb),
+          (!shipment.awb || String(row.awb_no) === shipment.awb)
       );
       if (matches.length !== 1 || !/^[a-z\d-]{1,80}$/i.test(String(matches[0].awb_no ?? "")))
         throw new ApiError(409, "A unique carrier booking could not be confirmed");

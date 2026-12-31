@@ -1,3 +1,5 @@
+import { cleanText } from "./cleanText.mjs";
+export { cleanText } from "./cleanText.mjs";
 import { serverEnvironment } from "./serverEnvironment.mjs";
 import { canIndex, siteOrigin } from "./siteConfig.mjs";
 import { categoryPath, productPath } from "./storefrontQuery.js";
@@ -15,20 +17,6 @@ const indexable = { index: true, follow: true, "max-image-preview": "large" };
 
 export function absoluteUrl(path) {
   return new URL(path, siteOrigin).href;
-}
-
-export function cleanText(value = "") {
-  const entities = { amp: "&", apos: "'", gt: ">", lt: "<", nbsp: " ", quot: '"' };
-  return String(value ?? "")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (match, code) => {
-      if (code[0] !== "#") return entities[code.toLowerCase()] ?? match;
-      const point =
-        code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1));
-      return point > 0 && point <= 0x10ffff ? String.fromCodePoint(point) : match;
-    })
-    .replace(/\s+/g, " ")
-    .trim();
 }
 
 export function pageMetadata({ path, title, description, image, imageAlt, index = true }) {

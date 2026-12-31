@@ -1,10 +1,9 @@
 "use client";
 
-import {
-  HelpCircle,
-  Download,
-  CheckCircle2,
-} from "lucide-react";
+import { toast } from "sonner";
+import { downloadCatalogCsv } from "@/services/admin/csvImport";
+
+import { HelpCircle, Download, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -24,6 +23,35 @@ import {
 } from "@/components/ui/table";
 
 const HEADER_SPEC = [
+  ...[
+    ["Product gallery", "Ordered JSON array of product image URLs. First image is primary."],
+    ["Variant gallery", "Ordered JSON array of up to four URLs for this variant only."],
+    ["Packed weight", "Variant weight override. Leave blank to use the shared weight."],
+    ["Packed weight unit", "g, kg, lb or oz. Defaults to g when weight is supplied."],
+    [
+      "Packed length (cm), Packed width (cm), Packed height (cm)",
+      "Supply all three positive variant dimensions or leave all blank.",
+    ],
+    ["Shared packed weight, Shared weight unit", "Default packed weight for the product."],
+    [
+      "Shared length (cm), Shared width (cm), Shared height (cm)",
+      "Default packed dimensions for the product.",
+    ],
+    ["Low-stock threshold", "Optional whole number of units."],
+    ["Minimum quantity, Maximum quantity", "Optional purchase bounds in whole units."],
+    ["HSN code, GST rate (%)", "Optional tax metadata. Preserve leading zeros in HSN codes."],
+    ["Variant active, Featured", "Use true or false. Featured belongs to the product."],
+    ["Catalog status", "Exports current status. New imports always start as drafts."],
+    ["Payment policy", "all, prepaid_only or cod_only."],
+    ["Shipping policy", "standard or free."],
+    ["Key features, Product dimensions", "Descriptive text at product level."],
+  ].map(([field, note]) => ({
+    field,
+    required: false,
+    headers: field.split(", "),
+    example: "",
+    note,
+  })),
   {
     field: "Product Title",
     required: true,
@@ -55,14 +83,14 @@ const HEADER_SPEC = [
   {
     field: "Regular Price (MRP)",
     required: true,
-    headers: ["Compare-at price", "Regular Price", "Original Price"],
+    headers: ["MRP", "Compare-at price", "Regular Price", "Original Price"],
     example: "5499",
     note: "Original price before discount (strikethrough price).",
   },
   {
     field: "Sale Price (Selling)",
-    required: true,
-    headers: ["Price", "Sale Price", "Discount Price"],
+    required: false,
+    headers: ["Selling price", "Price", "Sale Price", "Discount Price"],
     example: "4499",
     note: "Final discounted price paid by the customer.",
   },
@@ -82,14 +110,14 @@ const HEADER_SPEC = [
   },
   {
     field: "Brand / Vendor",
-    required: false,
+    required: true,
     headers: ["Vendor", "Brand"],
     example: "Nike",
     note: "Manufacturer or brand name. Auto-created if missing.",
   },
   {
     field: "Product Category",
-    required: false,
+    required: true,
     headers: ["Product category", "Category"],
     example: "Footwear > Sneakers",
     note: "Hierarchical category path separated by '>'.",
@@ -118,7 +146,12 @@ const HEADER_SPEC = [
   {
     field: "Variant Options",
     required: false,
-    headers: ["Option1 name / Option1 value", "Option2 name / Option2 value"],
+    headers: [
+      "Option1 name / Option1 value",
+      "Option2 name / Option2 value",
+      "Option3 name / Option3 value",
+      "Option4 name / Option4 value",
+    ],
     example: "Option1 name: Color, Option1 value: Black",
     note: "Variant attributes like Size, Color, or Material.",
   },
@@ -152,22 +185,10 @@ const HEADER_SPEC = [
   },
 ];
 
-const SAMPLE_CSV_CONTENT = `Title,URL handle,Description,SEO Title,SEO Description,SEO Keywords,Vendor,Product category,Category Image URL,SKU,Barcode,Option1 name,Option1 value,Price,Compare-at price,Cost per item,Inventory quantity,Weight value (grams),Product Image URL,Image position
-Nike Air Max 270,nike-air-max-270,Premium lifestyle sneakers with max air unit.,Buy Nike Air Max 270 Online | Fibio Wholesale,Get Nike Air Max 270 at best wholesale price. Breathable mesh upper & Max Air unit.,nike; sneakers; air max; wholesale,Nike,Footwear > Sneakers,https://images.unsplash.com/photo-1549298916-b41d501d3772,NAM270-BLK-9,883412345,Color,Black,4499,5499,2800,15,450,https://images.unsplash.com/photo-1542291026-7eec264c27ff,1
-,nike-air-max-270,,,,,,Nike,Footwear > Sneakers,https://images.unsplash.com/photo-1549298916-b41d501d3772,NAM270-WHT-9,883412346,Color,White,4499,5499,2800,10,450,https://images.unsplash.com/photo-1595950653106-6c9ebd614d3a,2
-Urban Graphic Hoodie,urban-graphic-hoodie,Soft heavyweight fleece hoodie.,Buy Urban Graphic Hoodie | Fibio Wholesale,Soft heavyweight fleece hoodie at bulk rates.,hoodie; puma; apparel; fleece,Puma,Apparel > Hoodies,https://images.unsplash.com/photo-1516257984-b1b4d707412e,UGH-BLK-M,883412347,Size,Medium,2999,3999,1800,30,650,https://images.unsplash.com/photo-1556905055-8f358a7a47b2,1
-`;
-
 export function handleDownloadSampleCsv() {
-  const blob = new Blob([SAMPLE_CSV_CONTENT], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.setAttribute("href", url);
-  link.setAttribute("download", "sample-product-import.csv");
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  return downloadCatalogCsv("example").catch(() =>
+    toast.error("Unable to download the CSV template.")
+  );
 }
 
 export function CsvColumnGuideModal({ open, onOpenChange }) {
@@ -208,11 +229,24 @@ export function CsvColumnGuideModal({ open, onOpenChange }) {
                   3-Price System, Category Images &amp; Rich HTML Description Rules
                 </span>
                 <p className="leading-relaxed text-emerald-700/90 dark:text-emerald-300/90">
-                  1. <strong>Prices Supported:</strong> Selling Price (<code>Price</code>), Regular Price (<code>Compare-at price</code>), and Wholesale Cost (<code>Cost per item</code> — seller only).
+                  Product gallery and Variant gallery accept ordered JSON arrays of HTTPS image
+                  URLs. The first URL is primary. A gallery takes precedence over its single-image
+                  column. Blank variant measurements inherit shared measurements. For spreadsheet
+                  safety, text starting with =, +, - or @ after whitespace gets a leading
+                  apostrophe. Import keeps that apostrophe. Review those cells before importing.
                   <br />
-                  2. <strong>Category Image Rule:</strong> Attached to top-level <em>Parent Category</em> (e.g. &quot;Footwear&quot; in &quot;Footwear &gt; Sneakers&quot;).
+                  1. <strong>Prices Supported:</strong> Selling Price (<code>Price</code>), Regular
+                  Price (<code>Compare-at price</code>), and Wholesale Cost (
+                  <code>Cost per item</code> — seller only).
                   <br />
-                  3. <strong>Rich Description:</strong> Accepts HTML formatting (<code>&lt;h2&gt;</code> headings, <code>&lt;ul&gt;&lt;li&gt;</code> bullet lists, <code>&lt;strong&gt;</code> bold text) in the <code>Description</code> / <code>Body (HTML)</code> column.
+                  2. <strong>Category Image Rule:</strong> Attached to top-level{" "}
+                  <em>Parent Category</em> (e.g. &quot;Footwear&quot; in &quot;Footwear &gt;
+                  Sneakers&quot;).
+                  <br />
+                  3. <strong>Rich Description:</strong> Accepts HTML formatting (
+                  <code>&lt;h2&gt;</code> headings, <code>&lt;ul&gt;&lt;li&gt;</code> bullet lists,{" "}
+                  <code>&lt;strong&gt;</code> bold text) in the <code>Description</code> /{" "}
+                  <code>Body (HTML)</code> column.
                 </p>
               </div>
             </div>

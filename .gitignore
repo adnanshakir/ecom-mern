@@ -17,3 +17,4 @@ client/*.log
 /*.log
 environments
 artifacts
+/client/.next-e2e*/

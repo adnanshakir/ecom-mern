@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import imagekit from "../../utils/imagekit.js";
 import ApiError from "../../utils/apiError.js";
 
@@ -26,6 +27,7 @@ export const uploadImage = async (req, res, next) => {
       })),
     });
   } catch (err) {
+    logger.warn("image.upload_failed");
     next(err);
   }
 };

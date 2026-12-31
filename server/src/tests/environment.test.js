@@ -205,3 +205,24 @@ it("shares canonical and alternate origins without a second setting", () => {
   expect(config.betterAuth.trustedOrigins).toEqual(config.allowedOrigins);
   expect(() => loadConfig({ ...base, FRONTEND_URL: ", ," })).toThrow("FRONTEND_URL");
 });
+it("formats local request lines with duration and correlation and sanitizes event details", () => {
+  const lines = [];
+  const local = createLogger({
+    level: () => "debug",
+    pretty: true,
+    color: false,
+    write: (s) => lines.push(s),
+  });
+  local.debug("http.completed", {
+    method: "GET",
+    route: "/api/products",
+    status: 200,
+    durationMs: 12,
+    requestId: "fixture-request",
+  });
+  expect(lines[0]).toMatch(
+    /^\d{2}:\d{2}:\d{2} GET \/api\/products 200 12ms http.completed fixture-request$/
+  );
+  local.warn("image.upload_failed", { address: "private fixture", payload: "private fixture" });
+  expect(lines[1]).not.toContain("private fixture");
+});

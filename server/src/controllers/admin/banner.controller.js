@@ -1,3 +1,4 @@
+import { logger } from "../../config/logger.js";
 import { Banner } from "../../models/admin/banner.model.js";
 
 export const DEFAULT_BANNERS = {
@@ -74,12 +75,12 @@ export const DEFAULT_BANNERS = {
 
 /**
  * Merges DB banners with DEFAULT_BANNERS.
- * Shared by both admin getAllBanners (filter = {}) and public getPublicBanners (filter = { isActive: true }).
- * @param {Object} filter — Mongoose query filter passed to Banner.find()
+ * Defaults apply only to unconfigured slots. Public results retain an explicit
+ * disabled marker rather than dropping a saved row and resurrecting its defaults.
  * @returns {Object} banner map keyed by slot name (hero, bottom, budget)
  */
-export const mergeBannersWithDefaults = async (filter = {}) => {
-  const dbBanners = await Banner.find(filter).lean();
+export const mergeBannersWithDefaults = async ({ publicOnly = false } = {}) => {
+  const dbBanners = await Banner.find({}).lean();
   const bannerMap = {};
 
   dbBanners.forEach((b) => {
@@ -91,27 +92,43 @@ export const mergeBannersWithDefaults = async (filter = {}) => {
 
   keys.forEach((key) => {
     if (bannerMap[key]) {
+      const isActive = bannerMap[key].isActive !== false;
+      if (publicOnly && !isActive) {
+        result[key] = {
+          key,
+          isActive: false,
+          ...(key === "bottom" ? {} : { slides: [] }),
+        };
+        return;
+      }
       if (key === "hero" || key === "budget") {
-        let slides =
-          bannerMap[key].slides && bannerMap[key].slides.length > 0
-            ? bannerMap[key].slides
-            : DEFAULT_BANNERS[key].slides;
+        // An explicitly empty collection must remain empty.
+        let slides = Array.isArray(bannerMap[key].slides)
+          ? bannerMap[key].slides
+          : [];
 
         slides = slides.map((s) => {
           const u = s.image?.url || "";
-          if (typeof u === "string" && (u.startsWith("/") || !u.startsWith("http"))) {
-            return { ...s, image: { ...s.image, url: u.replace(/\.(png|webp)$/i, ".webp") } };
+          if (
+            typeof u === "string" &&
+            (u.startsWith("/") || !u.startsWith("http"))
+          ) {
+            return {
+              ...s,
+              image: { ...s.image, url: u.replace(/\.(png|webp)$/i, ".webp") },
+            };
           }
           return s;
         });
 
-        // If filtering for public view (filter.isActive), restrict to active slides
-        if (filter.isActive) {
+        // Admins retain disabled slides so they can re-enable them.
+        if (publicOnly) {
           slides = slides.filter((s) => s.isActive !== false);
         }
 
         result[key] = {
           key,
+          isActive,
           slides: [...slides].sort((a, b) => (a.order || 0) - (b.order || 0)),
         };
       } else {
@@ -122,7 +139,10 @@ export const mergeBannersWithDefaults = async (filter = {}) => {
           typeof bottomImg?.url === "string" &&
           (bottomImg.url.startsWith("/") || !bottomImg.url.startsWith("http"))
         ) {
-          bottomImg = { ...bottomImg, url: bottomImg.url.replace(/\.(png|webp)$/i, ".webp") };
+          bottomImg = {
+            ...bottomImg,
+            url: bottomImg.url.replace(/\.(png|webp)$/i, ".webp"),
+          };
         }
 
         result[key] = {
@@ -132,7 +152,7 @@ export const mergeBannersWithDefaults = async (filter = {}) => {
         };
       }
     } else {
-      result[key] = DEFAULT_BANNERS[key];
+      result[key] = { ...DEFAULT_BANNERS[key], isActive: true };
     }
   });
 
@@ -177,9 +197,42 @@ export const updateBannerByKey = async (req, res) => {
       });
     }
 
+    const links =
+      key === "bottom"
+        ? [req.body.href]
+        : Array.isArray(req.body.slides)
+          ? req.body.slides.map((s) => s?.href)
+          : [];
+    if (
+      links.some((href) => {
+        if (!href) return false;
+        try {
+          if (typeof href !== "string" || /[\\\s]/.test(href)) return true;
+          if (href.startsWith("/") && !href.startsWith("//")) return false;
+          const url = new URL(href);
+          return (
+            !["https:", "http:"].includes(url.protocol) ||
+            Boolean(url.username || url.password)
+          );
+        } catch {
+          return true;
+        }
+      })
+    )
+      return res.status(400).json({
+        success: false,
+        message:
+          "Enter a storefront path or a valid HTTP or HTTPS destination.",
+      });
     let banner;
     if (key === "hero" || key === "budget") {
-      const { slides } = req.body;
+      const { slides, isActive } = req.body;
+      if (isActive !== undefined && typeof isActive !== "boolean") {
+        return res.status(400).json({
+          success: false,
+          message: "isActive must be a boolean",
+        });
+      }
       if (!Array.isArray(slides)) {
         return res.status(400).json({
           success: false,
@@ -195,7 +248,10 @@ export const updateBannerByKey = async (req, res) => {
 
       const formattedSlides = slides.map((s, idx) => {
         let url = s.image?.url || "";
-        if (typeof url === "string" && (url.startsWith("/") || !url.startsWith("http"))) {
+        if (
+          typeof url === "string" &&
+          (url.startsWith("/") || !url.startsWith("http"))
+        ) {
           url = url.replace(/\.(png|webp)$/i, ".webp");
         }
         return {
@@ -213,8 +269,14 @@ export const updateBannerByKey = async (req, res) => {
 
       banner = await Banner.findOneAndUpdate(
         { key },
-        { $set: { key, slides: formattedSlides } },
-        { returnDocument: "after", upsert: true, runValidators: true }
+        {
+          $set: {
+            key,
+            slides: formattedSlides,
+            ...(isActive === undefined ? {} : { isActive }),
+          },
+        },
+        { returnDocument: "after", upsert: true, runValidators: true },
       );
     } else {
       const { title, subtitle, image, href, ctaText, isActive } = req.body;
@@ -224,7 +286,10 @@ export const updateBannerByKey = async (req, res) => {
       if (subtitle !== undefined) updateData.subtitle = subtitle;
       if (image !== undefined) {
         let imgObj = { ...image };
-        if (typeof imgObj.url === "string" && (imgObj.url.startsWith("/") || !imgObj.url.startsWith("http"))) {
+        if (
+          typeof imgObj.url === "string" &&
+          (imgObj.url.startsWith("/") || !imgObj.url.startsWith("http"))
+        ) {
           imgObj.url = imgObj.url.replace(/\.(png|webp)$/i, ".webp");
         }
         updateData.image = imgObj;
@@ -236,10 +301,11 @@ export const updateBannerByKey = async (req, res) => {
       banner = await Banner.findOneAndUpdate(
         { key: "bottom" },
         { $set: updateData },
-        { returnDocument: "after", upsert: true, runValidators: true }
+        { returnDocument: "after", upsert: true, runValidators: true },
       );
     }
 
+    logger.info("banner.updated", { placement: key });
     return res.status(200).json({
       success: true,
       message: "Banner updated successfully",

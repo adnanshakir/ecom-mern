@@ -1,64 +1,71 @@
 import { logger } from "../../config/logger.js";
 import Product from "../../models/admin/product.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
-import Category from "../../models/admin/category.model.js";
-import Brand from "../../models/admin/brand.model.js";
 import ApiError from "../../utils/apiError.js";
-import { generateUniqueSlug } from "../../utils/slugify.js";
-import { escapeRegex } from "../../utils/escapeRegex.js";
+import { generateUniqueSlug, slugify } from "../../utils/slugify.js";
+import { queryCatalog } from "../../services/adminCatalog.js";
+import Order from "../../models/customer/order.model.js";
+import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
 import { logActivity } from "../../utils/activityLogger.js";
-import { adjustStock } from "../../utils/inventory.js";
-import { notifyRestock } from "../../services/notificationTriggers.js";
+import {
+  addCatalogVariant,
+  assertPublishable,
+  editCatalogVariant,
+  validateReferences,
+  withShippingReadiness,
+} from "../../services/catalogProducts.js";
+import {
+  getEffectiveVariantPrice,
+  notifyPriceDrop,
+  notifyRestock,
+} from "../../services/notificationTriggers.js";
 import mongoose from "mongoose";
+import { catalogReadinessReport } from "../../services/catalogReadiness.js";
+import { updateProductSchema } from "../../validations/admin/product.validation.js";
+
+export const getCatalogReadiness = async (req, res) => {
+  res.json({ success: true, data: await catalogReadinessReport() });
+};
 
 // ---------------- CREATE ----------------
 // expects: { ...productFields, variants: [{ sku, price, stock, ... }, ...] }
 export const createProduct = async (req, res, next) => {
-  const session = await mongoose.startSession();
-  session.startTransaction();
-
-  let product, createdVariants, finalVariants;
-
+  let product, finalVariants;
   try {
-    const { variants, ...productData } = req.body;
-
-    const categoryExists = await Category.findById(productData.category);
-    if (!categoryExists) throw new ApiError(400, "Category not found");
-
-    const brandExists = await Brand.findById(productData.brand);
-    if (!brandExists) throw new ApiError(400, "Brand not found");
-
-    const slug = await generateUniqueSlug(Product, productData.name);
-
-    [product] = await Product.create([{ ...productData, slug }], { session });
-
-    // create variants with stock 0 first — the ledger is the source of truth,
-    // so initial stock gets set via adjustStock, not written directly
-    const variantDocs = variants.map((v) => ({ ...v, stock: 0, product: product._id }));
-    createdVariants = await ProductVariant.insertMany(variantDocs, { session }); // no `const` — assign to outer var
-
-    for (let i = 0; i < createdVariants.length; i++) {
-      const initialStock = variants[i].stock || 0;
-      if (initialStock > 0) {
-        await adjustStock({
-          variantId: createdVariants[i]._id,
-          type: "initial",
-          quantity: initialStock,
-          reason: "Initial stock on product creation",
-          userId: req.user.id,
-          session,
-        });
+    const { variants, simpleVariant, ...productData } = req.body;
+    const requestedVariants = variants ?? (simpleVariant ? [simpleVariant] : []);
+    if (productData.status === "active") assertPublishable(productData, requestedVariants);
+    await mongoose.connection.transaction(async (session) => {
+      await validateReferences(productData, session);
+      const id = new mongoose.Types.ObjectId();
+      const slug =
+        productData.slug ??
+        (await generateUniqueSlug(Product, slugify(productData.name) || `product-${id}`, session));
+      [product] = await Product.create(
+        [
+          {
+            ...productData,
+            _id: id,
+            slug,
+            canonicalSlugLocked: productData.status === "active" || undefined,
+          },
+        ],
+        { session }
+      );
+      finalVariants = [];
+      for (const variant of requestedVariants) {
+        finalVariants.push(
+          await addCatalogVariant(product._id, variant, {
+            session,
+            userId: req.user.id,
+            reason: "Initial stock on product creation",
+            siblings: finalVariants,
+          })
+        );
       }
-    }
-
-    finalVariants = await ProductVariant.find({ product: product._id }).session(session); // no `const`
-
-    await session.commitTransaction();
+    });
   } catch (err) {
-    await session.abortTransaction();
     return next(err);
-  } finally {
-    session.endSession();
   }
 
   await logActivity({
@@ -76,81 +83,93 @@ export const createProduct = async (req, res, next) => {
 
   res.status(201).json({
     success: true,
-    data: { ...product.toObject(), variants: finalVariants },
+    data: withShippingReadiness(product, finalVariants),
   });
 };
+
+export async function duplicateProduct(req, res) {
+  const data = await mongoose.connection.transaction(async (session) => {
+    const source = await Product.findById(req.params.id).lean().session(session);
+    if (!source) throw new ApiError(404, "Product not found");
+    const name = (source.name.slice(0, 193) + " (copy)").trim();
+    const fields = Object.fromEntries(
+      [
+        "description",
+        "category",
+        "brand",
+        "images",
+        "keyFeatures",
+        "productDimensions",
+        "shippingDefaults",
+        "paymentPolicy",
+        "shippingPolicy",
+        "optionTypes",
+        "seo",
+      ]
+        .filter((k) => source[k] != null)
+        .map((k) => [k, source[k]])
+    );
+    const [product] = await Product.create(
+      [
+        {
+          ...fields,
+          name,
+          slug: await generateUniqueSlug(Product, slugify(name), session),
+          status: "draft",
+        },
+      ],
+      { session }
+    );
+    const copies = [];
+    for (const variant of await ProductVariant.find({ product: source._id })
+      .lean()
+      .session(session)) {
+      const fields = Object.fromEntries(
+        [
+          "price",
+          "salePrice",
+          "costPrice",
+          "options",
+          "images",
+          "weight",
+          "dimensionsCm",
+          "hsnCode",
+          "gstRate",
+          "isActive",
+          "minPurchaseQuantity",
+          "maxPurchaseQuantity",
+          "lowStockThreshold",
+        ]
+          .filter((k) => variant[k] != null)
+          .map((k) => [k, variant[k]])
+      );
+      copies.push(
+        await addCatalogVariant(product._id, fields, {
+          session,
+          userId: req.user.id,
+          siblings: copies,
+        })
+      );
+    }
+    return withShippingReadiness(product, copies);
+  });
+  await logActivity({
+    userId: req.user.id,
+    action: "create",
+    resource: "Product",
+    resourceId: data._id,
+    description: "Duplicated product as draft",
+  });
+  res.status(201).json({ success: true, data });
+}
 
 // ---------------- GET ALL (with filters + population) ----------------
 export const getProducts = async (req, res, next) => {
   try {
-    const { category, brand, status, featured, search, page = 1, limit = 20 } = req.query;
-
-    const filter = {};
-    if (category) {
-      if (mongoose.Types.ObjectId.isValid(category)) {
-        filter.category = category;
-      } else {
-        return res.status(200).json({
-          success: true,
-          data: [],
-          pagination: { total: 0, page: Number(page), pages: 0 },
-        });
-      }
+    if (req.query.selection === "ids") {
+      return res.json({ success: true, data: await queryCatalog(req.query, true) });
     }
-
-    if (brand) {
-      if (mongoose.Types.ObjectId.isValid(brand)) {
-        filter.brand = brand;
-      } else {
-        return res.status(200).json({
-          success: true,
-          data: [],
-          pagination: { total: 0, page: Number(page), pages: 0 },
-        });
-      }
-    }
-
-    if (status) filter.status = status;
-    if (featured !== undefined) filter.featured = featured === "true";
-    if (search) filter.name = { $regex: escapeRegex(search), $options: "i" };
-
-    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
-    const skip = (Number(page) - 1) * safeLimit;
-
-    const [products, total] = await Promise.all([
-      Product.find(filter)
-        .populate("category", "name slug")
-        .populate("brand", "name slug")
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(safeLimit),
-      Product.countDocuments(filter),
-    ]);
-
-    const productIds = products.map((p) => p._id);
-    const allVariants = await ProductVariant.find({ product: { $in: productIds } });
-
-    const variantMap = {};
-    for (const v of allVariants) {
-      const key = v.product.toString();
-      if (!variantMap[key]) variantMap[key] = [];
-      variantMap[key].push(v);
-    }
-
-    const data = products.map((p) => ({
-      ...p.toObject(),
-      variants: variantMap[p._id.toString()] || [],
-    }));
-
-    res.status(200).json({
-      success: true,
-      data,
-      pagination: {
-        total,
-        page: Number(page),
-        pages: Math.ceil(total / safeLimit),
-      },
-    });
+    res.json({ success: true, ...(await queryCatalog(req.query)) });
   } catch (err) {
     next(err);
   }
@@ -169,7 +188,7 @@ export const getProductById = async (req, res, next) => {
 
     res.status(200).json({
       success: true,
-      data: { ...product.toObject(), variants },
+      data: withShippingReadiness(product, variants),
     });
   } catch (err) {
     next(err);
@@ -177,29 +196,90 @@ export const getProductById = async (req, res, next) => {
 };
 
 // ---------------- UPDATE ----------------
-// updates product fields only — variants are managed via separate variant endpoints
 export const updateProduct = async (req, res, next) => {
   try {
-    const updates = { ...req.body };
-    delete updates.variants; // variants aren't touched through this endpoint
-
-    if (updates.category) {
-      const categoryExists = await Category.findById(updates.category);
-      if (!categoryExists) throw new ApiError(400, "Category not found");
-    }
-
-    if (updates.brand) {
-      const brandExists = await Brand.findById(updates.brand);
-      if (!brandExists) throw new ApiError(400, "Brand not found");
-    }
-
-    const product = await Product.findByIdAndUpdate(req.params.id, updates, {
-      returnDocument: "after",
-      runValidators: true,
+    const { variantChanges, ...updates } = req.body;
+    delete updates.variants;
+    const result = await mongoose.connection.transaction(async (session) => {
+      // Serialize sibling changes with other edits and CSV rollback on this parent.
+      const product = variantChanges
+        ? await Product.findByIdAndUpdate(
+            req.params.id,
+            { $inc: { __v: 1 } },
+            { session, new: true }
+          )
+        : await Product.findById(req.params.id).session(session);
+      if (!product) throw new ApiError(404, "Product not found");
+      if (
+        updates.slug &&
+        updates.slug !== product.slug &&
+        (product.status !== "draft" || product.canonicalSlugLocked)
+      ) {
+        throw new ApiError(400, "A published or archived product's canonical URL cannot change");
+      }
+      await validateReferences(updates, session);
+      const wasActive = product.status === "active";
+      const { shippingDefaults, ...fields } = updates;
+      product.set(fields);
+      if (shippingDefaults === null) product.set("shippingDefaults", undefined);
+      else if (shippingDefaults) {
+        for (const [field, measurement] of Object.entries(shippingDefaults)) {
+          product.set(`shippingDefaults.${field}`, measurement ?? undefined);
+        }
+      }
+      if (wasActive || product.status === "active") product.canonicalSlugLocked = true;
+      const variants = await ProductVariant.find({ product: product._id }).session(session);
+      const hadStock = variants.some((variant) => variant.stock > 0);
+      const drops = [];
+      const changedIds = new Set();
+      for (const { id, changes } of variantChanges?.update ?? []) {
+        const existing = variants.find((variant) => variant._id.equals(id));
+        if (!existing) throw new ApiError(404, "Variant not found for this product");
+        if (changedIds.has(String(existing._id)))
+          throw new ApiError(400, "A variant can only be updated once per request");
+        changedIds.add(String(existing._id));
+        const oldPrice = getEffectiveVariantPrice(existing);
+        await editCatalogVariant(existing, changes, { session, siblings: variants });
+        const newPrice = getEffectiveVariantPrice(existing);
+        if (oldPrice > 0 && newPrice <= oldPrice * 0.95) {
+          drops.push({ oldPrice, newPrice, variantId: existing._id });
+        }
+      }
+      for (const variant of variantChanges?.create ?? []) {
+        variants.push(
+          await addCatalogVariant(product._id, variant, {
+            session,
+            userId: req.user.id,
+            reason: "Initial stock on variant creation",
+            siblings: variants,
+          })
+        );
+      }
+      if (product.status === "active") {
+        if (!wasActive || ["description", "category", "brand"].some((key) => key in updates)) {
+          assertPublishable(product, variants);
+        } else if (
+          variantChanges &&
+          !variants.some((variant) => variant.isActive && Number.isFinite(variant.price))
+        ) {
+          throw new ApiError(
+            400,
+            "An active product requires a sellable variant",
+            "PRODUCT_INCOMPLETE"
+          );
+        }
+      }
+      await product.save({ session, validateModifiedOnly: true });
+      const restocked = !hadStock && variants.some((variant) => variant.stock > 0);
+      return { product, variants, drops, restocked };
     });
-    if (!product) throw new ApiError(404, "Product not found");
 
-    const variants = await ProductVariant.find({ product: product._id });
+    const { product, variants, drops, restocked } = result;
+    const logFailure = (error) => logger.error("operation.failed", { error });
+    if (restocked) notifyRestock(product).catch(logFailure);
+    for (const { oldPrice, newPrice, variantId } of drops) {
+      notifyPriceDrop(product, oldPrice, newPrice, variantId).catch(logFailure);
+    }
 
     await logActivity({
       userId: req.user.id,
@@ -209,13 +289,48 @@ export const updateProduct = async (req, res, next) => {
       description: `Updated product: ${product.name}`,
     });
 
-    res.status(200).json({ success: true, data: { ...product.toObject(), variants } });
+    res.status(200).json({ success: true, data: withShippingReadiness(product, variants) });
   } catch (err) {
     next(err);
   }
 };
 
 // ---------------- DELETE (product + all its variants) ----------------
+function validateIds(ids) {
+  if (
+    !Array.isArray(ids) ||
+    !ids.length ||
+    ids.some((id) => typeof id !== "string" || !mongoose.isObjectIdOrHexString(id))
+  ) {
+    throw new ApiError(400, "A selection of valid product IDs is required");
+  }
+}
+
+async function protectHistory(ids, session) {
+  if (
+    (await Order.exists({ "items.product": { $in: ids } }).session(session)) ||
+    (await InventoryMovement.exists({ product: { $in: ids } }).session(session))
+  ) {
+    throw new ApiError(409, "Products with orders or inventory history must be archived.");
+  }
+}
+export async function previewRemoval(req, res) {
+  const { ids, action } = req.body;
+  validateIds(ids);
+  if (!["archive", "delete"].includes(action)) throw new ApiError(400, "Invalid removal action");
+  const products = await Product.find({ _id: { $in: ids } })
+    .select("status")
+    .lean();
+  if (products.length !== new Set(ids).size)
+    throw new ApiError(409, "Selection changed. Refresh the catalog before retrying.");
+  if (action === "delete") await protectHistory(ids, null);
+  const eligible = products.filter((p) => action === "delete" || p.status !== "archived");
+  res.json({
+    success: true,
+    ids: eligible.map((p) => p._id),
+    skipped: products.length - eligible.length,
+  });
+}
 export const deleteProduct = async (req, res, next) => {
   const session = await mongoose.startSession();
   session.startTransaction();
@@ -226,6 +341,7 @@ export const deleteProduct = async (req, res, next) => {
     product = await Product.findById(req.params.id).session(session);
     if (!product) throw new ApiError(404, "Product not found");
 
+    await protectHistory([product._id], session);
     await ProductVariant.deleteMany({ product: product._id }, { session });
     await Product.deleteOne({ _id: product._id }, { session });
 
@@ -255,9 +371,7 @@ export const deleteProduct = async (req, res, next) => {
 export const bulkUpdateProducts = async (req, res, next) => {
   try {
     const { ids, updates } = req.body;
-    if (!Array.isArray(ids) || ids.length === 0) {
-      throw new ApiError(400, "No product IDs provided");
-    }
+    validateIds(ids);
     if (!updates || typeof updates !== "object") {
       throw new ApiError(400, "No updates provided");
     }
@@ -269,17 +383,76 @@ export const bulkUpdateProducts = async (req, res, next) => {
     if (typeof updates.featured === "boolean") {
       allowedUpdates.featured = updates.featured;
     }
+    const policies = Object.fromEntries(
+      ["paymentPolicy", "shippingPolicy", "shippingDefaults", "brand", "category"]
+        .filter((field) => Object.hasOwn(updates, field))
+        .map((field) => [field, updates[field]])
+    );
+    const validated = updateProductSchema.safeParse(policies);
+    if (!validated.success)
+      throw new ApiError(400, validated.error.issues.map(({ message }) => message).join(", "));
+    Object.assign(allowedUpdates, validated.data);
 
     if (Object.keys(allowedUpdates).length === 0) {
       throw new ApiError(400, "No valid update fields provided");
     }
 
-    const result = await Product.updateMany({ _id: { $in: ids } }, { $set: allowedUpdates });
+    const result = await mongoose.connection.transaction(async (session) => {
+      if (
+        ["category", "brand"].some(
+          (key) => Object.hasOwn(allowedUpdates, key) && !allowedUpdates[key]
+        )
+      )
+        throw new ApiError(400, "Select a valid category or brand");
+      if (
+        (await Product.countDocuments({ _id: { $in: ids } }).session(session)) !== new Set(ids).size
+      )
+        throw new ApiError(409, "Selection changed. Refresh the catalog before retrying.");
+      if (
+        req.body.requireUnarchived &&
+        allowedUpdates.status === "archived" &&
+        (await Product.exists({ _id: { $in: ids }, status: "archived" }).session(session))
+      )
+        throw new ApiError(409, "The archive count changed. Review the selection again.");
+      await validateReferences(allowedUpdates, session);
+      if (allowedUpdates.status === "active") {
+        const products = await Product.find({
+          _id: { $in: ids },
+          status: { $ne: "active" },
+        }).session(session);
+        const variants = await ProductVariant.find({
+          product: { $in: products.map((p) => p._id) },
+        }).session(session);
+        const groups = Map.groupBy(variants, (v) => String(v.product));
+        for (const product of products) {
+          product.set(allowedUpdates);
+          assertPublishable(product, groups.get(String(product._id)) ?? []);
+        }
+        allowedUpdates.canonicalSlugLocked = true;
+      } else if (allowedUpdates.status) {
+        await Product.updateMany(
+          { _id: { $in: ids }, status: "active" },
+          { canonicalSlugLocked: true },
+          { session }
+        );
+      }
+      const { shippingDefaults, ...fields } = allowedUpdates;
+      const set = { ...fields };
+      const unset = {};
+      if (shippingDefaults === null) unset.shippingDefaults = 1;
+      for (const [field, measurement] of Object.entries(shippingDefaults ?? {})) {
+        if (measurement == null) unset[`shippingDefaults.${field}`] = 1;
+        else set[`shippingDefaults.${field}`] = measurement;
+      }
+      return Product.updateMany({ _id: { $in: ids } }, { $set: set, $unset: unset }, { session });
+    });
 
     await logActivity({
       userId: req.user.id,
       action: "update",
       resource: "Product",
+      resourceId: ids[0],
+      resourceIds: [...new Set(ids)],
       description: `Bulk updated ${result.modifiedCount} products: ${JSON.stringify(allowedUpdates)}`,
     });
 
@@ -287,6 +460,8 @@ export const bulkUpdateProducts = async (req, res, next) => {
       success: true,
       message: `Updated ${result.modifiedCount} product(s)`,
       modifiedCount: result.modifiedCount,
+      skipped: new Set(ids).size - result.modifiedCount,
+      failed: 0,
     });
   } catch (err) {
     next(err);
@@ -300,10 +475,13 @@ export const bulkDeleteProducts = async (req, res, next) => {
 
   try {
     const { ids } = req.body;
-    if (!Array.isArray(ids) || ids.length === 0) {
-      throw new ApiError(400, "No product IDs provided");
-    }
+    validateIds(ids);
 
+    if (
+      (await Product.countDocuments({ _id: { $in: ids } }).session(session)) !== new Set(ids).size
+    )
+      throw new ApiError(409, "Selection changed. Refresh the catalog before retrying.");
+    await protectHistory(ids, session);
     await ProductVariant.deleteMany({ product: { $in: ids } }, { session });
     const result = await Product.deleteMany({ _id: { $in: ids } }, { session });
 
@@ -313,6 +491,8 @@ export const bulkDeleteProducts = async (req, res, next) => {
       userId: req.user.id,
       action: "delete",
       resource: "Product",
+      resourceId: ids[0],
+      resourceIds: [...new Set(ids)],
       description: `Bulk deleted ${result.deletedCount} products and their variants`,
     });
 

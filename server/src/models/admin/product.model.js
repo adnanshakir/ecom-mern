@@ -1,4 +1,5 @@
 import mongoose from "mongoose";
+import { dimensionsSchema, weightSchema } from "./productVariant.model.js";
 
 const productSchema = new mongoose.Schema(
   {
@@ -32,12 +33,16 @@ const productSchema = new mongoose.Schema(
     category: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Category",
-      required: [true, "Category is required"],
+      required() {
+        return this.status === "active";
+      },
     },
     brand: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Brand",
-      required: [true, "Brand is required"],
+      required() {
+        return this.status === "active";
+      },
     },
     status: {
       type: String,
@@ -48,6 +53,10 @@ const productSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    canonicalSlugLocked: Boolean,
+    shippingDefaults: { weight: weightSchema, dimensionsCm: dimensionsSchema },
+    paymentPolicy: { type: String, enum: ["all", "prepaid_only", "cod_only"] },
+    shippingPolicy: { type: String, enum: ["standard", "free"] },
     images: [
       {
         url: { type: String, required: true },
@@ -74,6 +83,8 @@ const productSchema = new mongoose.Schema(
 
 productSchema.index({ status: 1, createdAt: -1 });
 productSchema.index({ category: 1, status: 1 });
+productSchema.index({ brand: 1, status: 1 });
+productSchema.index({ createdAt: -1, _id: 1 });
 
 const Product = mongoose.model("Product", productSchema);
 export default Product;

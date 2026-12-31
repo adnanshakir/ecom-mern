@@ -1,3 +1,4 @@
+import Product from "../models/admin/product.model.js";
 import request from "supertest";
 import app from "../app.js";
 import User from "../models/admin/user.model.js";
@@ -120,4 +121,44 @@ describe("DELETE /api/categories/:id", () => {
 
     expect(res.status).toBe(400);
   });
+});
+it("blocks moving a category below its grandchild", async () => {
+  const root = await Category.create({ name: "Root", slug: "root" });
+  const child = await Category.create({ name: "Child", slug: "child", parent: root._id });
+  const leaf = await Category.create({ name: "Leaf", slug: "leaf", parent: child._id });
+  const res = await request(app)
+    .put("/api/categories/" + root.id)
+    .set("Authorization", "Bearer " + adminToken)
+    .send({ parent: leaf.id });
+  expect(res.status).toBe(400);
+  expect((await Category.findById(root.id)).parent).toBeNull();
+});
+
+it("links direct and descendant counts to the corresponding catalog scope", async () => {
+  const root = await Category.create({ name: "Office", slug: "office" });
+  const leaf = await Category.create({ name: "Pens", slug: "pens", parent: root._id });
+  await Product.create([
+    { name: "Pen", slug: "pen", category: leaf._id },
+    { name: "Desk", slug: "desk", category: root._id },
+    { name: "Other", slug: "other" },
+  ]);
+  const headers = { Authorization: "Bearer " + adminToken };
+  const categories = (await request(app).get("/api/categories?counts=1").set(headers)).body.data;
+  expect(categories.find((c) => c._id === root.id).counts).toMatchObject({
+    total: 1,
+    includingChildren: 2,
+  });
+  expect(
+    (await request(app).get("/api/products").query({ categoryTree: root.id }).set(headers)).body
+      .pagination.total
+  ).toBe(2);
+  const uppercase = await request(app)
+    .get("/api/products")
+    .query({ categoryTree: root.id.toUpperCase() })
+    .set(headers);
+  expect(uppercase.body.pagination.total).toBe(2);
+  expect(
+    (await request(app).get("/api/products").query({ category: root.id }).set(headers)).body
+      .pagination.total
+  ).toBe(1);
 });

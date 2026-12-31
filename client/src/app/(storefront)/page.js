@@ -12,7 +12,11 @@ import { ExploreProducts } from "@/components/storefront/products/ExploreProduct
 import { JsonLd } from "@/components/storefront/layout/JsonLd";
 import { BannersProvider } from "@/hooks/storefront/usePublicBanners";
 import { pageMetadata, siteJsonLd } from "@/lib/seo";
-import { fetchCatalog, getCatalogPage, getCategories } from "@/lib/serverCatalog";
+import {
+  fetchCatalog,
+  getCatalogPage,
+  getCategories,
+} from "@/lib/serverCatalog";
 import { connection } from "next/server";
 
 export const metadata = pageMetadata({ path: "/" });
@@ -20,7 +24,7 @@ export const metadata = pageMetadata({ path: "/" });
 export default async function Home() {
   await connection();
   const [banners, categories, products] = await Promise.all([
-    fetchCatalog("/banners", 300)
+    fetchCatalog("/banners")
       .then((result) => result.data)
       .catch(() => null),
     getCategories().catch(() => null),
@@ -35,7 +39,10 @@ export default async function Home() {
         <HeroBanner />
         <PageContainer className="space-y-10">
           <ShopByBudget />
-          <PopularProductsSection initialCategories={categories} initialProducts={popular} />
+          <PopularProductsSection
+            initialCategories={categories}
+            initialProducts={popular}
+          />
           <RecentlyViewedProducts />
           <ShopByCategory initialCategories={categories} />
           <ExploreProducts initialData={products} skip={10} />

@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { ImageThumbnail } from "@/components/admin/ImageThumbnail";
 import { useSelector } from "react-redux";
 import {
   Loader2,
@@ -23,7 +25,14 @@ import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import { Table, TableHeader, TableBody, TableHead, TableRow, TableCell } from "@/components/ui/table";
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table";
 import {
   Dialog,
   DialogContent,
@@ -32,12 +41,31 @@ import {
   DialogDescription,
   DialogFooter,
 } from "@/components/ui/dialog";
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
-import { Form, FormField, FormItem, FormLabel, FormControl, FormMessage } from "@/components/ui/form";
+import {
+  Select,
+  SelectTrigger,
+  SelectValue,
+  SelectContent,
+  SelectItem,
+} from "@/components/ui/select";
+import {
+  Form,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormControl,
+  FormMessage,
+} from "@/components/ui/form";
 
 const CAN_WRITE_ROLES = ["super_admin", "admin"];
 
 export default function CategoriesPage() {
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [desc, setDesc] = useState(false);
+  const matches = (item) =>
+    (item.name + " " + item.slug).toLowerCase().includes(search.toLowerCase()) &&
+    (!status || item.isActive === (status === "active"));
   const role = useSelector((state) => state.auth.user?.role);
   const canWrite = CAN_WRITE_ROLES.includes(role);
 
@@ -47,12 +75,15 @@ export default function CategoriesPage() {
     error,
     isExpanded,
     toggleExpanded,
+    expandAll,
+    collapseAll,
     dialogOpen,
     setDialogOpen,
     editingCategory,
     form,
     formError,
     submitting,
+    toggleStatus,
     openCreateDialog,
     openEditDialog,
     submit,
@@ -61,94 +92,147 @@ export default function CategoriesPage() {
     confirmState,
     handleConfirm,
     handleCancel,
-  } = useCategories();
+  } = useCategories(true);
 
   const childrenMap = buildChildrenMap(categories);
+  const categoryNames = new Map(categories.map((c) => [c._id, c.name]));
   const roots = childrenMap.get(null) || [];
 
   const renderRows = (nodes, depth) =>
-    nodes.flatMap((category) => {
-      const children = childrenMap.get(category._id) || [];
-      const hasChildren = children.length > 0;
-      const expanded = isExpanded(category._id);
-      const imageUrl = category.image?.url;
+    [...nodes]
+      .sort((a, b) => (desc ? -1 : 1) * a.name.localeCompare(b.name))
+      .flatMap((category) => {
+        const children = childrenMap.get(category._id) || [];
+        const hasChildren = children.length > 0;
+        const expanded = !search && !status && isExpanded(category._id);
+        const imageUrl = category.image?.url;
 
-      const row = (
-        <TableRow
-          key={category._id}
-          className={hasChildren ? "cursor-pointer select-none" : undefined}
-          onClick={hasChildren ? () => toggleExpanded(category._id) : undefined}
-        >
-          <TableCell>
-            <div style={{ paddingLeft: `${depth * 1.5}rem` }} className="flex items-center gap-2.5">
-              {/* Expand / collapse toggle */}
-              {hasChildren ? (
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    toggleExpanded(category._id);
-                  }}
-                  className="flex items-center justify-center size-5 rounded text-muted-foreground hover:text-foreground transition-colors"
+        const row = (
+          <TableRow
+            key={category._id}
+            className={hasChildren ? "cursor-pointer select-none" : undefined}
+            onClick={hasChildren ? () => toggleExpanded(category._id) : undefined}
+          >
+            <TableCell>
+              <div
+                style={{ paddingLeft: `${depth * 1.5}rem` }}
+                className="flex items-center gap-2.5"
+              >
+                {/* Expand / collapse toggle */}
+                {hasChildren ? (
+                  <button
+                    aria-expanded={expanded}
+                    title="Toggle subcategories"
+                    aria-label={"Toggle subcategories of " + category.name}
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleExpanded(category._id);
+                    }}
+                    className="flex items-center justify-center size-5 rounded text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {expanded ? (
+                      <ChevronDown className="size-4" />
+                    ) : (
+                      <ChevronRight className="size-4" />
+                    )}
+                  </button>
+                ) : (
+                  <span className="inline-block size-5" />
+                )}
+
+                {/* Category Thumbnail */}
+                <ImageThumbnail src={imageUrl} name={category.name} />
+
+                <span className="font-medium whitespace-nowrap">{category.name}</span>
+              </div>
+            </TableCell>
+            <TableCell>
+              <span className="text-muted-foreground text-sm">{category.slug || "—"}</span>
+            </TableCell>
+            <TableCell>{categoryNames.get(category.parent) || "Root"}</TableCell>
+            <TableCell>{children.length}</TableCell>
+            {[
+              ["total", ""],
+              ["active", "&status=active"],
+            ].map(([k, q]) => (
+              <TableCell key={k}>
+                <Link
+                  onClick={(e) => e.stopPropagation()}
+                  className="underline"
+                  href={"/admin/products?category=" + category._id + q}
                 >
-                  {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                  {category.counts?.[k] ?? 0}
+                </Link>
+              </TableCell>
+            ))}
+            <TableCell>
+              <Link
+                className="underline"
+                onClick={(e) => e.stopPropagation()}
+                href={"/admin/products?categoryTree=" + category._id}
+              >
+                {category.counts?.includingChildren ?? 0}
+              </Link>
+            </TableCell>
+            <TableCell>
+              {canWrite ? (
+                <button
+                  className="rounded underline decoration-dotted underline-offset-4"
+                  title={"Change " + category.name + " status"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleStatus(category);
+                  }}
+                >
+                  {category.isActive ? "Active" : "Inactive"}
                 </button>
               ) : (
-                <span className="inline-block size-5" />
+                <span>{category.isActive ? "Active" : "Inactive"}</span>
               )}
-
-              {/* Category Thumbnail */}
-              <div className="relative size-8 shrink-0 overflow-hidden rounded bg-muted border border-border flex items-center justify-center">
-                {imageUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={imageUrl} alt={category.name} className="size-full object-cover" />
-                ) : (
-                  <span className="text-[10px] font-bold text-muted-foreground uppercase leading-none">
-                    {category.name?.slice(0, 2) || "CA"}
-                  </span>
-                )}
-              </div>
-
-              <span className="font-medium whitespace-nowrap">{category.name}</span>
-            </div>
-          </TableCell>
-          <TableCell>
-            <span className="text-muted-foreground text-sm">{category.slug || "—"}</span>
-          </TableCell>
-          <TableCell>
-            <span className={category.isActive ? "text-emerald-500 font-medium" : "text-muted-foreground"}>
-              {category.isActive ? "Active" : "Inactive"}
-            </span>
-          </TableCell>
-          {canWrite && (
-            <TableCell className="text-right">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  openEditDialog(category);
-                }}
-              >
-                <Pencil className="size-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  remove(category);
-                }}
-              >
-                <Trash2 className="size-4" />
-              </Button>
             </TableCell>
-          )}
-        </TableRow>
-      );
+            {canWrite && (
+              <TableCell className="text-right">
+                <Button
+                  variant="ghost"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openCreateDialog(category._id);
+                  }}
+                >
+                  Add subcategory
+                </Button>
+                <Button
+                  variant="ghost"
+                  aria-label="Edit category"
+                  title="Edit category"
+                  size="icon"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    openEditDialog(category);
+                  }}
+                >
+                  <Pencil className="size-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  aria-label="Delete category"
+                  title="Delete category"
+                  size="icon"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    remove(category);
+                  }}
+                >
+                  <Trash2 className="size-4" />
+                </Button>
+              </TableCell>
+            )}
+          </TableRow>
+        );
 
-      return hasChildren && expanded ? [row, ...renderRows(children, depth + 1)] : [row];
-    });
+        return hasChildren && expanded ? [row, ...renderRows(children, depth + 1)] : [row];
+      });
 
   return (
     <div className="grid gap-4">
@@ -162,6 +246,35 @@ export default function CategoriesPage() {
         )}
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          type="search"
+          aria-label="Search categories"
+          className="sm:w-64"
+          placeholder="Search categories"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        <select
+          className="rounded border bg-background p-2"
+          aria-label="Filter by status"
+          value={status}
+          onChange={(e) => setStatus(e.target.value)}
+        >
+          <option value="">All statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
+        </select>
+        <Button variant="outline" onClick={() => setDesc(!desc)}>
+          {desc ? "Name Z?A" : "Name A?Z"}
+        </Button>
+        <Button variant="ghost" onClick={expandAll}>
+          Expand all
+        </Button>
+        <Button variant="ghost" onClick={collapseAll}>
+          Collapse all
+        </Button>
+      </div>
       {loading && (
         <div className="flex items-center gap-2 text-muted-foreground">
           <Loader2 className="size-4 animate-spin" />
@@ -178,19 +291,24 @@ export default function CategoriesPage() {
               <TableRow>
                 <TableHead>Category</TableHead>
                 <TableHead>Slug</TableHead>
+                <TableHead>Parent</TableHead>
+                <TableHead>Children</TableHead>
+                <TableHead>Direct products</TableHead>
+                <TableHead>Direct active</TableHead>
+                <TableHead>Including descendants</TableHead>
                 <TableHead>Status</TableHead>
                 {canWrite && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {categories.length === 0 && (
+              {!categories.some(matches) && (
                 <TableRow>
                   <TableCell colSpan={canWrite ? 4 : 3} className="text-muted-foreground">
-                    No categories found.
+                    No matching categories.
                   </TableCell>
                 </TableRow>
               )}
-              {renderRows(roots, 0)}
+              {renderRows(search || status ? categories.filter(matches) : roots, 0)}
             </TableBody>
           </Table>
         </div>

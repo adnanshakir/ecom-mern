@@ -15,14 +15,15 @@ const initialState = {
 
 export const fetchCategories = createAsyncThunk(
   "categories/fetch",
-  async (_, { rejectWithValue }) => {
+  async (counts, { rejectWithValue }) => {
     try {
-      const { data } = await getCategories();
+      const { data } = await getCategories(counts);
       return data.data;
     } catch (err) {
       return rejectWithValue(err.response?.data?.message || "Failed to load categories");
     }
-  }
+  },
+  { condition: (counts, { getState }) => counts || !getState().categories.loading }
 );
 
 export const addCategory = createAsyncThunk(
@@ -85,7 +86,7 @@ const categoriesSlice = createSlice({
       })
       .addCase(editCategory.fulfilled, (state, action) => {
         const index = state.items.findIndex((c) => c._id === action.payload._id);
-        if (index !== -1) state.items[index] = action.payload;
+        if (index !== -1) state.items[index] = { ...state.items[index], ...action.payload };
       })
       .addCase(removeCategory.fulfilled, (state, action) => {
         state.items = state.items.filter((c) => c._id !== action.payload);

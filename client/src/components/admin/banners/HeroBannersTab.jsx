@@ -4,7 +4,15 @@ import { useRef } from "react";
 import { Plus, Loader2, Save, Undo2, LayoutTemplate } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
+import {
+  Card,
+  CardHeader,
+  CardTitle,
+  CardDescription,
+  CardContent,
+  CardFooter,
+} from "@/components/ui/card";
 import { HeroSlideCard } from "./HeroSlideCard";
 
 export function HeroBannersTab({
@@ -64,7 +72,10 @@ export function HeroBannersTab({
     });
 
     setTimeout(() => {
-      slidesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      slidesEndRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "end",
+      });
     }, 150);
   };
 
@@ -97,10 +108,8 @@ export function HeroBannersTab({
       const targetIndex = index + direction;
       if (targetIndex < 0 || targetIndex >= slides.length) return prev;
 
-      const temp = slides[index];
-      slides[index] = slides[targetIndex];
-      slides[targetIndex] = temp;
-
+      const [moved] = slides.splice(index, 1);
+      slides.splice(targetIndex, 0, moved);
       const reorderedSlides = slides.map((s, i) => ({ ...s, order: i + 1 }));
 
       return {
@@ -151,7 +160,26 @@ export function HeroBannersTab({
         </Button>
       </CardHeader>
 
-      <CardContent className="space-y-6">
+      <CardContent className="space-y-6" data-banner-list>
+        <div className="flex items-center justify-between rounded-xl border p-4 bg-muted/20">
+          <div className="space-y-0.5">
+            <div className="text-sm font-semibold">Enable Hero Carousel</div>
+            <p className="text-xs text-muted-foreground">
+              Hide the section without removing its saved banners.
+            </p>
+          </div>
+          <Switch
+            aria-label="Enable Hero Carousel"
+            checked={banners.hero?.isActive !== false}
+            onCheckedChange={(checked) =>
+              setBanners((prev) => ({
+                ...prev,
+                hero: { ...prev.hero, isActive: checked },
+              }))
+            }
+            disabled={!canWrite || isSaving}
+          />
+        </div>
         {heroSlides.map((slide, index) => (
           <HeroSlideCard
             key={slide._id || index}
@@ -159,6 +187,7 @@ export function HeroBannersTab({
             index={index}
             totalSlides={heroSlides.length}
             canWrite={canWrite}
+            dragEnabled={canWrite && !savingKey}
             onChange={handleHeroSlideChange}
             onMove={handleMoveHeroSlide}
             onDelete={handleDeleteHeroSlide}

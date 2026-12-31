@@ -15,7 +15,7 @@ import { categorySchema } from "@/schemas/admin/category";
 import { buildCategoryTree, getDescendantIds } from "@/lib/categoryTree";
 import { useConfirm } from "@/hooks/shared/useConfirm";
 
-export function useCategories() {
+export function useCategories(management = false) {
   const dispatch = useDispatch();
   const { items: categories, loading, error, fetched } = useSelector((state) => state.categories);
 
@@ -49,8 +49,13 @@ export function useCategories() {
   });
 
   useEffect(() => {
-    if (!fetched) dispatch(fetchCategories());
-  }, [dispatch, fetched]);
+    if (!management && !fetched) dispatch(fetchCategories());
+  }, [dispatch, fetched, management]);
+  useEffect(() => {
+    if (!management) return;
+    const timer = setTimeout(() => dispatch(fetchCategories(true)), 0);
+    return () => clearTimeout(timer);
+  }, [dispatch, management]);
 
   const fetchCategoriesAgain = () => dispatch(fetchCategories());
 
@@ -71,10 +76,21 @@ export function useCategories() {
     return dispatch(editCategory({ id: editingCategory._id, payload })).unwrap();
   };
 
+  function toggleStatus(item) {
+    const label = item.isActive ? "Deactivate" : "Activate";
+    requestConfirm({
+      title: label + " " + item.name + "?",
+      description: "This changes storefront visibility for this category.",
+      confirmLabel: label,
+      destructive: item.isActive,
+      onConfirm: () =>
+        dispatch(editCategory({ id: item._id, payload: { isActive: !item.isActive } })).unwrap(),
+    });
+  }
   const remove = (category) => {
     requestConfirm({
       title: "Delete category?",
-      description: `This will permanently delete "${category.name}" and may affect products under it.`,
+      description: `This will permanently delete "${category.name}" . Move direct products and subcategories before deletion.`,
       confirmLabel: "Delete",
       destructive: true,
       onConfirm: async () => {
@@ -83,10 +99,15 @@ export function useCategories() {
     });
   };
 
-  const openCreateDialog = () => {
+  const openCreateDialog = (parentId) => {
     setEditingCategory(null);
     setFormError(null);
-    form.reset({ name: "", parent: "", isActive: true, image: { url: "", fileId: "" } });
+    form.reset({
+      name: "",
+      parent: typeof parentId === "string" ? parentId : "",
+      isActive: true,
+      image: { url: "", fileId: "" },
+    });
     setDialogOpen(true);
   };
 
@@ -146,11 +167,14 @@ export function useCategories() {
 
     isExpanded,
     toggleExpanded,
+    expandAll: () => setExpandedIds(new Set(categories.map((c) => c._id))),
+    collapseAll: () => setExpandedIds(new Set()),
 
     confirmState,
     handleConfirm,
     handleCancel,
 
+    toggleStatus,
     openCreateDialog,
     openEditDialog,
     closeDialog,

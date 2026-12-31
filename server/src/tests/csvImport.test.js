@@ -7,6 +7,7 @@ import Brand from "../models/admin/brand.model.js";
 import Product from "../models/admin/product.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
 import ImportJob from "../models/admin/importJob.model.js";
+import InventoryMovement from "../models/admin/inventoryMovement.model.js";
 import imagekit from "../utils/imagekit.js";
 import { connectTestDB, closeTestDB, clearTestDB } from "./setup.js";
 
@@ -63,6 +64,24 @@ describe("POST /api/products/import/preview", () => {
     expect(res.body.data.validCount).toBe(1);
     expect(res.body.data.products[0].variants).toHaveLength(1);
     expect(res.body.data.products[0].valid).toBe(true);
+  });
+
+  it.each([
+    ["short title", validCsv.replace("Red Cap,", "X,")],
+    [
+      "duplicate option names",
+      validCsv
+        .replace("Option1 value,", "Option1 value,Option2 name,Option2 value,")
+        .replace("Color,Red,", "Color,Red,COLOR,Blue,"),
+    ],
+  ])("rejects %s during preview", async (_, csv) => {
+    const res = await request(app)
+      .post("/api/products/import/preview")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .attach("file", Buffer.from(csv), "test.csv");
+
+    expect(res.status).toBe(200);
+    expect(res.body.data.products[0].valid).toBe(false);
   });
 
   it("rejects a CSV missing required columns", async () => {
@@ -668,8 +687,70 @@ describe("POST /api/products/import/confirm", () => {
   });
 });
 
+it("exports the current template and validates explicit prices and shipping fields before import", async () => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const template = await request(app).get("/api/products/import/template").set(headers);
+  expect(template.status).toBe(200);
+  expect(template.text).toContain('"MRP","Selling price"');
+  const csv = [
+    "Title,URL handle,Vendor,Product category,SKU,MRP,Selling price,HSN code,GST rate (%),Shared packed weight,Shared weight unit,Shared length (cm),Shared width (cm),Shared height (cm),Payment policy,Shipping policy",
+    "Catalog pouch,catalog-pouch,Fixture brand,Fixture category,csv-new,49.99,39.99,1234,0,2,oz,20,10,4,prepaid_only,free",
+    "Invalid product,invalid-product,Fixture brand,Fixture category,csv-bad,10,11,,,,,,,,,",
+  ].join("\n");
+  const preview = await request(app)
+    .post("/api/products/import/preview")
+    .set(headers)
+    .attach("file", Buffer.from(csv), "catalog.csv");
+  expect(preview.status).toBe(200);
+  expect(preview.body.data).toMatchObject({ validCount: 1, invalidCount: 1 });
+  expect(preview.body.data.products[0].variants[0].warnings).toEqual([]);
+  expect(preview.body.data.products[1].variants[0].errors.join(" ")).toMatch(/sale price/i);
+  const confirmed = await request(app)
+    .post("/api/products/import/confirm")
+    .set(headers)
+    .send({ fileName: "catalog.csv", products: preview.body.data.products });
+  expect(confirmed.status).toBe(201);
+  expect(await ProductVariant.findOne({ sku: "CSV-NEW" }).lean()).toMatchObject({
+    price: 49.99,
+    salePrice: 39.99,
+    gstRate: 0,
+  });
+  expect(await Product.findOne({ name: "Catalog pouch" }).lean()).toMatchObject({
+    status: "draft",
+    paymentPolicy: "prepaid_only",
+    shippingPolicy: "free",
+  });
+  const exported = await request(app).get("/api/products/export").set(headers);
+  expect(exported.text).toContain('"CSV-NEW"');
+  expect(exported.text).toContain('"prepaid_only","free"');
+});
+
 describe("POST /api/products/import/:id/rollback", () => {
-  it("removes everything a completed import created", async () => {
+  it("rejects rollback once an imported variant has later inventory movements", async () => {
+    const headers = { Authorization: `Bearer ${adminToken}` };
+    const preview = await request(app)
+      .post("/api/products/import/preview")
+      .set(headers)
+      .attach("file", Buffer.from(validCsv), "opening-stock.csv");
+    const imported = await request(app)
+      .post("/api/products/import/confirm")
+      .set(headers)
+      .send({ fileName: "opening-stock.csv", products: preview.body.data.products });
+    expect(imported.status).toBe(201);
+    const job = await ImportJob.findById(imported.body.data.importJobId);
+    const [id] = job.createdVariantIds;
+    const adjusted = await request(app)
+      .post("/api/inventory/movements")
+      .set(headers)
+      .send({ variantId: id, type: "restock", quantity: 3, reason: "Later stock receipt" });
+    expect(adjusted.status).toBe(201);
+    const blocked = await request(app).post(`/api/products/import/${job.id}/rollback`).set(headers);
+    expect(blocked.body.code).toBe("IMPORT_CHANGED");
+    expect((await ProductVariant.findById(id)).stock).toBe(adjusted.body.data.variant.stock);
+    expect((await ImportJob.findById(job.id)).status).toBe("completed");
+  });
+
+  it("archives imported products and reverses opening stock", async () => {
     const previewRes = await request(app)
       .post("/api/products/import/preview")
       .set("Authorization", `Bearer ${adminToken}`)
@@ -689,7 +770,13 @@ describe("POST /api/products/import/:id/rollback", () => {
     expect(rollbackRes.status).toBe(200);
 
     const products = await Product.find();
-    expect(products).toHaveLength(0);
+    expect(products).toHaveLength(1);
+    expect(products[0].status).toBe("archived");
+    expect(
+      (await ProductVariant.find({ product: products[0]._id })).every(
+        (variant) => variant.stock === 0 && !variant.isActive
+      )
+    ).toBe(true);
 
     const job = await ImportJob.findById(importJobId);
     expect(job.status).toBe("rolled_back");
@@ -719,7 +806,7 @@ describe("POST /api/products/import/:id/rollback", () => {
     expect(secondAttempt.status).toBe(400);
   });
 
-  it("deletes uploaded category and product images from ImageKit during rollback", async () => {
+  it("preserves uploaded images when archiving an import", async () => {
     const fetchSpy = jest
       .spyOn(global, "fetch")
       .mockImplementation(
@@ -758,10 +845,48 @@ describe("POST /api/products/import/:id/rollback", () => {
       .set("Authorization", `Bearer ${adminToken}`);
 
     expect(rollbackRes.status).toBe(200);
-    expect(deleteSpy).toHaveBeenCalledWith("file_ik_to_delete_001");
+    expect(deleteSpy).not.toHaveBeenCalled();
 
     fetchSpy.mockRestore();
     uploadSpy.mockRestore();
     deleteSpy.mockRestore();
   });
+});
+it("round trips ordered galleries and inherited measurements through the downloadable example", async () => {
+  const headers = { Authorization: "Bearer " + adminToken };
+  const example = (await request(app).get("/api/products/import/template").set(headers)).text;
+  const preview = (csv) =>
+    request(app)
+      .post("/api/products/import/preview")
+      .set(headers)
+      .attach("file", Buffer.from(csv), "gallery.csv");
+  const confirm = (products) =>
+    request(app)
+      .post("/api/products/import/confirm")
+      .set(headers)
+      .send({ fileName: "gallery.csv", products });
+  const first = await preview(example);
+  expect(first.body.data.validCount).toBe(3);
+  const result = await confirm(first.body.data.products);
+  expect(result.body.data.successCount).toBe(3);
+  const mouse = await Product.findOne({ slug: "wireless-mouse" });
+  expect(mouse.images.map((img) => img.url)).toEqual([
+    "https://images.example.com/mouse-front.jpg",
+    "https://images.example.com/mouse-back.jpg",
+  ]);
+  const blue = await ProductVariant.findOne({ sku: "MOUSE-BLUE" }).lean();
+  expect(blue.images.map((img) => img.url)).toEqual([
+    "https://images.example.com/mouse-blue-front.jpg",
+    "https://images.example.com/mouse-blue-back.jpg",
+  ]);
+  expect(blue.weight?.value).toBeUndefined();
+  const exported = (await request(app).get("/api/products/export").set(headers)).text;
+  // Reset just the imported catalog and its ledger so the same authenticated session can re-import.
+  await Promise.all(
+    [Product, ProductVariant, InventoryMovement, ImportJob].map((model) => model.deleteMany({}))
+  );
+  const second = await preview(exported);
+  expect(second.body.data.validCount).toBe(3);
+  expect((await confirm(second.body.data.products)).body.data.successCount).toBe(3);
+  expect((await request(app).get("/api/products/export").set(headers)).text).toBe(exported);
 });

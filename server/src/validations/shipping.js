@@ -15,6 +15,7 @@ const mockStatuses = [
 ];
 export const pincode = z.strictObject({
   pincode: z.string().regex(/^[1-9]\d{5}$/, "Invalid pincode"),
+  productId: objectId.optional(),
 });
 export const booking = z.strictObject({
   orderId: objectId,
