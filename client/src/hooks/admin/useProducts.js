@@ -31,7 +31,11 @@ export function useProducts() {
 
   const { confirmState, requestConfirm, handleConfirm, handleCancel } = useConfirm();
   const controller = useRef(null);
-  const { filters, setFilter, setPage, updateParams } = useUrlFilters(PARAM_KEYS, DEFAULT_LIMIT);
+  const { filters, setFilter, setPage, updateParams } = useUrlFilters(
+    PARAM_KEYS,
+    DEFAULT_LIMIT,
+    true
+  );
 
   const fetchProducts = useCallback(() => {
     setLoading(true);
