@@ -7,18 +7,8 @@ import { ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cleanText as plainDescription } from "@/lib/cleanText.mjs";
 import dynamic from "next/dynamic";
-import { ProductDetails } from "@/components/storefront/products/ProductDetails";
+import { DraftProductPreview } from "./DraftProductPreview";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { StorefrontImage } from "@/components/storefront/layout/StorefrontImage";
-import { formatPrice } from "@/lib/formatCurrency";
 import { ImageUploader } from "./ImageUploader";
 import { QuickCreateEntityDialog } from "./QuickCreateEntityDialog";
 import { createCategory } from "@/services/admin/categories";
@@ -874,40 +864,34 @@ export function ProductEditor({ product, initialBrand }) {
                 Preview product
               </a>
             )}
-            {original.status !== "active" && (
-              <Dialog>
-                <DialogTrigger
-                  render={
-                    <Button type="button" variant="ghost">
-                      Preview draft
-                    </Button>
-                  }
-                />
-                <DialogContent>
-                  <DialogHeader>
-                    <DialogTitle>{form.name || "Untitled product"}</DialogTitle>
-                    <DialogDescription>Preview using the fields in this editor.</DialogDescription>
-                  </DialogHeader>
-                  {form.images[0]?.url && (
-                    <StorefrontImage
-                      src={form.images[0].url}
-                      alt={form.images[0].altText || form.name}
-                      width={320}
-                      height={220}
-                      className="max-h-52 w-full object-contain"
-                    />
-                  )}
-                  {activeRow.price !== "" && (
-                    <p className="font-semibold">
-                      {formatPrice(
-                        activeRow.salePrice === "" ? activeRow.price : activeRow.salePrice
-                      )}
-                    </p>
-                  )}
-                  <ProductDetails product={{ description: form.description }} />
-                </DialogContent>
-              </Dialog>
-            )}
+            <DraftProductPreview
+              trigger={
+                <Button type="button" variant="ghost">
+                  {original.status === "active" ? "Preview changes" : "Preview draft"}
+                </Button>
+              }
+              product={{
+                name: form.name,
+                brand: [...brands, ...newEntities.brand].find((brand) => brand._id === form.brand),
+                description: form.description,
+                keyFeatures: form.keyFeatures,
+                productDimensions: form.productDimensions,
+                images: form.images,
+                variants: (form.variable ? form.variants : [activeRow]).map((row, index) => ({
+                  ...row,
+                  _id: row._id || "preview-" + index,
+                  stock: row.stock ?? Number(row.openingStock),
+                  options: form.variable ? row.options : [],
+                  ...Object.fromEntries(
+                    numericFields.map((key) => [
+                      key,
+                      row[key] === "" ? undefined : Number(row[key]),
+                    ])
+                  ),
+                })),
+              }}
+            />
+
             {(!product || form.status === "draft") && (
               <Button type="submit" value="draft" variant="outline" disabled={saving}>
                 Save draft
