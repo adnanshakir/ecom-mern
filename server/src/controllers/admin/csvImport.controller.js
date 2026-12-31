@@ -117,6 +117,10 @@ export const exportCatalog = async (req, res) => {
             "Product category": names.join(" > "),
             "Payment policy": product.paymentPolicy ?? "all",
             "Shipping policy": product.shippingPolicy ?? "standard",
+            "Return policy": product.returnPolicy?.mode,
+            "Return types": product.returnPolicy?.types?.join("|"),
+            "Return window (days)": product.returnPolicy?.windowDays,
+            "Return reasons": product.returnPolicy?.reasons?.join("|"),
             "Key features": product.keyFeatures,
             "Product dimensions": product.productDimensions,
             "SEO Title": product.seo?.metaTitle,
@@ -357,6 +361,7 @@ export const confirmCsvImport = async (req, res, next) => {
       shippingDefaults: item.product?.shippingDefaults,
       paymentPolicy: item.product?.paymentPolicy,
       shippingPolicy: item.product?.shippingPolicy,
+      returnPolicy: item.product?.returnPolicy,
     });
     if (!product.success || !product.data.name)
       throw new ApiError(400, "Invalid product information in import confirmation");

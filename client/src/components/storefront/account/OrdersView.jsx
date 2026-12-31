@@ -89,6 +89,13 @@ export function OrdersView() {
               </p>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="font-semibold tabular-nums">{formatPrice(order.total)}</span>
+                {order.postDeliveryReturns && (
+                  <Button variant="ghost" asChild>
+                    <Link href={"/account/orders/" + order._id + "#order-returns"}>
+                      Returns &amp; exchanges
+                    </Link>
+                  </Button>
+                )}
                 <Button variant="outline" asChild>
                   <Link href={"/account/orders/" + order._id}>
                     {order.shipmentStatus && order.shipmentStatus !== "cancelled"

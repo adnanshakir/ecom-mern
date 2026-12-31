@@ -10,6 +10,7 @@ import {
 } from "../../services/orderCancellation.js";
 import crypto from "crypto";
 import mongoose from "mongoose";
+import { effectiveReturnPolicy } from "../../services/returnPolicies.js";
 import Cart from "../../models/customer/cart.model.js";
 import Order from "../../models/customer/order.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
@@ -354,6 +355,8 @@ export const createPaymentOrder = async (req, res, next) => {
       variant: item.variant.options?.map(({ name, value }) => `${name}: ${value}`).join(", ") || "",
       quantity: item.quantity,
       unitPrice: item.unitPrice,
+      unitPricePaise: Math.round(item.unitPrice * 100),
+      returnPolicy: effectiveReturnPolicy(item.variant.product.returnPolicy),
     }));
     const { subtotal, shipping, total, totalPaise } = quote.pricing;
     if (!Number.isSafeInteger(totalPaise) || totalPaise < 100) {
@@ -736,6 +739,7 @@ export async function customerOrderDetail(req, res) {
     data: {
       ...withShipment(enriched, shipment),
       cancellationEligible: canRequestOrderCancellation(order, shipment),
+      postDeliveryReturns: config.returns.enabled && order.orderStatus === "delivered",
       shipment: shipment ? shipmentView(shipment, false, false) : null,
     },
   });
@@ -773,6 +777,7 @@ export const getCustomerOrders = async (req, res, next) => {
     const data = enriched.map((order) => ({
       ...withShipment(order, byId.get(String(order._id))),
       shippingStatus: byId.get(String(order._id))?.status || "pending",
+      postDeliveryReturns: config.returns.enabled && order.orderStatus === "delivered",
       items: order.items.map((item) => ({
         ...item,
         lineTotal: Math.round(item.unitPrice * item.quantity * 100) / 100,

@@ -19,7 +19,7 @@ export async function priceCart(requestedItems, delivery, customerProfile) {
     .populate({
       path: "product",
       match: { status: "active" },
-      select: "name slug images paymentPolicy shippingPolicy",
+      select: "name slug images paymentPolicy shippingPolicy returnPolicy",
     })
     .lean();
   const variantsById = new Map(variants.map((variant) => [String(variant._id), variant]));

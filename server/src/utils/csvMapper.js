@@ -380,6 +380,29 @@ export const mapGroupToProduct = async (group) => {
     : [];
 
   const shared = (label) => getRowValue(parentRow, [label]);
+  const returnMode = shared("Return policy");
+  const returnTypes = shared("Return types");
+  const returnDays = shared("Return window (days)");
+  const returnReasons = shared("Return reasons");
+  const returnPolicy =
+    !returnMode && !returnTypes && !returnDays && !returnReasons
+      ? undefined
+      : {
+          mode: returnMode,
+          ...(returnMode === "custom" || returnTypes || returnDays || returnReasons
+            ? {
+                types: returnTypes
+                  .split("|")
+                  .map((value) => value.trim())
+                  .filter(Boolean),
+                windowDays: Number(returnDays),
+                reasons: returnReasons
+                  .split("|")
+                  .map((value) => value.trim())
+                  .filter(Boolean),
+              }
+            : {}),
+        };
   const weight = shared("Shared packed weight");
   const size = [
     ["length", "Shared length (cm)"],
@@ -392,6 +415,7 @@ export const mapGroupToProduct = async (group) => {
     productDimensions: shared("Product dimensions"),
     paymentPolicy: shared("Payment policy") || undefined,
     shippingPolicy: shared("Shipping policy") || undefined,
+    returnPolicy,
     shippingDefaults: {
       weight: weight
         ? { value: Number(weight), unit: shared("Shared weight unit") || "g" }

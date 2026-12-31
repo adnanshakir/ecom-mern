@@ -23,6 +23,7 @@ import { DeliveryTimeline } from "@/components/orders/DeliveryTimeline";
 import { ShipmentAwb } from "@/components/orders/ShipmentActions";
 import { hasShipmentDocuments, terminalShipment } from "@/lib/deliveryTimeline.mjs";
 import { useOrderResource } from "@/hooks/shared/useOrderResource";
+import { OrderReturns } from "./OrderReturns";
 
 export function OrderDetail({ id }) {
   const owner = useSelector((state) => state.customerAuth.user?.id);
@@ -276,6 +277,13 @@ export function OrderDetail({ id }) {
               ))}
             </ul>
           </OrderSection>
+          {order.postDeliveryReturns && (
+            <OrderReturns
+              orderId={id}
+              accountKey={!signingOut && owner && `${owner}:${epoch}`}
+              delivered={order.orderStatus === "delivered"}
+            />
+          )}
         </div>
         <div className="grid min-w-0 gap-4">
           <OrderSection title="Delivery information">

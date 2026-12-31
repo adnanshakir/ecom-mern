@@ -142,6 +142,21 @@ const TEMPLATES = [
     titleTpl: title,
     bodyTpl: "Order {{orderNumber}}. " + body,
   })),
+  ...[
+    ["approved", "Returns request approved"],
+    ["rejected", "Returns request reviewed"],
+    ["pickup_scheduled", "Return pickup scheduled"],
+    ["refunded", "Returns refund confirmed"],
+    ["replacement_shipped", "Replacement shipped"],
+  ].map(([status, title]) => ({
+    key: "post_delivery_" + status,
+    name: title,
+    type: "custom",
+    channel: "app",
+    auto: true,
+    titleTpl: title,
+    bodyTpl: "Open request {{requestNumber}} for details.",
+  })),
 ];
 
 export async function seedNotificationTemplates() {

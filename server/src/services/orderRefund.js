@@ -8,10 +8,18 @@ import {
   createRazorpayRefund,
   fetchRazorpayPayment,
   getMatchingRazorpayRefund,
+  validateRefund,
 } from "../utils/razorpay.js";
 
 export const REFUND_FAILED_MESSAGE =
   "Razorpay marked the refund as failed. Retry reconciliation or review the refund in Razorpay.";
+
+// The returns fixture drives the same gateway identity and amount checks without transport.
+export function reconcileMockReturnRefund(refund, { id, paymentId, amountPaise }) {
+  const result = validateRefund(refund, paymentId, amountPaise);
+  if (result.id !== id) throw new ApiError(409, "Refund event is for a different attempt");
+  return result.status;
+}
 
 export const refundMetadata = (refund) => ({
   "payment.refundId": refund.id,

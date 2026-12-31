@@ -8,6 +8,7 @@ import { ArrowLeft } from "lucide-react";
 import { getAdminOrder, markAdminOrderSeen } from "@/services/admin/orders";
 import { useOrderResource } from "@/hooks/shared/useOrderResource";
 import { ShippingActions } from "@/components/admin/orders/ShippingActions";
+import { AdminReturnsSummary } from "@/components/admin/orders/AdminReturnsSummary";
 import {
   DeliveryAddress,
   OrderSection,
@@ -82,6 +83,7 @@ export default function AdminOrderPage() {
           <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(260px,0.43fr)]">
             <div className="grid min-w-0 gap-4">
               <ShippingActions key={id} order={order} allowed={allowed} reload={refresh} />
+              {allowed && <AdminReturnsSummary orderId={id} actor={userId} />}
             </div>
             <div className="grid min-w-0 gap-4">
               <OrderSection title="Customer">

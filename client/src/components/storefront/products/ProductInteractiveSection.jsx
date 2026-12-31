@@ -1,6 +1,7 @@
 "use client";
 
 import { DeliveryOptions } from "./DeliveryOptions";
+import { returnTypes } from "@/lib/returnLabels";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -243,6 +244,15 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
       )}
       {product.paymentPolicy === "cod_only" && (
         <p className="text-sm text-muted-foreground">Cash on delivery only</p>
+      )}
+      {product.returnPolicy?.types?.length > 0 && (
+        <div className="grid gap-1 text-sm text-muted-foreground">
+          <p className="font-medium text-foreground">Returns &amp; exchanges</p>
+          <p>
+            {product.returnPolicy.types.map((type) => returnTypes[type]).join(" · ")} within{" "}
+            {product.returnPolicy.windowDays} days of delivery.
+          </p>
+        </div>
       )}
       <DeliveryOptions
         productId={product._id}

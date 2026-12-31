@@ -28,6 +28,80 @@ function addressFields(address) {
   };
 }
 
+// Pure request builders for reverse compatibility checks. Activation needs a verified
+// warehouse mapping and an explicit booking weight unit for the carrier account.
+export function ithinkReverseRateRequest({ customer, warehouse, parcel, mrp }) {
+  const { postalCode } = normalizeShippingAddress(customer);
+  if (!/^[1-9]\d{5}$/.test(warehouse?.pincode))
+    throw new ApiError(422, "A reverse destination warehouse pincode is required");
+  return {
+    from_pincode: postalCode,
+    to_pincode: warehouse.pincode,
+    shipping_length_cms: parcel.lengthCm,
+    shipping_width_cms: parcel.widthCm,
+    shipping_height_cms: parcel.heightCm,
+    shipping_weight_kg: parcel.weightKg,
+    product_mrp: mrp,
+    order_type: "reverse",
+    payment_method: "Prepaid",
+  };
+}
+
+export function ithinkReverseBookingRequest({
+  customer,
+  parcel,
+  item,
+  quantity,
+  reference,
+  createdAt,
+  courier,
+  service,
+  pickupWarehouseId,
+  returnWarehouseId,
+  weightUnit,
+}) {
+  if (!["delhivery", "bluedart", "xpressbees"].includes(courier))
+    throw new ApiError(422, "Courier is unavailable for iThink reverse shipments");
+  if (service && courier !== "xpressbees" && !["air", "surface"].includes(service))
+    throw new ApiError(422, "Unsupported iThink service type");
+  if (
+    !["kg", "g"].includes(weightUnit) ||
+    ![pickupWarehouseId, returnWarehouseId].every((id) => /^[1-9]\d*$/.test(id))
+  )
+    throw new ApiError(
+      422,
+      "Verified reverse warehouse mapping and booking weight unit are required"
+    );
+  const shipment = {
+    ...addressFields(customer),
+    order: reference,
+    order_date: createdAt.toISOString().slice(0, 10).split("-").reverse().join("-"),
+    total_amount: item.unitPrice * quantity,
+    products: [
+      {
+        product_name: item.name,
+        product_sku: item.sku,
+        product_quantity: quantity,
+        product_price: item.unitPrice,
+      },
+    ],
+    shipment_length: parcel.lengthCm,
+    shipment_width: parcel.widthCm,
+    shipment_height: parcel.heightCm,
+    weight: weightUnit === "kg" ? parcel.weightKg : Math.round(parcel.weightKg * 1000),
+    payment_mode: "Prepaid",
+    cod_amount: 0,
+    return_address_id: returnWarehouseId,
+  };
+  return {
+    shipments: [shipment],
+    order_type: "reverse",
+    pickup_address_id: pickupWarehouseId,
+    logistics: courier,
+    ...(service && { s_type: service }),
+  };
+}
+
 const invalid = () =>
   new ApiError(502, "Unexpected shipping provider response", "SHIPPING_RESPONSE");
 const rows = (data) => {
