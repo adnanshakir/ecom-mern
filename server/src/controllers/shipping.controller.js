@@ -5,15 +5,32 @@ import { customerCartRates } from "../services/cartPricing.js";
 import Order from "../models/customer/order.model.js";
 import ApiError from "../utils/apiError.js";
 import Product from "../models/admin/product.model.js";
+import ProductVariant from "../models/admin/productVariant.model.js";
 import { paymentEligibility } from "../services/catalogPolicies.js";
 const send = (res, data) => res.json({ success: true, mode: config.shipping.mode, data });
 export const serviceability = async (req, res) => {
-  const { pincode, productId } = req.body;
+  const { pincode, productId, variantId, quantity } = req.body;
   if (!productId) return send(res, await provider.checkServiceability(pincode));
   const product = await Product.findOne({ _id: productId, status: "active" })
     .select("name paymentPolicy")
     .lean();
   if (!product) throw new ApiError(404, "Product not found");
+  if (variantId) {
+    const variant = await ProductVariant.findOne({
+      _id: variantId,
+      product: productId,
+      isActive: { $ne: false },
+    })
+      .select("stock minPurchaseQuantity maxPurchaseQuantity")
+      .lean();
+    if (!variant) throw new ApiError(404, "Variant not found");
+    if (
+      quantity < (variant.minPurchaseQuantity ?? 1) ||
+      quantity > Math.min(variant.stock, variant.maxPurchaseQuantity ?? Infinity)
+    ) {
+      throw new ApiError(422, "The selected quantity is unavailable");
+    }
+  }
   const destination = await provider.checkServiceability(pincode);
   const { eligibility, reasons } = paymentEligibility([product], destination);
   return send(res, { ...destination, ...eligibility, eligibilityReasons: reasons });
