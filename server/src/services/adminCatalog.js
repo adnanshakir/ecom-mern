@@ -54,7 +54,7 @@ export async function queryCatalog(query, selectionOnly = false) {
     if (query[key] && !match[key]) match._id = null;
   }
   if (query.categoryTree) {
-    const root = String(query.categoryTree);
+    const root = String(query.categoryTree).toLowerCase();
     const categories = await Category.find().select("parent").lean();
     const children = Map.groupBy(categories, (c) => String(c.parent));
     const seen = new Set();

@@ -152,6 +152,11 @@ it("links direct and descendant counts to the corresponding catalog scope", asyn
     (await request(app).get("/api/products").query({ categoryTree: root.id }).set(headers)).body
       .pagination.total
   ).toBe(2);
+  const uppercase = await request(app)
+    .get("/api/products")
+    .query({ categoryTree: root.id.toUpperCase() })
+    .set(headers);
+  expect(uppercase.body.pagination.total).toBe(2);
   expect(
     (await request(app).get("/api/products").query({ category: root.id }).set(headers)).body
       .pagination.total
