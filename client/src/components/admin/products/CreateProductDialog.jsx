@@ -20,6 +20,14 @@ import { Form, FormMessage } from "@/components/ui/form";
 import { cn } from "@/lib/utils";
 
 export function CreateProductDialog({ open, onOpenChange, onCreated }) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {open && <CreateProductForm {...{ onOpenChange, onCreated }} />}
+    </Dialog>
+  );
+}
+
+function CreateProductForm({ onOpenChange, onCreated }) {
   const {
     form,
     step,
@@ -31,7 +39,7 @@ export function CreateProductDialog({ open, onOpenChange, onCreated }) {
     submit,
     submitting,
     formError,
-  } = useCreateProduct(open, (product) => {
+  } = useCreateProduct((product) => {
     onOpenChange(false);
     onCreated(product);
   });
@@ -40,90 +48,91 @@ export function CreateProductDialog({ open, onOpenChange, onCreated }) {
   const { brands, fetchBrands } = useBrands();
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] w-[95vw] max-w-[95vw] sm:max-w-3xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>New product</DialogTitle>
-          <DialogDescription>
-            <Stepper step={step} />
-          </DialogDescription>
-        </DialogHeader>
+    <DialogContent className="max-h-[85vh] w-[95vw] max-w-[95vw] sm:max-w-3xl overflow-y-auto">
+      <DialogHeader>
+        <DialogTitle>New product</DialogTitle>
+        <DialogDescription>
+          <Stepper step={step} />
+        </DialogDescription>
+      </DialogHeader>
 
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(submit)} noValidate>
-            {step === 1 && (
-              <div className="grid gap-4">
-                <ProductDetailsFields
-                  form={form}
-                  categories={categories}
-                  brands={brands}
-                  refetchCategories={fetchCategories}
-                  refetchBrands={fetchBrands}
-                />
-                <Button type="button" className="w-fit" onClick={goToVariants}>
-                  Next: Variants
-                  <ArrowRight className="size-4" />
+      <Form {...form}>
+        <form onSubmit={form.handleSubmit(submit)} noValidate>
+          {step === 1 && (
+            <div className="grid gap-4">
+              <ProductDetailsFields
+                form={form}
+                categories={categories}
+                brands={brands}
+                refetchCategories={fetchCategories}
+                refetchBrands={fetchBrands}
+              />
+              <Button type="button" className="w-fit" onClick={goToVariants}>
+                Next: Variants
+                <ArrowRight className="size-4" />
+              </Button>
+            </div>
+          )}
+
+          {step === 2 && (
+            <div className="grid gap-4">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium">Variants</span>
+                <Button type="button" variant="outline" size="sm" onClick={addVariant}>
+                  <Plus className="size-4" />
+                  Add variant
                 </Button>
               </div>
-            )}
 
-            {step === 2 && (
-              <div className="grid gap-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium">Variants</span>
-                  <Button type="button" variant="outline" size="sm" onClick={addVariant}>
-                    <Plus className="size-4" />
-                    Add variant
-                  </Button>
-                </div>
+              {(() => {
+                const liveOptionTypes = (form.watch("optionTypes") || [])
+                  .filter((ot) => ot.name && ot.values?.length)
+                  .map((ot) => ({
+                    name: ot.name,
+                    values: ot.values.map((v) => v.value).filter(Boolean),
+                  }));
 
-                {(() => {
-                  const liveOptionTypes = (form.watch("optionTypes") || [])
-                    .filter((ot) => ot.name && ot.values?.length)
-                    .map((ot) => ({ name: ot.name, values: ot.values.map((v) => v.value).filter(Boolean) }));
-
-                  return variantFields.map((variantField, index) => (
-                    <div key={variantField.id} className="grid gap-3 rounded-md border p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium">Variant {index + 1}</span>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          disabled={variantFields.length <= 1}
-                          onClick={() => removeVariant(index)}
-                        >
-                          <Trash2 className="size-4" />
-                        </Button>
-                      </div>
-                      <VariantRowFields
-                        form={form}
-                        namePrefix={`variants.${index}`}
-                        optionTypes={liveOptionTypes}
-                      />
+                return variantFields.map((variantField, index) => (
+                  <div key={variantField.id} className="grid gap-3 rounded-md border p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-sm font-medium">Variant {index + 1}</span>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        disabled={variantFields.length <= 1}
+                        onClick={() => removeVariant(index)}
+                      >
+                        <Trash2 className="size-4" />
+                      </Button>
                     </div>
-                  ));
-                })()}
-                <FormMessage>{form.formState.errors.variants?.root?.message}</FormMessage>
+                    <VariantRowFields
+                      form={form}
+                      namePrefix={`variants.${index}`}
+                      optionTypes={liveOptionTypes}
+                    />
+                  </div>
+                ));
+              })()}
+              <FormMessage>{form.formState.errors.variants?.root?.message}</FormMessage>
 
-                <ApiErrorSummary message={formError} />
+              <ApiErrorSummary message={formError} />
 
-                <div className="flex gap-2">
-                  <Button type="button" variant="outline" onClick={goToDetails}>
-                    <ArrowLeft className="size-4" />
-                    Back
-                  </Button>
-                  <Button type="submit" disabled={submitting}>
-                    {submitting && <Loader2 className="animate-spin" />}
-                    Create product
-                  </Button>
-                </div>
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" onClick={goToDetails}>
+                  <ArrowLeft className="size-4" />
+                  Back
+                </Button>
+                <Button type="submit" disabled={submitting}>
+                  {submitting && <Loader2 className="animate-spin" />}
+                  Create product
+                </Button>
               </div>
-            )}
-          </form>
-        </Form>
-      </DialogContent>
-    </Dialog>
+            </div>
+          )}
+        </form>
+      </Form>
+    </DialogContent>
   );
 }
 

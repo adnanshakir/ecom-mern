@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
@@ -41,7 +41,7 @@ const DEFAULTS = {
   variants: [EMPTY_VARIANT],
 };
 
-export function useCreateProduct(open, onCreated) {
+export function useCreateProduct(onCreated) {
   const [step, setStep] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState(null);
@@ -55,15 +55,6 @@ export function useCreateProduct(open, onCreated) {
     control: form.control,
     name: "variants",
   });
-
-  // Reset to a clean slate every time the dialog opens.
-  useEffect(() => {
-    if (open) {
-      setStep(1);
-      setFormError(null);
-      form.reset(DEFAULTS);
-    }
-  }, [open]);
 
   const addVariant = () => append(EMPTY_VARIANT);
 
@@ -85,10 +76,13 @@ export function useCreateProduct(open, onCreated) {
 
     const formattedKeywords =
       typeof values.seo?.keywords === "string"
-        ? values.seo.keywords.split(",").map((k) => k.trim()).filter(Boolean)
-        : Array.isArray(values.seo?.keywords)
         ? values.seo.keywords
-        : [];
+            .split(",")
+            .map((k) => k.trim())
+            .filter(Boolean)
+        : Array.isArray(values.seo?.keywords)
+          ? values.seo.keywords
+          : [];
 
     const payload = {
       ...values,

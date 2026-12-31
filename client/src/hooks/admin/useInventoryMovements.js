@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
@@ -10,14 +10,20 @@ import { movementSchema } from "@/schemas/admin/inventory";
 const LIMIT = 20;
 
 export function useInventoryMovements(variantId) {
-  const [movements, setMovements] = useState([]);
-  const [page, setPage] = useState(1);
-  const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-
-  const [reconcileResult, setReconcileResult] = useState(null);
+  const [selection, setSelection] = useState({ variantId, page: 1, revision: 0 });
+  const [history, setHistory] = useState(null);
+  const [reconciliation, setReconciliation] = useState(null);
   const [reconciling, setReconciling] = useState(false);
+  if (selection.variantId !== variantId) {
+    setSelection({ variantId, page: 1, revision: selection.revision + 1 });
+  }
+  const { page } = selection;
+  const current = history?.selection === selection ? history : null;
+  const currentReconcile = reconciliation?.selection === selection ? reconciliation : null;
+  const setPage = (page) =>
+    setSelection((value) => (value.page === page ? value : { ...value, page }));
+  const fetchMovements = () =>
+    setSelection((value) => ({ ...value, revision: value.revision + 1 }));
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [formError, setFormError] = useState(null);
@@ -28,30 +34,25 @@ export function useInventoryMovements(variantId) {
     defaultValues: { type: "restock", quantity: "", reason: "" },
   });
 
-  const fetchMovements = useCallback(() => {
+  useEffect(() => {
+    const { variantId, page } = selection;
     if (!variantId) return;
-    setLoading(true);
-    setError(null);
-    getMovements(variantId, { page, limit: LIMIT })
-      .then(({ data }) => {
-        setMovements(data.data);
-        setPagination(data.pagination);
-      })
-      .catch((err) =>
-        setError(err.response?.data?.message || "Failed to load movement history")
-      )
-      .finally(() => setLoading(false));
-  }, [variantId, page]);
-
-  useEffect(() => {
-    fetchMovements();
-    setReconcileResult(null);
-  }, [fetchMovements]);
-
-  // Switching variants should always start back at page 1.
-  useEffect(() => {
-    setPage(1);
-  }, [variantId]);
+    const controller = new AbortController();
+    getMovements(variantId, { page, limit: LIMIT }, controller.signal).then(
+      ({ data }) => {
+        if (!controller.signal.aborted) setHistory({ selection, data });
+      },
+      (err) => {
+        if (!controller.signal.aborted) {
+          setHistory({
+            selection,
+            error: err.response?.data?.message || "Failed to load movement history",
+          });
+        }
+      }
+    );
+    return () => controller.abort();
+  }, [selection]);
 
   const openCreateDialog = () => {
     setFormError(null);
@@ -77,7 +78,6 @@ export function useInventoryMovements(variantId) {
       closeDialog();
       setPage(1); // a new movement should be visible immediately, on page 1
       fetchMovements();
-      setReconcileResult(null);
     } catch (err) {
       setFormError(err.response?.data?.message || "Failed to record movement");
     } finally {
@@ -89,21 +89,24 @@ export function useInventoryMovements(variantId) {
     setReconciling(true);
     try {
       const { data } = await getReconcile(variantId);
-      setReconcileResult(data.data);
+      setReconciliation({ selection, result: data.data });
     } catch (err) {
-      setError(err.response?.data?.message || "Failed to reconcile stock");
+      setReconciliation({
+        selection,
+        error: err.response?.data?.message || "Failed to reconcile stock",
+      });
     } finally {
       setReconciling(false);
     }
   };
 
   return {
-    movements,
+    movements: current?.data?.data ?? [],
     page,
     setPage,
-    pagination,
-    loading,
-    error,
+    pagination: current?.data?.pagination ?? { total: 0, page, pages: 1 },
+    loading: Boolean(variantId && !current),
+    error: currentReconcile?.error || current?.error || null,
 
     dialogOpen,
     setDialogOpen,
@@ -115,7 +118,7 @@ export function useInventoryMovements(variantId) {
     closeDialog,
     submit,
 
-    reconcileResult,
+    reconcileResult: currentReconcile?.result ?? null,
     reconciling,
     reconcile,
 
