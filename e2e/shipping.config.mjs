@@ -5,6 +5,7 @@ assertSafeEnvironment();
 
 export default defineConfig({
   testDir: "./shipping",
+  testMatch: process.env.FIBIO_MANUAL_ADMIN === "1" ? "manual-admin.mjs" : "**/*.spec.mjs",
   workers: 1,
   retries: 0,
   timeout: 90_000,

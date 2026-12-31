@@ -7,7 +7,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 export function ShopByBudget() {
   const { banners, loading } = usePublicBanners();
 
-  const budgetSlides = (banners.budget?.slides || []).filter((slide) => slide.isActive !== false);
+  const budgetSlides = (banners.budget?.slides || []).filter(
+    (slide) => slide.isActive !== false,
+  );
+
+  if (!loading && budgetSlides.length === 0) return null;
 
   return (
     <section className="mx-auto max-w-[1300px] space-y-4">

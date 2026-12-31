@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { Plus, Loader2, Save, Undo2, LayoutTemplate } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import {
   Card,
   CardHeader,
@@ -72,7 +73,10 @@ export function HeroBannersTab({
     });
 
     setTimeout(() => {
-      slidesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      slidesEndRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "end",
+      });
     }, 150);
   };
 
@@ -141,7 +145,8 @@ export function HeroBannersTab({
             )}
           </CardTitle>
           <CardDescription>
-            Configure up to 5 top hero images. Banners automatically scroll every 5.5 seconds.
+            Configure up to 5 top hero images. Banners automatically scroll
+            every 5.5 seconds.
           </CardDescription>
         </div>
 
@@ -158,6 +163,25 @@ export function HeroBannersTab({
       </CardHeader>
 
       <CardContent className="space-y-6">
+        <div className="flex items-center justify-between rounded-xl border p-4 bg-muted/20">
+          <div className="space-y-0.5">
+            <div className="text-sm font-semibold">Enable Hero Carousel</div>
+            <p className="text-xs text-muted-foreground">
+              Hide the section without removing its saved banners.
+            </p>
+          </div>
+          <Switch
+            aria-label="Enable Hero Carousel"
+            checked={banners.hero?.isActive !== false}
+            onCheckedChange={(checked) =>
+              setBanners((prev) => ({
+                ...prev,
+                hero: { ...prev.hero, isActive: checked },
+              }))
+            }
+            disabled={!canWrite || isSaving}
+          />
+        </div>
         {heroSlides.map((slide, index) => (
           <div
             key={slide._id || index}
@@ -192,7 +216,8 @@ export function HeroBannersTab({
 
       <CardFooter className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-t p-4 sm:px-6">
         <span className="text-xs text-muted-foreground">
-          Key: <code className="rounded bg-muted px-1.5 py-0.5 font-mono">hero</code>
+          Key:{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5 font-mono">hero</code>
         </span>
 
         <div className="flex flex-wrap items-center justify-end gap-2 w-full sm:w-auto">
@@ -214,7 +239,11 @@ export function HeroBannersTab({
             disabled={!canWrite || isSaving}
             className="gap-2"
           >
-            {isSaving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+            {isSaving ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Save className="size-4" />
+            )}
             Save Top Banners
           </Button>
         </div>

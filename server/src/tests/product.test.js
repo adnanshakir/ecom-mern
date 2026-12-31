@@ -1,4 +1,5 @@
 import request from "supertest";
+import mongoose from "mongoose";
 import app from "../app.js";
 import User from "../models/admin/user.model.js";
 import Category from "../models/admin/category.model.js";
@@ -349,18 +350,21 @@ it("freezes combined catalog selections, excludes unchecked products and duplica
   expect(copy._id).not.toBe(ids[2]);
 });
 it("pages a thousand products with active-variant stock and effective-price ordering", async () => {
-  const products = await Product.insertMany(
+  const seededAt = performance.now();
+  const { insertedIds } = await Product.collection.insertMany(
     Array.from({ length: 1000 }, (_, i) => ({
       name: "Catalog " + i,
       slug: "catalog-" + i,
-      category: categoryId,
-      brand: brandId,
+      status: "draft",
+      category: new mongoose.Types.ObjectId(categoryId),
+      brand: new mongoose.Types.ObjectId(brandId),
     }))
   );
-  await ProductVariant.insertMany(
-    products.flatMap((p, i) =>
+  await ProductVariant.collection.insertMany(
+    Object.values(insertedIds).flatMap((product, i) =>
       [0, 1].map((n) => ({
-        product: p._id,
+        product,
+        isActive: true,
         sku: "LOAD-" + i + "-" + n,
         price: 1000 - i + n,
         stock: i + n,
@@ -378,7 +382,9 @@ it("pages a thousand products with active-variant stock and effective-price orde
   expect(response.body.pagination.total).toBe(1000);
   expect(response.body.data[0].name).toBe("Catalog 959");
   console.info(
-    "Disposable catalog: 1000 products / 2000 variants, filtered sorted page in " +
+    "Disposable catalog: 1000 products / 2000 variants seeded in " +
+      Math.round(started - seededAt) +
+      " ms, filtered sorted page in " +
       Math.round(performance.now() - started) +
       " ms"
   );

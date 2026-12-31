@@ -10,16 +10,26 @@ import { escapeRegex } from "../../utils/escapeRegex.js";
 // Browsable product list — active products only, trimmed shape.
 export const getPublicProducts = async (req, res, next) => {
   try {
-    const { category, search, page = 1, limit = 20, sort, minPrice, maxPrice } = req.query;
+    const {
+      category,
+      search,
+      page = 1,
+      limit = 20,
+      sort,
+      minPrice,
+      maxPrice,
+    } = req.query;
 
     // Always restrict to active products
     const filter = { status: "active" };
 
     if (category) {
       // Find target category + all its subcategory IDs recursively
-      const allCategories = await Category.find({ isActive: true }).select("_id parent slug");
+      const allCategories = await Category.find({ isActive: true }).select(
+        "_id parent slug",
+      );
       const target = allCategories.find(
-        (c) => c._id.toString() === category || c.slug === category
+        (c) => c._id.toString() === category || c.slug === category,
       );
 
       if (target) {
@@ -29,7 +39,7 @@ export const getPublicProducts = async (req, res, next) => {
         while (queue.length > 0) {
           const parentId = queue.shift();
           const children = allCategories.filter(
-            (c) => c.parent && c.parent.toString() === parentId
+            (c) => c.parent && c.parent.toString() === parentId,
           );
           for (const child of children) {
             if (visited.has(String(child._id))) continue;
@@ -53,7 +63,11 @@ export const getPublicProducts = async (req, res, next) => {
       }
     }
 
-    if (search) filter.name = { $regex: escapeRegex(String(search).slice(0, 100)), $options: "i" };
+    if (search)
+      filter.name = {
+        $regex: escapeRegex(String(search).slice(0, 100)),
+        $options: "i",
+      };
 
     // Price range filtering via variants
     if (minPrice || maxPrice) {
@@ -61,25 +75,39 @@ export const getPublicProducts = async (req, res, next) => {
       if (minPrice) priceQuery.$gte = Number(minPrice);
       if (maxPrice) priceQuery.$lte = Number(maxPrice);
 
-      if (Object.values(priceQuery).some((bound) => !Number.isFinite(bound) || bound < 0)) {
+      if (
+        Object.values(priceQuery).some(
+          (bound) => !Number.isFinite(bound) || bound < 0,
+        )
+      ) {
         throw new ApiError(400, "Invalid price range");
       }
       const matchedProductIds = await ProductVariant.distinct("product", {
         isActive: true,
-        $or: [{ salePrice: priceQuery }, { salePrice: null, price: priceQuery }],
+        $or: [
+          { salePrice: priceQuery },
+          { salePrice: null, price: priceQuery },
+        ],
       });
       filter._id = { $in: matchedProductIds };
     }
 
     // Sort mapping
     if (sort && !["newest", "featured"].includes(sort)) {
-      throw new ApiError(400, "Invalid sort option. Supported options: newest, featured");
+      throw new ApiError(
+        400,
+        "Invalid sort option. Supported options: newest, featured",
+      );
     }
     let sortOption = { createdAt: -1, _id: -1 }; // default: newest
-    if (sort === "featured") sortOption = { featured: -1, createdAt: -1, _id: -1 };
+    if (sort === "featured")
+      sortOption = { featured: -1, createdAt: -1, _id: -1 };
     // "newest" is already the default above
 
-    const safeLimit = Math.min(Math.max(Math.trunc(Number(limit)) || 20, 1), 100);
+    const safeLimit = Math.min(
+      Math.max(Math.trunc(Number(limit)) || 20, 1),
+      100,
+    );
     const safePage = Math.min(Math.max(Math.trunc(Number(page)) || 1, 1), 1000);
     const skip = (safePage - 1) * safeLimit;
 
@@ -98,7 +126,7 @@ export const getPublicProducts = async (req, res, next) => {
     const productIds = products.map((p) => p._id);
     const allVariants = await ProductVariant.find(
       { product: { $in: productIds }, isActive: true },
-      "product price salePrice stock minPurchaseQuantity maxPurchaseQuantity"
+      "product price salePrice stock minPurchaseQuantity maxPurchaseQuantity",
     );
 
     // Group variants by product id
@@ -123,9 +151,14 @@ export const getPublicProducts = async (req, res, next) => {
         name: obj.name,
         slug: obj.slug,
         description: obj.description,
-        images: (obj.images || []).map(({ url, altText }) => ({ url, altText })),
+        images: (obj.images || []).map(({ url, altText }) => ({
+          url,
+          altText,
+        })),
         brand: obj.brand ? { name: obj.brand.name } : null,
-        category: obj.category ? { _id: obj.category._id, name: obj.category.name } : null,
+        category: obj.category
+          ? { _id: obj.category._id, name: obj.category.name }
+          : null,
         featured: obj.featured,
         variants: variantMap[obj._id.toString()] || [],
       };
@@ -160,7 +193,7 @@ export const getPublicProductBySlug = async (req, res, next) => {
 
     const variants = await ProductVariant.find(
       { product: product._id, isActive: true },
-      "sku price salePrice stock images options minPurchaseQuantity maxPurchaseQuantity"
+      "sku price salePrice stock images options minPurchaseQuantity maxPurchaseQuantity",
     );
 
     // Strip fileId from variant images — only url is needed publicly
@@ -197,7 +230,10 @@ export const getPublicProductBySlug = async (req, res, next) => {
             isActive: obj.category.isActive,
           }
         : null,
-      seo: { metaTitle: obj.seo?.metaTitle, metaDescription: obj.seo?.metaDescription },
+      seo: {
+        metaTitle: obj.seo?.metaTitle,
+        metaDescription: obj.seo?.metaDescription,
+      },
       featured: obj.featured,
       paymentPolicy: obj.paymentPolicy ?? "all",
       shippingPolicy: obj.shippingPolicy ?? "standard",
@@ -222,7 +258,10 @@ export const getPublicSitemapProducts = async (req, res, next) => {
       throw new ApiError(400, "Invalid sitemap cursor");
     }
     const limit = 1000;
-    const rows = await Product.find({ status: "active", ...(after && { _id: { $gt: after } }) })
+    const rows = await Product.find({
+      status: "active",
+      ...(after && { _id: { $gt: after } }),
+    })
       .select("slug updatedAt")
       .sort({ _id: 1 })
       .limit(limit + 1)
@@ -262,7 +301,11 @@ export const getPublicCategories = async (req, res, next) => {
         },
         isActive: cat.isActive,
         parent: cat.parent
-          ? { _id: cat.parent._id, name: cat.parent.name, slug: cat.parent.slug }
+          ? {
+              _id: cat.parent._id,
+              name: cat.parent.name,
+              slug: cat.parent.slug,
+            }
           : null,
       }));
       return res.status(200).json({ success: true, data: formattedFlat });
@@ -360,7 +403,7 @@ export const getPublicSearchSuggestions = async (req, res, next) => {
     const productIds = products.map((p) => p._id);
     const variants = await ProductVariant.find(
       { product: { $in: productIds }, isActive: true },
-      "product price salePrice"
+      "product price salePrice",
     );
     const priceMap = {};
     for (const v of variants) {
@@ -403,7 +446,7 @@ export const getPublicSearchSuggestions = async (req, res, next) => {
 // Returns active banner configurations for the storefront
 export const getPublicBanners = async (req, res, next) => {
   try {
-    const result = await mergeBannersWithDefaults({ isActive: true });
+    const result = await mergeBannersWithDefaults({ publicOnly: true });
     res.status(200).json({ success: true, data: result });
   } catch (err) {
     next(err);
