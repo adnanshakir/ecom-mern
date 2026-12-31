@@ -210,19 +210,23 @@ test("four attributes retain compatible choices and block missing or inactive co
   const blueOption = page.getByRole("radio", { name: "Blue", exact: true });
   const add = page.getByRole("button", { name: "ADD TO CART", exact: true });
   await expect(blueOption.locator("..")).toContainText(/550.*650/);
-  await blueOption.locator("..").click();
+  await expect(async () => {
+    await blueOption.check();
+    await expect(page.getByText("Combination unavailable", { exact: true })).toBeVisible({
+      timeout: 1000,
+    });
+  }).toPass({ timeout: 10_000 });
   await expect(small).toBeChecked();
-  await expect(page.getByText("Combination unavailable", { exact: true })).toBeVisible();
   await expect(add).toBeDisabled();
-  await page.getByRole("radio", { name: "Large", exact: true }).locator("..").click();
+  await page.getByRole("radio", { name: "Large", exact: true }).check();
   await expect(page.getByText("BLUE-L", { exact: true })).toBeVisible();
   await expect(add).toBeEnabled();
-  await page.getByRole("radio", { name: "Grey", exact: true }).locator("..").click();
+  await page.getByRole("radio", { name: "Grey", exact: true }).check();
   await expect(page.getByRole("radio", { name: "Large", exact: true })).toBeChecked();
   await expect(page.getByText("Out of stock", { exact: true }).first()).toBeVisible();
   await expect(add).toBeDisabled();
-  await blueOption.locator("..").click();
-  await page.getByRole("radio", { name: "XL", exact: true }).locator("..").click();
+  await blueOption.check();
+  await page.getByRole("radio", { name: "XL", exact: true }).check();
   await expect(
     page.getByRole("group", { name: "Product images" }).getByAltText("Product fallback")
   ).toBeVisible();
@@ -269,6 +273,7 @@ test("delivery and checkout validate selected jeans and a simple pencil", async 
 });
 
 test("draft preview scrolls independently and keeps the editor changes private", async ({
+  context,
   page,
   shop,
 }, info) => {
@@ -292,7 +297,7 @@ test("draft preview scrolls independently and keeps the editor changes private",
   const scroll = dialog.getByRole("region", { name: "Preview content" });
   await expect(dialog.getByRole("heading", { name: "Unsaved wireless mouse" })).toBeVisible();
   await expect(dialog.locator("strong", { hasText: "Product features" })).toBeVisible();
-  await dialog.getByRole("radio", { name: "Blue" }).locator("..").click();
+  await dialog.getByRole("radio", { name: "Blue" }).check();
   const gallery = dialog.getByRole("group", { name: "Product images" });
   await expect(gallery.locator("img[alt]:not([alt=''])")).toHaveAttribute("src", /wow\.webp/);
   await expect(
@@ -348,13 +353,14 @@ test("draft preview scrolls independently and keeps the editor changes private",
   expect((await anonymous("GET", "/public/products/wireless-mouse")).status()).toBe(404);
   expect(await page.evaluate(() => localStorage.getItem("ecommerce_guest_cart"))).toBeNull();
 
-  await page.getByRole("main").getByRole("link", { name: "Products", exact: true }).click();
-  await page.getByRole("link", { name: "New product" }).click();
-  await page.getByLabel("Product title").fill("Unsaved product without a price");
-  await page.getByRole("button", { name: "Preview draft" }).click();
+  const newPage = await context.newPage();
+  await newPage.goto("/admin/products/new");
+  await newPage.getByLabel("Product title").fill("Unsaved product without a price");
+  await newPage.getByRole("button", { name: "Preview draft" }).click();
+  const newPreview = newPage.getByRole("dialog", { name: "Product preview" });
   await expect(
-    dialog.getByRole("heading", { name: "Unsaved product without a price" })
+    newPreview.getByRole("heading", { name: "Unsaved product without a price" })
   ).toBeVisible();
-  await expect(dialog.getByText("Price unavailable")).toBeVisible();
+  await expect(newPreview.getByText("Price unavailable")).toBeVisible();
   expect(await products.countDocuments({ name: "Unsaved product without a price" })).toBe(0);
 });

@@ -25,7 +25,7 @@ export function VariantSelector({ options, selectedOptions, setOption }) {
             )}
           >
             <input
-              className="sr-only"
+              className="absolute inset-0 z-10 size-full cursor-pointer opacity-0"
               type="radio"
               name={`${id}-${key}`}
               aria-label={value}
