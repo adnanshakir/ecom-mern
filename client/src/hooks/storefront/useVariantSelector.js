@@ -18,9 +18,9 @@ export function useVariantSelector(product, initialVariantId) {
     variants.find(({ variant }) => variant._id === initialVariantId) ??
     variants.find(({ variant }) => isPurchasable(variant)) ??
     variants[0];
-  const [userOptions, setUserOptions] = useState({});
-  const selectedOptions = { ...initial?.options, ...userOptions };
-  const selectedVariant = groups.length ? find(selectedOptions)?.variant : initial?.variant;
+  const [userOptions, setUserOptions] = useState(null);
+  const selectedOptions = userOptions ?? initial?.options ?? {};
+  const selectedVariant = userOptions ? find(selectedOptions)?.variant : initial?.variant;
   const options = groups.map(({ name, key, values }) => ({
     name,
     key,

@@ -64,7 +64,9 @@ export function getVariantIndex(rows = [], optionTypes = []) {
       group.values.get(value).push(entry);
     }
   }
-  const groups = [...byName.values()];
+  const groups = [...byName.values()].filter(({ values }) =>
+    [...values.values()].some((candidates) => candidates.length)
+  );
   const signature = (options) => JSON.stringify(groups.map(({ key }) => options[key]));
   const byCombination = new Map();
   for (const entry of variants) {
@@ -93,7 +95,6 @@ export function getVariantIndex(rows = [], optionTypes = []) {
     groups,
     variants,
     visualGroup,
-    find: (options) =>
-      groups.every(({ key }) => options[key]) ? byCombination.get(signature(options)) : undefined,
+    find: (options) => byCombination.get(signature(options)),
   };
 }
