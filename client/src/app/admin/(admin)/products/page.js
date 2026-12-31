@@ -1,7 +1,8 @@
 "use client";
 import { CatalogProductRow } from "@/components/admin/products/CatalogProductRow";
 import Link from "next/link";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Columns3, LayoutGrid, Table2 } from "lucide-react";
 import { useSelector } from "react-redux";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -20,8 +21,42 @@ import {
   bulkDeleteProducts,
 } from "@/services/admin/products";
 import { downloadCatalogCsv } from "@/services/admin/csvImport";
+import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 
-const defaultColumns = ["Category", "Brand", "Price", "Stock", "Status", "Shipping"];
+const defaultColumns = ["Category", "Brand", "Price", "Stock", "Status"];
+const optionalColumns = [...defaultColumns, "Shipping"];
+const responsiveView = "(max-width: 767px)";
+const viewKey = "admin-product-view";
+const columnKey = "admin-product-columns";
+const preferenceEvent = "admin-catalog-preferences";
+const defaultView = () => "table";
+const defaultColumnList = () => defaultColumns.join(",");
+const getView = () =>
+  localStorage.getItem(viewKey) ?? (window.matchMedia(responsiveView).matches ? "grid" : "table");
+const getColumns = () => localStorage.getItem(columnKey) ?? defaultColumnList();
+
+function subscribePreferences(listener) {
+  const media = window.matchMedia(responsiveView);
+  media.addEventListener("change", listener);
+  window.addEventListener("storage", listener);
+  window.addEventListener(preferenceEvent, listener);
+  return () => {
+    media.removeEventListener("change", listener);
+    window.removeEventListener("storage", listener);
+    window.removeEventListener(preferenceEvent, listener);
+  };
+}
+
+function savePreference(key, value) {
+  localStorage.setItem(key, value);
+  window.dispatchEvent(new Event(preferenceEvent));
+}
 const sorts = {
   newest: "Newest first",
   oldest: "Oldest first",
@@ -53,7 +88,7 @@ function Search({ value, onSearch }) {
       placeholder="Name, SKU or barcode"
       value={text}
       onChange={(e) => setText(e.target.value)}
-      className="w-full sm:w-64"
+      className="w-full sm:w-52"
     />
   );
 }
@@ -83,22 +118,15 @@ function Workspace() {
   const [selection, setSelection] = useState({ scope, ids: [] });
   if (selection.scope !== scope) setSelection({ scope, ids: [] });
   const ids = selection.scope === scope ? selection.ids : [];
+  const selectedIds = new Set(ids);
   const select = (values) => setSelection({ scope, ids: values });
   const anchor = useRef(null);
-  const [grid, setGrid] = useState(false);
+  const view = useSyncExternalStore(subscribePreferences, getView, defaultView);
+  const grid = view === "grid";
   const [pending, setPending] = useState(false);
-  const [columns, setColumns] = useState(defaultColumns);
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 639px)");
-    const apply = () => {
-      const saved = localStorage.getItem("admin-product-view");
-      setGrid(saved ? saved === "grid" : media.matches);
-    };
-    apply();
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, []);
-  const all = products.length > 0 && products.every((p) => ids.includes(p._id));
+  const columnList = useSyncExternalStore(subscribePreferences, getColumns, defaultColumnList);
+  const columns = optionalColumns.filter((key) => columnList.split(",").includes(key));
+  const all = products.length > 0 && products.every((p) => selectedIds.has(p._id));
   function toggle(id, checked, shift) {
     const index = products.findIndex((p) => p._id === id);
     const start = products.findIndex((p) => p._id === anchor.current);
@@ -159,7 +187,7 @@ function Workspace() {
     setPending(true);
     try {
       const { data } = await getProducts({ ...filters, selection: "ids" });
-      select(data.data);
+      setSelection((current) => (current.scope === scope ? { scope, ids: data.data } : current));
     } catch {
       toast.error("Could not select matching products.");
     } finally {
@@ -185,11 +213,12 @@ function Workspace() {
   const checkbox = (
     <input
       aria-label="Select visible products"
+      className="size-4 shrink-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       type="checkbox"
       checked={all}
       disabled={loading || !products.length}
       ref={(node) => {
-        if (node) node.indeterminate = !all && pageIds.some((id) => ids.includes(id));
+        if (node) node.indeterminate = !all && pageIds.some((id) => selectedIds.has(id));
       }}
       onChange={() =>
         select(all ? ids.filter((x) => !pageIds.includes(x)) : [...new Set([...ids, ...pageIds])])
@@ -200,7 +229,7 @@ function Workspace() {
     <CatalogProductRow
       key={product._id}
       product={product}
-      selected={ids.includes(product._id)}
+      selected={selectedIds.has(product._id)}
       {...{ grid, canWrite, toggle, act, requestConfirm, columns }}
     />
   ));
@@ -240,7 +269,7 @@ function Workspace() {
           count={applied.length}
         />
         <select
-          className="rounded border bg-background p-2"
+          className="h-8 max-w-full rounded-lg border bg-background px-2 focus-visible:outline-2 focus-visible:outline-ring"
           aria-label="Sort products"
           value={filters.sort || "newest"}
           onChange={(e) => setFilter("sort", e.target.value)}
@@ -251,37 +280,60 @@ function Workspace() {
             </option>
           ))}
         </select>
-        <Button
-          variant="outline"
-          onClick={() => {
-            setGrid(!grid);
-            localStorage.setItem("admin-product-view", grid ? "table" : "grid");
-          }}
+        <div
+          role="group"
+          aria-label="Product view"
+          className="flex rounded-lg border bg-muted/50 p-0.5"
         >
-          {grid ? "Table view" : "Grid view"}
-        </Button>
+          {[
+            ["table", "Table view", Table2],
+            ["grid", "Grid view", LayoutGrid],
+          ].map(([key, label, Icon]) => (
+            <Button
+              key={key}
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={label}
+              title={label}
+              aria-pressed={view === key}
+              onClick={() => savePreference(viewKey, key)}
+              className={cn(
+                "size-7 rounded-md text-muted-foreground",
+                view === key && "bg-background text-foreground shadow-xs"
+              )}
+            >
+              <Icon aria-hidden="true" />
+            </Button>
+          ))}
+        </div>
         {!grid && (
-          <details>
-            <summary className="cursor-pointer">Columns</summary>
-            <div className="absolute z-20 grid gap-2 rounded border bg-popover p-3">
-              {defaultColumns.map((key) => (
-                <label key={key}>
-                  <input
-                    type="checkbox"
-                    checked={columns.includes(key)}
-                    onChange={(e) =>
-                      setColumns(
-                        defaultColumns.filter((x) =>
-                          x === key ? e.target.checked : columns.includes(x)
-                        )
-                      )
-                    }
-                  />{" "}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="outline" size="sm">
+                <Columns3 /> Columns
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {optionalColumns.map((key) => (
+                <DropdownMenuCheckboxItem
+                  key={key}
+                  checked={columns.includes(key)}
+                  closeOnClick={false}
+                  onCheckedChange={(checked) =>
+                    savePreference(
+                      columnKey,
+                      optionalColumns
+                        .filter((name) => (name === key ? checked : columns.includes(name)))
+                        .join(",")
+                    )
+                  }
+                >
                   {key}
-                </label>
+                </DropdownMenuCheckboxItem>
               ))}
-            </div>
-          </details>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
       {!!applied.length && (
@@ -360,17 +412,40 @@ function Workspace() {
         <p>No matching products.</p>
       ) : grid ? (
         <>
-          {canWrite && <label>{checkbox} Select visible products</label>}
-          <div className="grid gap-2 sm:grid-cols-3 lg:grid-cols-4">{rows}</div>
+          {canWrite && (
+            <label className="flex min-h-8 w-fit cursor-pointer items-center gap-2">
+              {checkbox} Select visible products
+            </label>
+          )}
+          <div className="grid min-w-0 auto-rows-fr gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {rows}
+          </div>
         </>
       ) : (
-        <div className="max-w-full overflow-x-auto rounded border">
-          <table className="w-full text-left">
-            <thead className="bg-muted">
+        <div
+          role="region"
+          aria-label="Products table"
+          tabIndex={0}
+          className="max-h-[70dvh] min-w-0 overflow-auto rounded-xl border focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <table className="w-full border-separate border-spacing-0 text-left">
+            <thead className="sticky top-0 z-10 bg-muted text-xs text-muted-foreground">
               <tr>
-                {[...(canWrite ? [checkbox] : []), "Product", ...columns, "Actions"].map((h, i) => (
-                  <th key={i} className="p-2">
-                    {h}
+                {canWrite && (
+                  <th scope="col" className="w-10 px-3 py-2.5">
+                    <div className="flex">{checkbox}</div>
+                  </th>
+                )}
+                {["Product", ...columns, "Actions"].map((name) => (
+                  <th
+                    key={name}
+                    scope="col"
+                    className={cn(
+                      "px-2 py-2.5 font-medium",
+                      ["Price", "Stock", "Actions"].includes(name) && "text-right"
+                    )}
+                  >
+                    {name}
                   </th>
                 ))}
               </tr>
