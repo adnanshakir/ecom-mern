@@ -10,9 +10,9 @@ export function VariantSelector({ options, selectedOptions, setOption }) {
   return options.map(({ name, key, visual, choices }) => (
     <fieldset key={key} className="min-w-0">
       <legend className="mb-1.5 text-sm text-muted-foreground">
-        {name}
+        {key === "color" ? (name.trim().toLowerCase() === "color" ? "Color" : "Colour") : name}
         {selectedOptions[key] && (
-          <span className="ml-2 font-semibold text-foreground">{selectedOptions[key]}</span>
+          <span className="ml-2 font-semibold text-foreground"> {selectedOptions[key]}</span>
         )}
       </legend>
       <div className={cn("flex gap-2 p-1", visual ? "overflow-x-auto" : "flex-wrap")}>

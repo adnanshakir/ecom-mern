@@ -13,6 +13,7 @@ export function DeliveryOptions({ productId, variantId, quantity, disabled }) {
   const active = useRef();
   const key = disabled ? null : JSON.stringify([productId, variantId, quantity, pin]);
   useEffect(() => () => active.current?.abort(), [key]);
+  if (result && result.key !== key) setResult(null);
   async function check(e) {
     e.preventDefault();
     if (!key) return;
@@ -37,9 +38,15 @@ export function DeliveryOptions({ productId, variantId, quantity, disabled }) {
         cache.set(key, { data, until: Date.now() + 300000 });
         setResult({ key, data });
       }
-    } catch {
+    } catch (error) {
       if (!controller.signal.aborted)
-        setResult({ key, error: "Unable to check delivery. Try again." });
+        setResult({
+          key,
+          error:
+            error.response?.status === 422
+              ? "The selected quantity is unavailable."
+              : "Unable to check delivery. Try again.",
+        });
     }
   }
   const shown = result?.key === key ? result : null;
