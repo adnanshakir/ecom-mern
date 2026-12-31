@@ -9,6 +9,7 @@ on:
       - "server/**"
       - "e2e/**"
       - "package.json"
+      - "prettier.config.mjs"
       - ".github/workflows/storefront-auth.yml"
   workflow_dispatch:
     inputs:
