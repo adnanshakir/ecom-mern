@@ -32,6 +32,10 @@ export const catalogCsvHeaders = [
   "Shared height (cm)",
   "Payment policy",
   "Shipping policy",
+  "Return policy",
+  "Return types",
+  "Return window (days)",
+  "Return reasons",
   "Key features",
   "Product dimensions",
   "Product Image URL",
@@ -67,6 +71,7 @@ export const catalogExamples = [
     SKU: "PENCIL-HB",
     MRP: 10,
     "Inventory quantity": 24,
+    "Return policy": "disabled",
   },
   ...["Grey", "Blue"].map((color, i) => ({
     ...(!i && {

@@ -103,6 +103,7 @@ export async function duplicateProduct(req, res) {
         "shippingDefaults",
         "paymentPolicy",
         "shippingPolicy",
+        "returnPolicy",
         "optionTypes",
         "seo",
       ]

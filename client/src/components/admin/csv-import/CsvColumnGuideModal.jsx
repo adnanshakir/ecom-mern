@@ -44,6 +44,10 @@ const HEADER_SPEC = [
     ["Catalog status", "Exports current status. New imports always start as drafts."],
     ["Payment policy", "all, prepaid_only or cod_only."],
     ["Shipping policy", "standard or free."],
+    ["Return policy", "disabled, inherit or custom."],
+    ["Return types", "For custom policies, use return, replacement or exchange, separated by |."],
+    ["Return window (days)", "Whole days from delivery for a custom policy."],
+    ["Return reasons", "Optional reason codes for a custom policy, separated by |."],
     ["Key features, Product dimensions", "Descriptive text at product level."],
   ].map(([field, note]) => ({
     field,

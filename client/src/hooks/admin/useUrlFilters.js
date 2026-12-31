@@ -9,7 +9,7 @@ import { useRouter, usePathname, useSearchParams } from "next/navigation";
  * @param {Object} defaultFilters - Object mapping filter keys to default values or URL param parsing rules
  * @param {number} defaultLimit   - Default pagination limit (default 20)
  */
-export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20) {
+export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20, clientOnly = false) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -27,7 +27,10 @@ export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20) {
 
   const updateParams = useCallback(
     (updates) => {
-      const params = new URLSearchParams(searchParams.toString());
+      // Client-side lists can change sort while a debounced search is still pending.
+      const params = new URLSearchParams(
+        clientOnly ? window.location.search : searchParams.toString()
+      );
 
       Object.entries(updates).forEach(([key, value]) => {
         if (value === "" || value === undefined || value === null) {
@@ -42,9 +45,11 @@ export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20) {
         params.delete("page");
       }
 
-      router.push(`${pathname}?${params.toString()}`);
+      const url = `${pathname}?${params.toString()}`;
+      if (clientOnly) window.history.pushState(null, "", url);
+      else router.push(url);
     },
-    [router, pathname, searchParams]
+    [router, pathname, searchParams, clientOnly]
   );
 
   const setFilter = useCallback((key, value) => updateParams({ [key]: value }), [updateParams]);

@@ -68,6 +68,9 @@ export const test = base.extend({
           TRUSTED_ORIGINS: storefront,
           COOKIE_SAME_SITE: "lax",
           SHIPPING_FEE_PAISE: "10000",
+          POST_DELIVERY_RETURNS_MOCK: "true",
+          RETURNS_DEFAULT_TYPES: "return,replacement,exchange",
+          RETURNS_DEFAULT_WINDOW_DAYS: "14",
           SHIPPING_BOX_PADDING_CM: "0",
           LOG_LEVEL: "error",
         });

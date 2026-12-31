@@ -57,6 +57,7 @@ const productSchema = new mongoose.Schema(
     shippingDefaults: { weight: weightSchema, dimensionsCm: dimensionsSchema },
     paymentPolicy: { type: String, enum: ["all", "prepaid_only", "cod_only"] },
     shippingPolicy: { type: String, enum: ["standard", "free"] },
+    returnPolicy: mongoose.Schema.Types.Mixed,
     images: [
       {
         url: { type: String, required: true },

@@ -17,6 +17,8 @@
     "test:auth:live": "pnpm --dir e2e exec playwright test --project=railway --headed",
     "test:report": "pnpm --dir e2e exec playwright show-report",
     "test:shipping": "pnpm --dir client run test:shipping",
+    "test:returns": "pnpm --dir server test --runTestsByPath src/tests/returnRequests.test.js",
+    "test:returns:e2e": "pnpm test:shipping:e2e post-delivery.spec.mjs",
     "test:shipping:e2e": "pnpm --dir e2e exec playwright test -c shipping.config.mjs",
     "test:shipping:smoke": "pnpm test:shipping:e2e --grep @smoke",
     "test:shipping:report": "pnpm --dir e2e exec playwright show-report shipping-report",

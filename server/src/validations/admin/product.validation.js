@@ -1,6 +1,7 @@
 import { sanitizeDescription, descriptionText } from "../../utils/productDescription.js";
 import { z } from "zod";
 import { objectId } from "../shared.js";
+import { returnPolicySchema } from "../../services/returnPolicies.js";
 import { KG_PER_UNIT, PARCEL_LIMITS, packedWeightKg } from "../../services/catalogShipping.js";
 
 const imageSchema = z.object({
@@ -197,6 +198,7 @@ const baseProductSchema = z.object({
     .optional(),
   paymentPolicy: z.enum(["all", "prepaid_only", "cod_only"]).optional(),
   shippingPolicy: z.enum(["standard", "free"]).optional(),
+  returnPolicy: returnPolicySchema.optional(),
 
   status: z.enum(["draft", "active", "archived"]).optional(),
 

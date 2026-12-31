@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import ApiError from "../../utils/apiError.js";
 import { config } from "../../config/config.js";
 import { mockRemittances, mockRemittanceDetails } from "./mockRemittance.js";
+import { assertDomesticAddress } from "../../utils/shippingAddress.js";
 
 const pickup = {
   id: "mock-pickup",
@@ -54,12 +55,38 @@ export const mockProvider = {
       },
     ];
   },
-  async createShipment({ order, option, fault, bookingReference = order.orderNumber }) {
+  async createShipment({
+    order,
+    option,
+    fault,
+    bookingReference = order.orderNumber,
+    replacement = false,
+  }) {
     simulateFault(fault);
     return {
-      awb: "MOCK" + randomUUID().replaceAll("-", ""),
+      awb: replacement ? "FWD-" + bookingReference : "MOCK" + randomUUID().replaceAll("-", ""),
       courier: option.courier,
       providerReference: bookingReference,
+    };
+  },
+  async getReverseRates({ address, parcel }) {
+    assertDomesticAddress(address);
+    const availability = await this.checkServiceability(address.postalCode);
+    if (!availability.prepaid)
+      throw new ApiError(422, "Reverse pickup is unavailable at this pincode");
+    return this.getShippingRates({ parcel, method: "prepaid" });
+  },
+  async scheduleReversePickup({ reference, address, parcel, attempt, fault }) {
+    simulateFault(fault);
+    const [option] = await this.getReverseRates({ address, parcel });
+    return {
+      awb: `REV-${reference}-${attempt}`,
+      courier: option.courier,
+      chargePaise: option.chargePaise,
+      paymentMode: "prepaid",
+      codAmountPaise: 0,
+      attempt,
+      status: "pickup_scheduled",
     };
   },
   async trackShipment(shipment) {
