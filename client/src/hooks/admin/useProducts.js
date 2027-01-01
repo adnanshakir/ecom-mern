@@ -44,6 +44,11 @@ export function useProducts() {
     getProducts(params, request.signal)
       .then(({ data }) => {
         if (request.signal.aborted) return;
+        const lastPage = Math.max(1, data.pagination.pages);
+        if (filters.page > lastPage) {
+          setPage(lastPage, { replace: true });
+          return;
+        }
         setProducts(data.data);
         setPagination(data.pagination);
       })
@@ -53,7 +58,7 @@ export function useProducts() {
           setError(err.response?.data?.message || "Failed to load products")
       )
       .finally(() => !request.signal.aborted && setLoading(false));
-  }, [filters]);
+  }, [filters, setPage]);
 
   useEffect(() => {
     const timer = setTimeout(fetchProducts, 0);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useLayoutEffect } from "react";
 import { Provider } from "react-redux";
 import { makeStore } from "@/redux/store";
 import { injectStore } from "@/services/admin/axios";
@@ -13,10 +13,14 @@ import { fetchWishlist, loadGuestWishlist } from "@/redux/slices/wishlistSlice";
 export default function StoreProvider({ children }) {
   const [{ store, serverState }] = useState(() => {
     const s = makeStore();
-    injectStore(s);
-    injectCustomerStore(s);
     return { store: s, serverState: s.getState() };
   });
+
+  // Bind the committed store before descendants start requests in passive effects.
+  useLayoutEffect(() => {
+    injectStore(store);
+    injectCustomerStore(store);
+  }, [store]);
 
   useEffect(() => {
     // Restore customer session via Better Auth cookie — then hydrate cart + wishlist if authenticated,

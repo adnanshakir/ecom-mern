@@ -82,7 +82,7 @@ client/
 │   │   └── sitemap.js                   # Auto-generated sitemap.xml
 │   ├── components/
 │   │   ├── admin/                       # Admin management UI components
-│   │   │   └── products/                # ImageUploader, ProductDetailsFields, VariantRowFields
+│   │   │   └── products/                # ProductEditor, ImageUploader, VariantRowFields
 │   │   ├── layout/                      # PageContainer & Section wrappers
 │   │   ├── shared/                      # ApiErrorSummary & common widgets
 │   │   ├── storefront/                  # Storefront modular domain components
@@ -102,14 +102,9 @@ client/
 │   │   │   ├── useAuth.js               # Admin auth state & token management
 │   │   │   ├── useBrands.js             # Brand CRUD operations
 │   │   │   ├── useCategories.js         # Category tree CRUD
-│   │   │   ├── useCreateProduct.js      # New product form logic
 │   │   │   ├── useCreateUser.js         # New user form logic
 │   │   │   ├── useCsvImport.js          # CSV upload & job polling
-│   │   │   ├── useEditProduct.js        # Edit product form logic
-│   │   │   ├── useInventoryMovements.js # Inventory ledger data fetching
 │   │   │   ├── useProduct.js            # Single product data fetching
-│   │   │   ├── useProductPicker.js      # Product picker modal state
-│   │   │   ├── useProductVariants.js    # Variant management CRUD
 │   │   │   ├── useProducts.js           # Paginated product list with filters
 │   │   │   ├── useRecentImports.js      # Recent CSV import jobs
 │   │   │   ├── useUrlFilters.js         # URL query param-based filter state
@@ -359,7 +354,7 @@ All forms across both admin and storefront use **React Hook Form** with **Zod** 
 ### Admin Dashboard Components (`src/components/admin/`)
 
 - **`products/ImageUploader.jsx`**: Dual-mode ImageKit / Direct URL image uploader with single/multi previews.
-- **`products/ProductDetailsFields.jsx`**: Main product form inputs (name, category, brand, description, status, featured toggle).
+- **`products/ProductEditor.jsx`** uses the same editor for create and edit, including product details, galleries and variants.
 - **`products/VariantRowFields.jsx`**: Form inputs for individual SKU variants (SKU, price, sale price, stock, options, images).
 
 ---
@@ -370,23 +365,18 @@ All forms across both admin and storefront use **React Hook Form** with **Zod** 
 
 Encapsulate all admin data-fetching, form logic, and mutation operations. Each hook owns its loading, error, and data state, exposing clean APIs to page components:
 
-| Hook                    | Purpose                                   |
-| :---------------------- | :---------------------------------------- |
-| `useAuth`               | Admin token refresh & logout              |
-| `useProducts`           | Paginated products list + bulk operations |
-| `useProduct`            | Single product data fetching              |
-| `useCreateProduct`      | Create product form state & submission    |
-| `useEditProduct`        | Edit product form state & submission      |
-| `useProductVariants`    | Variant list CRUD per product             |
-| `useProductPicker`      | Product search picker modal               |
-| `useCategories`         | Category tree CRUD                        |
-| `useBrands`             | Brand CRUD                                |
-| `useUsers`              | Staff/admin user CRUD                     |
-| `useCreateUser`         | New user form                             |
-| `useCsvImport`          | CSV file upload & import job polling      |
-| `useRecentImports`      | Recent import jobs list                   |
-| `useInventoryMovements` | Inventory ledger data                     |
-| `useUrlFilters`         | Syncs filter state to URL query params    |
+| Hook               | Purpose                                   |
+| :----------------- | :---------------------------------------- |
+| `useAuth`          | Admin token refresh & logout              |
+| `useProducts`      | Paginated products list + bulk operations |
+| `useProduct`       | Single product data fetching              |
+| `useCategories`    | Category tree CRUD                        |
+| `useBrands`        | Brand CRUD                                |
+| `useUsers`         | Staff/admin user CRUD                     |
+| `useCreateUser`    | New user form                             |
+| `useCsvImport`     | CSV file upload & import job polling      |
+| `useRecentImports` | Recent import jobs list                   |
+| `useUrlFilters`    | Syncs filter state to URL query params    |
 
 #### Storefront Hooks (`src/hooks/storefront/`)
 

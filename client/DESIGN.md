@@ -94,7 +94,7 @@ services/        createAuthApi.js, publicApi.js, admin/ (..., adminOrderService,
 redux/           store, StoreProvider, slices: auth, customerAuth, cart, wishlist, brands, categories
 schemas/         admin/, storefront/ (Zod)
 lib/             apiBaseUrl, authClient, jwt, utils (cn), formatCurrency, productPrice,
-                 productSanitizers, categoryTree, parseApiError, redirect, seo, time,
+                 categoryTree, parseApiError, redirect, seo, time,
                  notificationTpl, storeInfo
 ```
 Unauthenticated storefront calls (including the ticker) use `services/storefront/publicApi.js`. Admin calls use the `createAuthApi` instance.

@@ -179,6 +179,7 @@ export const test = base.extend({
       }))
     );
     const accounts = {
+      super_admin: { email: "owner@shipping.example", password },
       admin: { email: "admin@shipping.example", password },
       staff: { email: "staff@shipping.example", password },
     };

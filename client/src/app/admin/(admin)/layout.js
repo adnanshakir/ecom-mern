@@ -37,7 +37,6 @@ import { useOrderResource } from "@/hooks/shared/useOrderResource";
 import api from "@/services/admin/axios";
 
 import { useTheme } from "next-themes";
-import { ThemeProvider } from "@/components/theme-provider";
 
 const NAV_ITEMS = [
   {
@@ -88,7 +87,7 @@ const NAV_ITEMS = [
     href: "/admin/notifications",
     label: "Notifications",
     icon: Bell,
-    allow: ["super_admin", "admin", "staff"],
+    allow: ["super_admin", "admin"],
   },
   {
     href: "/admin/delivery-exceptions",
@@ -113,19 +112,6 @@ const NAV_ITEMS = [
 const COLLAPSE_KEY = "admin-sidebar-collapsed";
 
 export default function AdminLayout({ children }) {
-  return (
-    <ThemeProvider
-      attribute="class"
-      defaultTheme="dark"
-      storageKey="admin-isolated-theme"
-      enableSystem={false}
-    >
-      <AdminLayoutContent>{children}</AdminLayoutContent>
-    </ThemeProvider>
-  );
-}
-
-function AdminLayoutContent({ children }) {
   const pathname = usePathname();
   const router = useRouter();
   const loggingOutRef = useRef(false);
@@ -143,13 +129,6 @@ function AdminLayoutContent({ children }) {
       router.replace(target);
     }
   }, [authReady, status, user, pathname, router]);
-
-  // Ensure dark class is removed from html element when navigating out of admin layout
-  useEffect(() => {
-    return () => {
-      document.documentElement.classList.remove("dark");
-    };
-  }, []);
 
   // 1. Session verification loading state
   if (!authReady || status === "loading" || status === "idle") {
@@ -323,6 +302,7 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
                   variant="ghost"
                   size="icon"
                   className="sm:hidden size-8"
+                  aria-label="Close admin navigation"
                   onClick={() => setMobileOpen(false)}
                 >
                   <X className="size-4" />
@@ -346,6 +326,8 @@ function AdminAuthenticatedShell({ user, loggingOutRef, children }) {
                   <Link
                     key={item.href}
                     href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    aria-label={effectiveCollapsed ? item.label : undefined}
                     onClick={() => setMobileOpen(false)}
                     className={cn(
                       "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-all w-full",

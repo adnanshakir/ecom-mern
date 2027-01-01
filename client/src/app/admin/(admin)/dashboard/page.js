@@ -39,6 +39,7 @@ export default function DashboardPage() {
     orderStats,
     recentOrders,
     recentImports,
+    canManageImports,
     loading,
     refreshing,
     error,
@@ -82,20 +83,22 @@ export default function DashboardPage() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setHistoryDialogOpen(true)}
-            className="h-8 gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
-          >
-            <History className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Import History</span>
-            {recentImports.jobs?.length > 0 && (
-              <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                {recentImports.jobs.length}
-              </span>
-            )}
-          </Button>
+          {canManageImports && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setHistoryDialogOpen(true)}
+              className="h-8 gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
+            >
+              <History className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Import History</span>
+              {recentImports.jobs?.length > 0 && (
+                <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {recentImports.jobs.length}
+                </span>
+              )}
+            </Button>
+          )}
 
           <Button
             variant="ghost"

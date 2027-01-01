@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
@@ -37,11 +38,13 @@ export function NotificationPreviewCard({
               imageUrl &&
               /^https:\/\//i.test(imageUrl.trim()) && (
                 <div className="relative aspect-[2/1] w-full overflow-hidden rounded-lg bg-muted">
-                  <img
+                  <Image
                     key={imageUrl.trim()}
                     src={imageUrl.trim()}
                     alt="Notification banner"
-                    className="h-full w-full object-cover"
+                    fill
+                    unoptimized
+                    className="object-cover"
                     onError={(e) => {
                       e.currentTarget.style.display = "none";
                     }}

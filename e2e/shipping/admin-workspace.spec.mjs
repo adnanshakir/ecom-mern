@@ -7,7 +7,7 @@ test("admin workspace visual baseline", async ({ page, shop }, info) => {
   const stage = process.env.ADMIN_BASELINE === "before" ? "before" : "after";
   const directory = info.outputPath(stage);
   await mkdir(directory, { recursive: true });
-  await signInAdmin(page, shop.accounts.admin, "/admin/dashboard");
+  await signInAdmin(page, shop.accounts.super_admin, "/admin/dashboard");
   const counts = {};
   const requests = [];
   page.on("request", (request) => {
@@ -288,6 +288,12 @@ test("product table preferences, aligned cards, duplication and protected deleti
   await page.getByLabel("Sort products").selectOption("az");
   await expect(table.locator("tbody tr").first()).toContainText("Shipping test shirt");
   await expect(page).toHaveURL(/sort=az/);
+  await expect(page).toHaveURL(/[?&]search=Shipping\+test(?:&|$)/);
+  await page.reload();
+  await expect(page.getByLabel("Sort products")).toHaveValue("az");
+  await expect(page.getByRole("searchbox", { name: /search products/i })).toHaveValue(
+    "Shipping test"
+  );
   await page.getByRole("button", { name: "Filters", exact: true }).click();
   await page
     .getByRole("dialog")

@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -152,9 +153,13 @@ export function HistoryTab({ notif }) {
                     <TableCell className="max-w-[260px]">
                       <div className="flex items-start gap-2">
                         {n.imageUrl && (
-                          <img
+                          <Image
+                            key={n.imageUrl}
                             src={n.imageUrl}
                             alt=""
+                            width={32}
+                            height={32}
+                            unoptimized
                             className="size-8 rounded object-cover shrink-0 border"
                             onError={(e) => {
                               e.currentTarget.style.display = "none";

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 
@@ -17,6 +17,8 @@ export function useUsers() {
   const [pagination, setPagination] = useState({ total: 0, page: 1, pages: 1 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const requestRef = useRef(null);
+  const [revision, setRevision] = useState(0);
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
@@ -32,6 +34,9 @@ export function useUsers() {
   });
 
   const fetchUsers = useCallback(() => {
+    requestRef.current?.abort();
+    const request = new AbortController();
+    requestRef.current = request;
     setLoading(true);
     setError(null);
 
@@ -43,19 +48,33 @@ export function useUsers() {
       ...(filters.isActive && { isActive: filters.isActive }),
     };
 
-    getUsers(params)
+    getUsers(params, request.signal)
       .then(({ data }) => {
+        if (request.signal.aborted) return;
+        const lastPage = Math.max(1, data.pagination.pages);
+        if (filters.page > lastPage) {
+          setPage(lastPage, { replace: true });
+          return;
+        }
         setUsers(data.data);
         setPagination(data.pagination);
       })
-      .catch((err) => setError(err.response?.data?.message || "Failed to load users"))
-      .finally(() => setLoading(false));
-  }, [filters]);
+      .catch((err) => {
+        if (!request.signal.aborted)
+          setError(err.response?.data?.message || "Failed to load users");
+      })
+      .finally(() => {
+        if (!request.signal.aborted) setLoading(false);
+      });
+  }, [filters, setPage]);
 
   useEffect(() => {
     const timer = setTimeout(fetchUsers, 0);
-    return () => clearTimeout(timer);
-  }, [fetchUsers]);
+    return () => {
+      clearTimeout(timer);
+      requestRef.current?.abort();
+    };
+  }, [fetchUsers, revision]);
 
   const openEditDialog = (user) => {
     setEditingUser(user);
@@ -77,7 +96,7 @@ export function useUsers() {
       setFormError(null);
       await updateUser(editingUser._id, values);
       closeDialog();
-      fetchUsers();
+      setRevision((current) => current + 1);
     } catch (err) {
       setFormError(err.response?.data?.message || "Failed to save user");
     } finally {
@@ -95,7 +114,7 @@ export function useUsers() {
       destructive: true,
       onConfirm: async () => {
         await deleteUser(user._id);
-        fetchUsers();
+        setRevision((current) => current + 1);
       },
     });
   };
@@ -124,6 +143,6 @@ export function useUsers() {
     closeDialog,
     submit,
     remove,
-    fetchUsers,
+    fetchUsers: () => setRevision((current) => current + 1),
   };
 }
