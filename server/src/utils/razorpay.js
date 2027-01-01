@@ -76,7 +76,7 @@ export const fetchRazorpayRefunds = async (razorpayPaymentId) =>
     "Unable to fetch payment refunds"
   );
 
-const validateRefund = (refund, paymentId, amount) => {
+export const validateRefund = (refund, paymentId, amount) => {
   if (
     !refund?.id ||
     refund.payment_id !== paymentId ||

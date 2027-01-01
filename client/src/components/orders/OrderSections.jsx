@@ -56,9 +56,9 @@ export function OrderStatus({ order }) {
   return <Badge className={"rounded-md " + color}>{status}</Badge>;
 }
 
-export function OrderSection({ title, actions, children }) {
+export function OrderSection({ title, actions, children, id }) {
   return (
-    <Card className="min-w-0 gap-3 border-0 py-4 shadow-sm">
+    <Card id={id} className="min-w-0 gap-3 border-0 py-4 shadow-sm">
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle>
           <h2>{title}</h2>

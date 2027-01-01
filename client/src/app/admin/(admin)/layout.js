@@ -102,6 +102,12 @@ const NAV_ITEMS = [
     icon: ReceiptText,
     allow: ["super_admin", "admin"],
   },
+  {
+    href: "/admin/returns",
+    label: "Returns & exchanges",
+    icon: Package,
+    allow: ["super_admin", "admin"],
+  },
 ];
 
 const COLLAPSE_KEY = "admin-sidebar-collapsed";

@@ -13,6 +13,8 @@ const orderItemSchema = new mongoose.Schema(
     variant: { type: String, default: "" },
     quantity: { type: Number, required: true, min: 1 },
     unitPrice: { type: Number, required: true, min: 0 },
+    unitPricePaise: Number,
+    returnPolicy: mongoose.Schema.Types.Mixed,
   },
   { _id: false }
 );
@@ -44,6 +46,7 @@ const orderSchema = new mongoose.Schema(
     shippingCancellationNextAt: Date,
     returnRefundApprovedAt: Date,
     returnRefundApprovedBy: mongoose.Schema.Types.ObjectId,
+    postDeliveryRevision: Number,
     shippingMode: String,
     shippingPackage: { type: mongoose.Schema.Types.Mixed },
     shippingOption: { type: mongoose.Schema.Types.Mixed },

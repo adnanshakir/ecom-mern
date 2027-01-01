@@ -1,4 +1,5 @@
 "use client";
+import { returnReasons, returnTypes } from "@/lib/returnLabels";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -115,6 +116,7 @@ function initialForm(product) {
     packed: measurements(p.shippingDefaults),
     paymentPolicy: p.paymentPolicy ?? "all",
     shippingPolicy: p.shippingPolicy ?? "standard",
+    returnPolicy: p.returnPolicy ?? { mode: "disabled" },
     status: p.status ?? "draft",
     featured: p.featured ?? false,
     metaTitle: p.seo?.metaTitle ?? "",
@@ -360,6 +362,11 @@ export function ProductEditor({ product, initialBrand }) {
           ])
       );
       payload.status = status;
+      if (!same(form.returnPolicy, original.returnPolicy)) {
+        const { mode, types, windowDays, reasons } = form.returnPolicy;
+        payload.returnPolicy =
+          mode === "custom" ? { mode, types, windowDays: Number(windowDays), reasons } : { mode };
+      }
       if (
         form.slug &&
         form.slug !== original.slug &&
@@ -775,6 +782,74 @@ export function ProductEditor({ product, initialBrand }) {
               <option value="cod_only">Cash on delivery only</option>
             </select>
           </EditorField>
+        </section>
+        <section className={layout} aria-labelledby="returns-heading">
+          <h2 id="returns-heading" className={heading}>
+            Returns &amp; exchanges
+          </h2>
+          <EditorField label="Returns policy">
+            <select
+              className={editorSelect}
+              value={form.returnPolicy.mode}
+              onChange={(e) =>
+                update(
+                  "returnPolicy",
+                  e.target.value === "custom"
+                    ? { mode: "custom", types: [], windowDays: "", reasons: [] }
+                    : { mode: e.target.value }
+                )
+              }
+            >
+              <option value="disabled">Self-service disabled</option>
+              <option value="inherit">Use store defaults</option>
+              <option value="custom">Use product policy</option>
+            </select>
+          </EditorField>
+          {form.returnPolicy.mode === "custom" && (
+            <>
+              <EditorInput
+                label="Eligibility window in days"
+                type="number"
+                min={1}
+                max={3650}
+                value={form.returnPolicy.windowDays}
+                onChange={(windowDays) =>
+                  update("returnPolicy", { ...form.returnPolicy, windowDays })
+                }
+              />
+              {Object.entries({ types: returnTypes, reasons: returnReasons }).map(
+                ([field, options]) => (
+                  <fieldset key={field} className="flex flex-wrap gap-3 text-sm">
+                    <legend className="mb-2">
+                      {field === "types"
+                        ? "Allowed resolutions"
+                        : "Limit to selected reasons (optional)"}
+                    </legend>
+                    {Object.entries(options).map(([value, label]) => {
+                      const selected = form.returnPolicy[field] ?? [];
+                      return (
+                        <label className="flex items-center gap-2" key={value}>
+                          <input
+                            type="checkbox"
+                            checked={selected.includes(value)}
+                            onChange={({ target }) =>
+                              update("returnPolicy", {
+                                ...form.returnPolicy,
+                                [field]: target.checked
+                                  ? [...selected, value]
+                                  : selected.filter((item) => item !== value),
+                              })
+                            }
+                          />
+                          {label}
+                        </label>
+                      );
+                    })}
+                  </fieldset>
+                )
+              )}
+            </>
+          )}
         </section>
         <section className={layout} aria-labelledby="publication-heading">
           <h2 id="publication-heading" className={heading}>

@@ -101,6 +101,30 @@ export function loadConfig(env = runtimeEnv) {
       APP_ENV: selected.appEnv,
       SHIPPING_MODE: value("SHIPPING_MODE", selected.profile.shippingMode),
     }),
+    get returns() {
+      const enabled =
+        value("POST_DELIVERY_RETURNS_MOCK", "false") === "true" &&
+        selected.appEnv === "development" &&
+        this.shipping.mode === "mock";
+      const windowDays = Number(value("RETURNS_DEFAULT_WINDOW_DAYS", "0"));
+      const supported = ["return", "replacement", "exchange"];
+      const types = [
+        ...new Set(
+          value("RETURNS_DEFAULT_TYPES", "")
+            .split(",")
+            .map((type) => type.trim())
+        ),
+      ];
+      const defaults =
+        enabled &&
+        Number.isSafeInteger(windowDays) &&
+        windowDays > 0 &&
+        windowDays <= 3650 &&
+        types.every((type) => supported.includes(type))
+          ? { types, windowDays, reasons: [] }
+          : null;
+      return { enabled, defaults };
+    },
     shippingFeePaise: integer(
       "SHIPPING_FEE_PAISE",
       selected.profile.shippingFeePaise,
