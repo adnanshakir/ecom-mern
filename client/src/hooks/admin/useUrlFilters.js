@@ -1,16 +1,15 @@
 "use client";
 
 import { useCallback, useMemo } from "react";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 /**
  * Reusable hook to sync search, pagination, and filter state with URL search parameters.
  *
- * @param {Object} defaultFilters - Object mapping filter keys to default values or URL param parsing rules
+ * @param {string[]} defaultParamKeys - Filter keys to read from the URL
  * @param {number} defaultLimit   - Default pagination limit (default 20)
  */
-export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20, clientOnly = false) {
-  const router = useRouter();
+export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -25,12 +24,18 @@ export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20, clientOn
     return result;
   }, [searchParams, defaultParamKeys, defaultLimit]);
 
+  // The address bar can change before React cleans up the previous request.
+  const isCurrent = useCallback(() => {
+    const live = new URL(window.location.href);
+    return live.pathname === pathname && live.searchParams.toString() === searchParams.toString();
+  }, [pathname, searchParams]);
+
   const updateParams = useCallback(
-    (updates) => {
-      // Client-side lists can change sort while a debounced search is still pending.
-      const params = new URLSearchParams(
-        clientOnly ? window.location.search : searchParams.toString()
-      );
+    (updates, { replace = false } = {}) => {
+      const url = new URL(window.location.href);
+      if (url.pathname !== pathname) return;
+      const params = url.searchParams;
+      const previous = params.toString();
 
       Object.entries(updates).forEach(([key, value]) => {
         if (value === "" || value === undefined || value === null) {
@@ -45,15 +50,16 @@ export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20, clientOn
         params.delete("page");
       }
 
-      const url = `${pathname}?${params.toString()}`;
-      if (clientOnly) window.history.pushState(null, "", url);
-      else router.push(url);
+      // Read and write the live URL so controls can compose before React renders again.
+      if (params.toString() === previous) return;
+      if (replace) window.history.replaceState(null, "", url);
+      else window.history.pushState(null, "", url);
     },
-    [router, pathname, searchParams, clientOnly]
+    [pathname]
   );
 
   const setFilter = useCallback((key, value) => updateParams({ [key]: value }), [updateParams]);
-  const setPage = useCallback((page) => updateParams({ page }), [updateParams]);
+  const setPage = useCallback((page, options) => updateParams({ page }, options), [updateParams]);
 
-  return { filters, setFilter, setPage, updateParams };
+  return { filters, isCurrent, setFilter, setPage, updateParams };
 }

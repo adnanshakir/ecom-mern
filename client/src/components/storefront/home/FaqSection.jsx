@@ -7,8 +7,7 @@ const FAQ_ITEMS = [
   {
     id: "delivery",
     question: "How long does delivery take across India?",
-    answer:
-      "Estimated delivery takes 5–7 days across India. Delivery is free above ₹500. A fixed fee applies at ₹500 or below.",
+    answer: "We deliver across India in an estimated 5–7 days.",
   },
   {
     id: "cod",
@@ -16,10 +15,10 @@ const FAQ_ITEMS = [
     answer: "No. We accept online payments only for all orders.",
   },
   {
-    id: "prices",
-    question: "Why are your prices so much lower than other stores?",
+    id: "delivery-fee",
+    question: "How much does delivery cost?",
     answer:
-      "We work directly with manufacturing partners across Gujarat and Mumbai and skip the layers of middlemen. That factory-direct sourcing is what lets us offer wholesale rates with no minimum order.",
+      "Delivery is free on orders above ₹500. A fixed delivery fee applies to orders of ₹500 or less.",
   },
   {
     id: "tracking",

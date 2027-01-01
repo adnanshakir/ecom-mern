@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { Loader2 } from "lucide-react";
 import { REGEXP_ONLY_DIGITS } from "input-otp";
@@ -115,7 +116,15 @@ export function SignInView() {
             )}
           </Button>
           <p className="text-center text-xs leading-5 text-muted-foreground">
-            By continuing, you agree to our Terms and Privacy Policy.
+            By continuing, you agree to our{" "}
+            <Link href="/terms-and-conditions" className="underline">
+              Terms &amp; Conditions
+            </Link>
+            . Read our{" "}
+            <Link href="/privacy-policy" className="underline">
+              Privacy Policy
+            </Link>
+            .
           </p>
         </form>
       ) : (

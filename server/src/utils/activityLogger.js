@@ -1,4 +1,4 @@
-import { logger } from "../config/logger.js";
+import { logger, sanitize } from "../config/logger.js";
 import ActivityLog from "../models/admin/activityLog.model.js";
 
 export const logActivity = async ({
@@ -17,7 +17,7 @@ export const logActivity = async ({
       resource,
       resourceId,
       resourceIds,
-      description,
+      description: sanitize(description),
     });
   } catch (err) {
     logger.error("operation.error", { details: ["Failed to write activity log:", err.message] });

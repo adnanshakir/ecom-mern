@@ -28,7 +28,7 @@
     "test:catalog": "pnpm --dir server test --testPathPatterns=\"product|catalogAndGuestMerge|csvImport|inventory|ordersAndPayments|shippingProvider|banners\" && pnpm --dir client test && pnpm test:shipping:e2e catalog.spec.mjs",
     "catalog:readiness": "node server/src/scripts/catalogReadiness.js",
     "test:admin": "pnpm --dir server test --runTestsByPath src/tests/product.test.js src/tests/category.test.js src/tests/brand.test.js src/tests/csvImport.test.js src/tests/environment.test.js src/tests/catalogAndGuestMerge.test.js && pnpm test:admin:e2e",
-    "test:admin:e2e": "pnpm test:shipping:e2e admin-workspace.spec.mjs"
+    "test:admin:e2e": "pnpm test:shipping:e2e admin-navigation.spec.mjs admin-workspace.spec.mjs"
   },
   "devDependencies": {
     "husky": "^9.1.7",

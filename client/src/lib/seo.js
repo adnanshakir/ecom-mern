@@ -71,6 +71,16 @@ export const publicPages = {
     description:
       "Browse the Fibio Wholesale catalog, compare product options and prices, and find items by category.",
   },
+  "/privacy-policy": {
+    title: "Privacy Policy",
+    description:
+      "Learn how Fibio uses your information when you shop, how we share it and how to manage your preferences.",
+  },
+  "/terms-and-conditions": {
+    title: "Terms & Conditions",
+    description:
+      "Read the terms for orders, GST-inclusive pricing, delivery, returns and product warranties at Fibio.",
+  },
   "/about": {
     title: "About Fibio Wholesale",
     description:
