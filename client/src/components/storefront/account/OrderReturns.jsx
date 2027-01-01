@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import api from "@/services/storefront/customerAxios";
 import { useOrderResource } from "@/hooks/shared/useOrderResource";
 import { Button } from "@/components/ui/button";
@@ -213,17 +213,33 @@ function ReturnForm({ line, address, orderId, change, close, assisted, type }) {
 export function OrderReturns({ orderId, accountKey, delivered }) {
   const [selection, setSelection] = useState(null);
   const [message, setMessage] = useState("");
+  const [page, setPage] = useState(1);
+  const cancellations = useRef(new Map());
+  const scrolled = useRef(null);
   const load = useCallback(async () => {
     const [eligibility, requests] = await Promise.all([
       api.get(base + "/orders/" + orderId + "/eligibility"),
-      api.get(base, { params: { orderId } }),
+      api.get(base, { params: { orderId, page } }),
     ]);
-    return { eligibility: eligibility.data.data, requests: requests.data.data.records };
-  }, [orderId]);
+    return {
+      eligibility: eligibility.data.data,
+      requests: requests.data.data.records,
+      total: requests.data.data.total,
+      limit: requests.data.data.limit,
+    };
+  }, [orderId, page]);
   const { data, error, reload } = useOrderResource(
-    accountKey && `returns:${accountKey}:${orderId}`,
+    accountKey && `returns:${accountKey}:${orderId}:${page}`,
     load
   );
+  useEffect(() => {
+    if (!data || scrolled.current === orderId || window.location.hash !== "#order-returns") return;
+    const section = document.getElementById("order-returns");
+    if (section) {
+      section.scrollIntoView();
+      scrolled.current = orderId;
+    }
+  }, [data, orderId]);
   if (error?.response?.status === 404 || (!delivered && !data?.requests.length)) return null;
   if (!data && !error) return null;
   const line = data?.eligibility.items.find(({ itemIndex }) => itemIndex === selection?.index);
@@ -291,7 +307,7 @@ export function OrderReturns({ orderId, accountKey, delivered }) {
           address={data.eligibility.pickupAddress}
           orderId={orderId}
           close={() => setSelection(null)}
-          change={reload}
+          change={() => (page === 1 ? reload() : setPage(1))}
         />
       )}
       {data?.requests.map((request) => (
@@ -332,10 +348,13 @@ export function OrderReturns({ orderId, accountKey, delivered }) {
                 description="Cancel this returns request."
                 onConfirm={async () => {
                   try {
+                    const keys = cancellations.current;
+                    if (!keys.has(request._id)) keys.set(request._id, crypto.randomUUID());
                     await api.post(base + "/" + request._id + "/cancel", {
-                      key: crypto.randomUUID(),
+                      key: keys.get(request._id),
                       confirmed: true,
                     });
+                    keys.delete(request._id);
                     setMessage("Request cancelled.");
                     reload();
                   } catch (error) {
@@ -347,6 +366,20 @@ export function OrderReturns({ orderId, accountKey, delivered }) {
           )}
         </article>
       ))}
+      {(page > 1 || data?.total > data?.limit) && (
+        <nav aria-label="Return requests" className="flex items-center gap-3">
+          <Button disabled={page === 1} onClick={() => setPage(page - 1)}>
+            Previous
+          </Button>
+          <span>Page {page}</span>
+          <Button
+            disabled={!data || page * data.limit >= data.total}
+            onClick={() => setPage(page + 1)}
+          >
+            Next
+          </Button>
+        </nav>
+      )}
     </OrderSection>
   );
 }

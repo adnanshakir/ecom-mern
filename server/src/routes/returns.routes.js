@@ -94,7 +94,7 @@ const action = z.discriminatedUnion("action", [
     action: z.literal("receive"),
     key,
     confirmed: confirmation,
-    quantity: quantity.min(0),
+    quantity: z.number().int().min(0).max(10000),
   }),
   z.strictObject({
     action: z.literal("inspect"),
@@ -120,6 +120,13 @@ const action = z.discriminatedUnion("action", [
     replacementVariantId: objectId.optional(),
   }),
   z.strictObject({ action: z.literal("settle_cod"), key, confirmed: confirmation, reference }),
+  z.strictObject({
+    action: z.literal("reselect"),
+    key,
+    confirmed: confirmation,
+    reason,
+    replacementVariantId: objectId,
+  }),
   z.strictObject({ action: z.literal("dispatch"), key, confirmed: confirmation, fault }),
   z.strictObject({
     action: z.literal("carrier_event"),

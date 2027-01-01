@@ -38,6 +38,7 @@ export const returnActions = {
   inspect: ["inspection_pending"],
   initiate_refund: ["inspection_passed", "refund_failed"],
   settle_cod: ["refund_pending"],
+  reselect: ["replacement_pending"],
   dispatch: ["inspection_passed", "replacement_pending"],
   complete: ["refunded", "replacement_delivered"],
   resolve: ["manual_resolution", "inspection_failed"],
@@ -323,6 +324,7 @@ function allowed(entry, action) {
   if (action === "initiate_refund" && (entry.type !== "return" || !entry.pricing.known))
     return false;
   if (action === "settle_cod" && entry.refund?.method !== "cod") return false;
+  if (action === "reselect" && entry.type !== "exchange") return false;
   if (action === "dispatch" && entry.type === "return") return false;
   return true;
 }
@@ -475,7 +477,12 @@ async function runAction(entry, order, session, input, actor) {
       entry.status = "under_review";
       break;
     case "approve":
-      if (!entry.deliveryAt || order.orderStatus !== "delivered" || order.stockRestored)
+      if (
+        !entry.deliveryAt ||
+        order.orderStatus !== "delivered" ||
+        !order.stockDeducted ||
+        order.stockRestored
+      )
         throw conflict("Verify delivery and the original inventory allocation before approval");
       if (!entry.pricing.known && entry.type === "return")
         throw conflict("Verify the historical payment with support before approving a refund");
@@ -609,6 +616,10 @@ async function runAction(entry, order, session, input, actor) {
         settledAt: new Date(),
       };
       entry.status = "refunded";
+      break;
+    case "reselect":
+      entry.replacement = { variantId: input.replacementVariantId };
+      await checkReplacement(entry, session);
       break;
     case "dispatch": {
       const variant = await checkReplacement(entry, session);
