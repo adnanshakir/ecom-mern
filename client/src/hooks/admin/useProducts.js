@@ -31,7 +31,10 @@ export function useProducts() {
 
   const { confirmState, requestConfirm, handleConfirm, handleCancel } = useConfirm();
   const controller = useRef(null);
-  const { filters, setFilter, setPage, updateParams } = useUrlFilters(PARAM_KEYS, DEFAULT_LIMIT);
+  const { filters, isCurrent, setFilter, setPage, updateParams } = useUrlFilters(
+    PARAM_KEYS,
+    DEFAULT_LIMIT
+  );
 
   const fetchProducts = useCallback(() => {
     setLoading(true);
@@ -43,7 +46,7 @@ export function useProducts() {
     const params = Object.fromEntries(Object.entries(filters).filter(([, value]) => value !== ""));
     getProducts(params, request.signal)
       .then(({ data }) => {
-        if (request.signal.aborted) return;
+        if (request.signal.aborted || !isCurrent()) return;
         const lastPage = Math.max(1, data.pagination.pages);
         if (filters.page > lastPage) {
           setPage(lastPage, { replace: true });
@@ -55,10 +58,11 @@ export function useProducts() {
       .catch(
         (err) =>
           !request.signal.aborted &&
+          isCurrent() &&
           setError(err.response?.data?.message || "Failed to load products")
       )
-      .finally(() => !request.signal.aborted && setLoading(false));
-  }, [filters, setPage]);
+      .finally(() => !request.signal.aborted && isCurrent() && setLoading(false));
+  }, [filters, isCurrent, setPage]);
 
   useEffect(() => {
     const timer = setTimeout(fetchProducts, 0);

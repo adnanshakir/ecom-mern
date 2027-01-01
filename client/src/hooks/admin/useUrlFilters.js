@@ -24,6 +24,12 @@ export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20) {
     return result;
   }, [searchParams, defaultParamKeys, defaultLimit]);
 
+  // The address bar can change before React cleans up the previous request.
+  const isCurrent = useCallback(() => {
+    const live = new URL(window.location.href);
+    return live.pathname === pathname && live.searchParams.toString() === searchParams.toString();
+  }, [pathname, searchParams]);
+
   const updateParams = useCallback(
     (updates, { replace = false } = {}) => {
       const url = new URL(window.location.href);
@@ -55,5 +61,5 @@ export function useUrlFilters(defaultParamKeys = [], defaultLimit = 20) {
   const setFilter = useCallback((key, value) => updateParams({ [key]: value }), [updateParams]);
   const setPage = useCallback((page, options) => updateParams({ page }, options), [updateParams]);
 
-  return { filters, setFilter, setPage, updateParams };
+  return { filters, isCurrent, setFilter, setPage, updateParams };
 }

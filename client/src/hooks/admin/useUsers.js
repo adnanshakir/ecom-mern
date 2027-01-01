@@ -26,7 +26,7 @@ export function useUsers() {
   const [submitting, setSubmitting] = useState(false);
 
   const { confirmState, requestConfirm, handleConfirm, handleCancel } = useConfirm();
-  const { filters, setFilter, setPage } = useUrlFilters(PARAM_KEYS, DEFAULT_LIMIT);
+  const { filters, isCurrent, setFilter, setPage } = useUrlFilters(PARAM_KEYS, DEFAULT_LIMIT);
 
   const form = useForm({
     resolver: zodResolver(userUpdateSchema),
@@ -50,7 +50,7 @@ export function useUsers() {
 
     getUsers(params, request.signal)
       .then(({ data }) => {
-        if (request.signal.aborted) return;
+        if (request.signal.aborted || !isCurrent()) return;
         const lastPage = Math.max(1, data.pagination.pages);
         if (filters.page > lastPage) {
           setPage(lastPage, { replace: true });
@@ -60,13 +60,13 @@ export function useUsers() {
         setPagination(data.pagination);
       })
       .catch((err) => {
-        if (!request.signal.aborted)
+        if (!request.signal.aborted && isCurrent())
           setError(err.response?.data?.message || "Failed to load users");
       })
       .finally(() => {
-        if (!request.signal.aborted) setLoading(false);
+        if (!request.signal.aborted && isCurrent()) setLoading(false);
       });
-  }, [filters, setPage]);
+  }, [filters, isCurrent, setPage]);
 
   useEffect(() => {
     const timer = setTimeout(fetchUsers, 0);
