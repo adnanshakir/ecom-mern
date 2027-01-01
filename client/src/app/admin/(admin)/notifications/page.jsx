@@ -8,8 +8,17 @@ import { SendTab } from "@/components/admin/notifications/SendTab";
 import { TemplatesTab } from "@/components/admin/notifications/TemplatesTab";
 import { HistoryTab } from "@/components/admin/notifications/HistoryTab";
 import { TemplateFormDialog } from "@/components/admin/notifications/TemplateFormDialog";
+import { RoleGate } from "@/components/admin/RoleGate";
 
 export default function NotificationsPage() {
+  return (
+    <RoleGate allow={["super_admin", "admin"]}>
+      <NotificationWorkspace />
+    </RoleGate>
+  );
+}
+
+function NotificationWorkspace() {
   const notif = useNotifications();
 
   return (

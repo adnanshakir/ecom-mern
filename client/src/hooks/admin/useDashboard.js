@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useSelector } from "react-redux";
 import api from "@/services/admin/axios";
 import { getAdminOrders, getAdminOrderStats } from "@/services/admin/orders";
 import { useRecentImports } from "@/hooks/admin/useRecentImports";
@@ -19,7 +20,9 @@ export function useDashboard() {
   const [error, setError] = useState(null);
   const [historyDialogOpen, setHistoryDialogOpen] = useState(false);
 
-  const recentImports = useRecentImports();
+  const role = useSelector((state) => state.auth.user?.role);
+  const canManageImports = ["super_admin", "admin"].includes(role);
+  const recentImports = useRecentImports(canManageImports);
   const requestIdRef = useRef(0);
 
   const fetchDashboardData = useCallback(async (isManual = false) => {
@@ -27,7 +30,7 @@ export function useDashboard() {
     if (isManual) setRefreshing(true);
     try {
       const [dashRes, ordersRes, orderStatsRes] = await Promise.all([
-        api.get("/dashboard/stats"),
+        api.get("/dashboard/stats", { params: { lowStockPreview: 1 } }),
         getAdminOrders({ limit: 5 }),
         getAdminOrderStats(),
       ]);
@@ -89,6 +92,7 @@ export function useDashboard() {
     orderStats,
     recentOrders,
     recentImports,
+    canManageImports,
     loading,
     refreshing,
     error,

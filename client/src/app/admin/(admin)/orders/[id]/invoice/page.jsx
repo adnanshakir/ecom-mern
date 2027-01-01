@@ -51,7 +51,7 @@ export default function InvoicePage() {
   }
 
   return (
-    <main className="mx-auto grid max-w-3xl gap-5 p-6 print:p-0">
+    <section className="mx-auto grid max-w-3xl gap-5 p-6 print:p-0">
       <h1 className="text-xl font-semibold">Order invoice</h1>
       <div className="flex flex-wrap gap-2 print:hidden">
         {isPaid && <Button onClick={() => window.print()}>Print order invoice</Button>}
@@ -97,6 +97,6 @@ export default function InvoicePage() {
       ) : (
         <p>An order invoice is available after payment is confirmed.</p>
       )}
-    </main>
+    </section>
   );
 }

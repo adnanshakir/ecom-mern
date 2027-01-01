@@ -203,6 +203,7 @@ function UsersTable() {
                           variant="ghost"
                           size="icon"
                           disabled={isSelf}
+                          aria-label={`Delete ${user.name}`}
                           title={isSelf ? "You can't delete your own account" : undefined}
                           onClick={() => remove(user)}
                         >

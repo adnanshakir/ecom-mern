@@ -1,9 +1,16 @@
+import { email } from "@/lib/business";
 import Link from "next/link";
 import Image from "next/image";
 import { ArrowRight, Mail } from "lucide-react";
 import { publicPages } from "@/lib/seo";
 
-const policies = ["/shipping-policy", "/return-policy", "/cancellation-refund-policy"];
+const policies = [
+  "/shipping-policy",
+  "/return-policy",
+  "/cancellation-refund-policy",
+  "/privacy-policy",
+  "/terms-and-conditions",
+];
 
 export function PolicyPage({ path, icon: Icon, headline, sections }) {
   const { title, description } = publicPages[path];
@@ -58,10 +65,10 @@ export function PolicyPage({ path, icon: Icon, headline, sections }) {
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-muted p-5 text-sm font-medium">
         <a
           className="flex items-center gap-2 underline underline-offset-4"
-          href="mailto:support@fibio.in"
+          href={"mailto:" + email}
         >
           <Mail className="size-4" aria-hidden />
-          support@fibio.in
+          {email}
         </a>
         <Link href="/account/orders" className="flex items-center gap-2 hover:underline">
           My Orders <ArrowRight className="size-4" aria-hidden />

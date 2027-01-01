@@ -91,7 +91,7 @@ export const updateUser = async (req, res, next) => {
       action: "update",
       resource: "User",
       resourceId: user._id,
-      description: `Updated user: ${user.name} (${user.email})`,
+      description: `Updated user: ${user.name}`,
     });
 
     res.status(200).json({ success: true, data: user });
@@ -116,7 +116,7 @@ export const deleteUser = async (req, res, next) => {
       action: "delete",
       resource: "User",
       resourceId: user._id,
-      description: `Deleted user: ${user.name} (${user.email})`,
+      description: `Deleted user: ${user.name}`,
     });
 
     res.status(200).json({ success: true, message: "User deleted" });
