@@ -8,13 +8,12 @@ const FAQ_ITEMS = [
     id: "delivery",
     question: "How long does delivery take across India?",
     answer:
-      "Metro cities usually receive orders in 2–4 business days, and the rest of India within 4–7 business days. You’ll get a tracking link by SMS and email once your order ships.",
+      "Estimated delivery takes 5–7 days across India. Delivery is free above ₹500. A fixed fee applies at ₹500 or below.",
   },
   {
     id: "cod",
     question: "Is Cash on Delivery available everywhere?",
-    answer:
-      "COD is available across most serviceable pincodes in India. If your pincode is COD-eligible, the option will appear at checkout; otherwise you can pay via UPI, cards or wallets.",
+    answer: "No. We accept online payments only for all orders.",
   },
   {
     id: "prices",
@@ -25,14 +24,13 @@ const FAQ_ITEMS = [
   {
     id: "tracking",
     question: "How can I track my order status?",
-    answer:
-      "Once dispatched, you'll receive a live tracking link via WhatsApp, SMS, and email. You can also view real-time updates directly in the 'My Orders' section of your account.",
+    answer: "Open My Orders and select your order to check its latest status.",
   },
   {
     id: "returns",
     question: "What is your return or replacement policy?",
     answer:
-      "We offer a hassle-free 7-day return and replacement policy for damaged, defective, or incorrect items. Simply raise a request under 'My Orders' or contact our support team.",
+      "Request a full-order return within 2 days of delivery for any reason. Refunds require inspection and approval. We do not offer exchanges or replacements.",
   },
 ];
 
