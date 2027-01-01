@@ -76,6 +76,21 @@ export const publicPages = {
     description:
       "Learn about the Fibio Wholesale storefront, browse the catalog, or get in touch about a bulk order.",
   },
+  "/shipping-policy": {
+    title: "Shipping & Delivery",
+    description:
+      "We deliver across India in an estimated 5–7 days. We currently ship within India only.",
+  },
+  "/return-policy": {
+    title: "Returns",
+    description:
+      "All products qualify for a return request for any reason, including a change of mind. We offer refunds only, with no replacements or exchanges.",
+  },
+  "/cancellation-refund-policy": {
+    title: "Cancellations & Refunds",
+    description:
+      "You can request cancellation of your entire order at any time before delivery. Once delivered, the two-day return window applies.",
+  },
   "/contact-us": {
     title: "Contact Us",
     description:

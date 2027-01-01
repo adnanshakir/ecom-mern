@@ -7,32 +7,29 @@ const FAQ_ITEMS = [
   {
     id: "delivery",
     question: "How long does delivery take across India?",
-    answer:
-      "Metro cities usually receive orders in 2–4 business days, and the rest of India within 4–7 business days. You’ll get a tracking link by SMS and email once your order ships.",
+    answer: "We deliver across India in an estimated 5–7 days.",
   },
   {
     id: "cod",
     question: "Is Cash on Delivery available everywhere?",
-    answer:
-      "COD is available across most serviceable pincodes in India. If your pincode is COD-eligible, the option will appear at checkout; otherwise you can pay via UPI, cards or wallets.",
+    answer: "No. We accept online payments only for all orders.",
   },
   {
-    id: "prices",
-    question: "Why are your prices so much lower than other stores?",
+    id: "delivery-fee",
+    question: "How much does delivery cost?",
     answer:
-      "We work directly with manufacturing partners across Gujarat and Mumbai and skip the layers of middlemen. That factory-direct sourcing is what lets us offer wholesale rates with no minimum order.",
+      "Delivery is free on orders above ₹500. A fixed delivery fee applies to orders of ₹500 or less.",
   },
   {
     id: "tracking",
     question: "How can I track my order status?",
-    answer:
-      "Once dispatched, you'll receive a live tracking link via WhatsApp, SMS, and email. You can also view real-time updates directly in the 'My Orders' section of your account.",
+    answer: "Open My Orders and select your order to check its latest status.",
   },
   {
     id: "returns",
     question: "What is your return or replacement policy?",
     answer:
-      "We offer a hassle-free 7-day return and replacement policy for damaged, defective, or incorrect items. Simply raise a request under 'My Orders' or contact our support team.",
+      "Request a full-order return within 2 days of delivery for any reason. Refunds require inspection and approval. We do not offer exchanges or replacements.",
   },
 ];
 

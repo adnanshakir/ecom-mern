@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import Product from "../../models/admin/product.model.js";
+import { config } from "../../config/config.js";
 import { effectiveReturnPolicy } from "../../services/returnPolicies.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
 import Category from "../../models/admin/category.model.js";
@@ -212,7 +213,7 @@ export const getPublicProductBySlug = async (req, res, next) => {
       featured: obj.featured,
       paymentPolicy: obj.paymentPolicy ?? "all",
       shippingPolicy: obj.shippingPolicy ?? "standard",
-      returnPolicy: effectiveReturnPolicy(obj.returnPolicy),
+      returnPolicy: config.returns.enabled ? effectiveReturnPolicy(obj.returnPolicy) : undefined,
       optionTypes: obj.optionTypes,
       variants: trimmedVariants,
     };

@@ -37,6 +37,7 @@ const actions = {
   inspect: "Record inspection",
   initiate_refund: "Approve refund",
   settle_cod: "Confirm COD settlement",
+  reselect: "Change exchange variant",
   dispatch: "Dispatch replacement",
   complete: "Complete request",
   resolve: "Resolve exception",
@@ -87,6 +88,7 @@ function AssistedRequest({ orderId, onCreated }) {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const submission = useRef(null);
   if (order?.orderStatus !== "delivered") return null;
   async function submit(event) {
     event.preventDefault();
@@ -94,13 +96,17 @@ function AssistedRequest({ orderId, onCreated }) {
     setError("");
     setBusy(true);
     try {
+      const payload = JSON.stringify([orderId, fields]);
+      if (submission.current?.payload !== payload)
+        submission.current = { payload, key: crypto.randomUUID() };
       const { data } = await api.post("/returns/orders/" + orderId, {
         ...fields,
         assisted: true,
-        key: crypto.randomUUID(),
+        key: submission.current.key,
         itemIndex: Number(fields.itemIndex),
         quantity: Number(fields.quantity),
       });
+      submission.current = null;
       onCreated(data.data._id);
       setOpen(false);
     } catch (error) {
@@ -157,7 +163,9 @@ function AssistedRequest({ orderId, onCreated }) {
         </p>
       )}
       <div className="flex gap-2">
-        <Button disabled={busy}>Open request</Button>
+        <Button type="submit" disabled={busy}>
+          Open request
+        </Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
           Close
         </Button>
@@ -183,7 +191,7 @@ function ReturnActions({ record, reload }) {
   const selected = options.includes(action) ? action : "";
   const pickup = ["schedule_pickup", "retry_pickup"].includes(selected);
   const simulation = ["carrier_event", "refund_event"].includes(selected);
-  const comments = ["reject", "inspect", "resolve", "note"].includes(selected);
+  const comments = ["reject", "inspect", "resolve", "reselect", "note"].includes(selected);
   const confirmation = !["review", "complete", "note"].includes(selected) && !simulation;
 
   async function submit() {
@@ -296,7 +304,10 @@ function ReturnActions({ record, reload }) {
           <Input name="deliveryAt" type="datetime-local" required />
         </label>
       )}
-      {selected === "resolve" && record.type === "exchange" && !record.replacement?.variantId && (
+      {(selected === "reselect" ||
+        (selected === "resolve" &&
+          record.type === "exchange" &&
+          !record.replacement?.variantId)) && (
         <label className="grid gap-1">
           Verified replacement variant ID
           <Input name="replacementVariantId" required pattern="[a-fA-F0-9]{24}" />
@@ -347,7 +358,9 @@ function ReturnActions({ record, reload }) {
             />
           </div>
         ) : (
-          <Button disabled={busy}>Apply action</Button>
+          <Button type="submit" disabled={busy}>
+            Apply action
+          </Button>
         ))}
     </form>
   );
@@ -524,9 +537,9 @@ function ReturnsWorkspace() {
                   entries.map(([name, value]) => [
                     name,
                     name === "from"
-                      ? value + "T00:00:00.000Z"
+                      ? new Date(value + "T00:00:00.000").toISOString()
                       : name === "to"
-                        ? value + "T23:59:59.999Z"
+                        ? new Date(value + "T23:59:59.999").toISOString()
                         : value,
                   ])
                 )
@@ -567,7 +580,7 @@ function ReturnsWorkspace() {
               To
               <Input type="date" name="to" />
             </label>
-            <Button>Filter</Button>
+            <Button type="submit">Filter</Button>
           </form>
           <nav aria-label="Returns queues" className="flex flex-wrap gap-2">
             {Object.entries({

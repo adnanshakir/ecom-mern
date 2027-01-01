@@ -415,3 +415,56 @@ test("previews the documented iThink reverse contract without live calls", () =>
     ],
   });
 });
+
+test("recovers a pending exchange without repeating inspection or allocating stock twice", async () => {
+  const entry = await sellable(
+    await submit({ type: "exchange", replacementVariantId: alternative._id })
+  );
+  await Variant.updateOne({ _id: alternative._id }, { stock: 0 });
+  await expect(act(entry, "dispatch")).rejects.toMatchObject({ code: "RETURN_STOCK_UNAVAILABLE" });
+  const input = {
+    replacementVariantId: expensive._id,
+    reason: "Customer approved alternate size",
+    key: randomUUID(),
+  };
+  await expect(act(entry, "reselect", input)).rejects.toMatchObject({ code: "EXCHANGE_PRICE" });
+  await Variant.updateOne({ _id: expensive._id }, { price: 10 });
+  const updated = await act(entry, "reselect", input);
+  expect(updated.status).toBe("replacement_pending");
+  expect((await act(entry, "reselect", input)).replacement.variantId.toString()).toBe(
+    String(expensive._id)
+  );
+  expect((await Variant.findById(expensive._id)).stock).toBe(3);
+  expect((await act(updated, "dispatch")).replacement.sku).toBe("L");
+  expect((await Variant.findById(expensive._id)).stock).toBe(2);
+});
+
+test("blocks approval when the order has no inventory deduction", async () => {
+  const entry = await submit();
+  await Order.updateOne({ _id: order._id }, { stockDeducted: false });
+  await expect(approved(entry)).rejects.toThrow(/inventory allocation/);
+});
+
+test("admin API accepts a zero receipt once for an all-missing parcel", async () => {
+  const previous = process.env.POST_DELIVERY_RETURNS_MOCK;
+  try {
+    process.env.POST_DELIVERY_RETURNS_MOCK = "true";
+    const user = await User.create({
+      name: "Fixture Admin",
+      email: "returns@example.com",
+      role: "admin",
+      password: "Test-admin-123!",
+    });
+    const entry = await scan(await booked(await submit()), "received_at_warehouse");
+    const receive = () =>
+      request(app)
+        .post("/api/returns/" + entry._id + "/actions")
+        .set("Authorization", "Bearer " + generateAccessToken(user))
+        .send({ action: "receive", key: randomUUID(), confirmed: true, quantity: 0 });
+    await receive().expect(200);
+    await receive().expect(409);
+  } finally {
+    if (previous === undefined) delete process.env.POST_DELIVERY_RETURNS_MOCK;
+    else process.env.POST_DELIVERY_RETURNS_MOCK = previous;
+  }
+});
