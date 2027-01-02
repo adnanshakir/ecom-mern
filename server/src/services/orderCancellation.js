@@ -7,155 +7,35 @@ import { notifyShippingCustomer } from "./shippingNotifications.js";
 import { config } from "../config/config.js";
 import { cancelShipment } from "./shipping.js";
 import { beforePickup } from "./shipmentLifecycle.js";
-import {
-  recoverRefundForOrder,
-  REFUND_FAILED_MESSAGE,
-  refundMetadata,
-  resolveOrderRefund,
-} from "./orderRefund.js";
+import { cancellationRefundStatus, updateCancellationRefund } from "./orderRefund.js";
 
-const REFUND_CLAIM_LEASE_MS = config.refundClaimLeaseMs;
-
-const refundClaimFilter = (orderId, claimedAt) => ({
-  _id: orderId,
-  "payment.refundStatus": "pending",
-  "payment.refundClaimedAt": claimedAt,
-});
-
-const recordRefund = async (order, refund, claimedAt) => {
-  const processed = refund.status === "processed";
-  const refundedAt = processed ? new Date() : null;
-  const result = await Order.updateOne(refundClaimFilter(order._id, claimedAt), {
-    $set: {
-      "payment.status": processed ? "refunded" : "refund_pending",
-      ...refundMetadata(refund),
-      "payment.refundStatus": refund.status,
-      "payment.refundedAt": refundedAt,
-      "payment.refundError": refund.status === "failed" ? REFUND_FAILED_MESSAGE : "",
-      "payment.refundClaimedAt": null,
-      fulfillmentRecoveryNeeded: true,
-    },
-  });
-  if (!result.matchedCount)
-    throw new ApiError(409, "Refund is being reconciled by another request");
-  if (refund.status === "failed") throw new ApiError(409, REFUND_FAILED_MESSAGE);
-  if (!processed) {
-    throw new ApiError(409, "Refund is pending at the payment gateway; retry once settled");
-  }
-};
-
-const cancelPaidOrderWithRefundAndRestock = async (orderId, userId) => {
-  const now = new Date();
-  const staleBefore = new Date(now.getTime() - REFUND_CLAIM_LEASE_MS);
-  const claimUpdate = {
-    $set: { "payment.refundStatus": "pending", "payment.refundClaimedAt": now },
-  };
-
-  // Atomically claim a fresh order or reclaim a stale pending refund claim after lease expiration
-  let order = await Order.findOneAndUpdate(
-    {
-      _id: orderId,
-      "payment.status": { $in: ["paid", "refund_pending"] },
-      orderStatus: { $in: ["placed", "packed"] },
-      shippingBookingActive: { $ne: true },
-      "payment.refundStatus": { $in: ["none", "failed", null] },
-    },
-    claimUpdate,
-    { returnDocument: "after" }
-  );
-
-  let reclaimedStaleClaim = false;
-  if (!order) {
-    order = await Order.findOneAndUpdate(
-      {
-        _id: orderId,
-        "payment.status": { $in: ["paid", "refund_pending"] },
-        orderStatus: { $in: ["placed", "packed"] },
-        shippingBookingActive: { $ne: true },
-        "payment.refundStatus": "pending",
-        $or: [
-          { "payment.refundClaimedAt": { $lte: staleBefore } },
-          { "payment.refundClaimedAt": null },
-          { "payment.refundClaimedAt": { $exists: false } },
-        ],
-      },
-      claimUpdate,
-      { returnDocument: "after" }
-    );
-    reclaimedStaleClaim = Boolean(order);
-  }
-
-  // Also allow retrying stock restoration if a prior attempt already completed the refund
-  if (!order) {
-    order = await Order.findOne({
-      _id: orderId,
-      orderStatus: { $in: ["placed", "packed"] },
-      shippingBookingActive: { $ne: true },
-      "payment.status": { $in: ["paid", "refund_pending", "refunded"] },
-      "payment.refundStatus": "processed",
-    });
-  }
-
-  if (!order) {
-    const existing = await Order.findById(orderId);
-    if (!existing || !["paid", "refunded", "refund_pending"].includes(existing.payment?.status)) {
-      throw new ApiError(404, "Order not found");
-    }
-    if (existing.shippingBookingActive)
-      throw new ApiError(409, "Cancel or reconcile the shipment before cancelling the order");
-    if (existing.orderStatus === "cancelled") return existing;
-    throw new ApiError(409, "Order cancellation is already in progress");
-  }
-
-  // Step 1: Ensure payment refund completes before allowing cancellation
-  if (order.payment.refundStatus !== "processed") {
-    const paymentId = order.payment.razorpayPaymentId;
-    try {
-      if (!paymentId)
-        throw new ApiError(400, "Cannot cancel paid order without a payment reference for refund");
-      const refund = await resolveOrderRefund(
-        order,
-        refundClaimFilter(order._id, now),
-        "admin_order_cancelled",
-        reclaimedStaleClaim || Boolean(order.payment.refundError || order.payment.refundAttempt)
-      );
-      await recordRefund(order, refund, now);
-    } catch (refundError) {
-      // A gateway request can succeed even if the response is lost. Hold fulfillment until reconciliation.
-      const pending =
-        Boolean(paymentId || order.payment.refundId) || order.payment.status === "refund_pending";
-      await Order.updateOne(refundClaimFilter(order._id, now), {
-        $set: {
-          ...(pending && { "payment.status": "refund_pending" }),
-          "payment.refundStatus": pending ? "pending" : "failed",
-          "payment.refundError": refundError.message || "Refund failed",
-          "payment.refundClaimedAt": null,
-        },
-      });
-      throw refundError;
-    }
-  }
-
-  return finalizeCancellation(orderId, userId);
-};
-
-export async function finalizeCancellation(orderId, userId) {
+async function finalizeCancellation(orderId, userId) {
   const { order, completed } = await mongoose.connection.transaction(async (session) => {
     const order = await Order.findById(orderId).session(session);
     if (!order) throw new ApiError(404, "Order not found");
     if (order.orderStatus === "cancelled") return { order };
-    if (order.shippingBookingActive || !["placed", "packed"].includes(order.orderStatus))
-      throw new ApiError(409, "Reconcile fulfillment before cancelling this order");
+    if (
+      !order.shippingCancellationRequested ||
+      order.shippingBookingActive ||
+      !["placed", "packed"].includes(order.orderStatus)
+    )
+      throw new ApiError(409, "The shipment must be stopped before cancelling the order");
+    const shipment = await Shipment.findById(orderId).session(session);
+    if (
+      shipment &&
+      (shipment.mode !== config.shipping.mode || !["failed", "cancelled"].includes(shipment.status))
+    )
+      throw new ApiError(409, "The shipment must be stopped before cancelling the order");
     const cod = order.payment.method === "cod" && order.codConfirmedAt;
-    if (!cod && order.payment.refundStatus !== "processed")
-      throw new ApiError(409, "The captured payment refund must be confirmed first");
+    if (!cod && (order.payment.method !== "razorpay" || !order.payment.paidAt))
+      throw new ApiError(409, "Only confirmed orders can be cancelled");
     if (order.stockDeducted && !order.stockRestored) {
       const quantities = new Map();
       for (const item of order.items) {
         if (!item.variantId)
           throw new ApiError(
             400,
-            `Cannot restore stock for item ${item.name}: missing variant reference`
+            "Stock could not be restored because an item is missing its variant reference"
           );
         const id = String(item.variantId);
         quantities.set(id, (quantities.get(id) ?? 0) + item.quantity);
@@ -167,7 +47,7 @@ export async function finalizeCancellation(orderId, userId) {
           quantity,
           reason: cod ? "COD order cancelled" : `Order cancelled: ${order.orderNumber}`,
           orderId,
-          userId,
+          userId: order.shippingCancellationAdmin || userId,
           session,
         });
       }
@@ -177,10 +57,10 @@ export async function finalizeCancellation(orderId, userId) {
     order.shippingCancellationRequested = undefined;
     order.shippingCancellationNextAt = undefined;
     order.fulfillmentRecoveryNeeded = false;
-    if (!cod) {
-      order.payment.status = "refunded";
-      order.payment.refundError = "";
-      order.payment.refundClaimedAt = null;
+    if (!cod && order.payment.refundStatus !== "processed") {
+      order.payment.status = "refund_pending";
+      if (!order.payment.refundStatus || order.payment.refundStatus === "none")
+        order.payment.refundStatus = "not_initiated";
     }
     return { order: await order.save({ session }), completed: true };
   });
@@ -188,7 +68,7 @@ export async function finalizeCancellation(orderId, userId) {
   return order;
 }
 
-export async function resumeOrderCancellation(orderId) {
+export async function resumeOrderCancellation(orderId, { checkOnly = false } = {}) {
   const order = await Order.findOne({ _id: orderId, shippingCancellationRequested: true });
   if (!order || order.shippingBookingActive || !["placed", "packed"].includes(order.orderStatus))
     return null;
@@ -200,15 +80,18 @@ export async function resumeOrderCancellation(orderId) {
     (shipment.mode !== config.shipping.mode || !["failed", "cancelled"].includes(shipment.status))
   )
     return null;
-  return order.payment.method === "cod" && order.codConfirmedAt
-    ? finalizeCancellation(orderId, order.shippingCancellationAdmin)
-    : cancelPaidOrderWithRefundAndRestock(orderId, order.shippingCancellationAdmin);
+  const completed = await finalizeCancellation(orderId, order.shippingCancellationAdmin);
+  if (!checkOnly && completed.payment.refundStatus === "not_initiated")
+    return updateCancellationRefund(orderId, "initial");
+  if (checkOnly && completed.payment.status === "refund_pending")
+    return updateCancellationRefund(orderId, "check");
+  return completed;
 }
 
 export function canRequestOrderCancellation(order, shipment) {
   const { payment } = order;
   if (payment.method !== "razorpay") return false;
-  if (order.orderStatus === "cancelled") return payment.status === "refund_pending";
+  if (order.orderStatus === "cancelled") return false;
   return (
     ["placed", "packed"].includes(order.orderStatus) &&
     (!shipment ||
@@ -224,12 +107,8 @@ export async function cancelOrder(orderId, userId, customer) {
   const current = await Order.findOne({ _id: orderId, ...(customer && { customer }) });
   if (!current) throw new ApiError(404, "Order not found");
   if (current.payment.method !== "razorpay") throw new ApiError(409, "This is a historical order.");
-  if (current.orderStatus === "cancelled") {
-    if (current.payment.status !== "refund_pending") return current;
-    const recovered = await recoverRefundForOrder(current);
-    if (recovered.payment.status === "refunded") return recovered;
-    throw new ApiError(409, recovered.payment.refundError || "Refund is still pending");
-  }
+  if (current.orderStatus === "cancelled") return current;
+  if (current.shippingCancellationRequested && customer) return current;
   if (!["placed", "packed"].includes(current.orderStatus))
     throw new ApiError(409, "Order is past cancellation");
   const existing = await Shipment.findById(orderId);
@@ -240,11 +119,11 @@ export async function cancelOrder(orderId, userId, customer) {
     !["failed", "cancelled"].includes(existing.status) &&
     !beforePickup(existing.status)
   )
-    throw new ApiError(409, "Order is past cancellation or its booking requires reconciliation");
+    throw new ApiError(409, "The order has shipped or its booking needs attention");
   if (!canRequestOrderCancellation(current, existing))
     throw new ApiError(409, "Only confirmed orders before pickup can be cancelled");
   // Hold rebooking while a full-order cancellation awaits the carrier or refund.
-  await Order.updateOne(
+  const recorded = await Order.updateOne(
     { _id: orderId, orderStatus: { $in: ["placed", "packed"] } },
     {
       $set: {
@@ -254,18 +133,44 @@ export async function cancelOrder(orderId, userId, customer) {
       },
     }
   );
-  const activeShipment = await Shipment.findById(orderId);
-  if (activeShipment && !["failed", "cancelled"].includes(activeShipment.status)) {
-    const shipment = await cancelShipment(orderId, "order");
-    if (shipment.status !== "cancelled")
-      throw new ApiError(409, "Shipment cancellation pending carrier confirmation");
+  if (!recorded.matchedCount) {
+    const latest = await Order.findById(orderId);
+    if (latest?.orderStatus === "cancelled") return latest;
+    throw new ApiError(409, "The order can no longer be cancelled");
   }
-  const completed =
-    (await resumeOrderCancellation(orderId)) ??
-    (await Order.findOne({
-      _id: orderId,
-      orderStatus: "cancelled",
-    }));
-  if (!completed) throw new ApiError(409, "Order cancellation requires reconciliation");
-  return completed;
+  try {
+    const activeShipment = await Shipment.findById(orderId);
+    if (activeShipment && !["failed", "cancelled"].includes(activeShipment.status)) {
+      const shipment = await cancelShipment(orderId, "order");
+      if (shipment.status !== "cancelled") return Order.findById(orderId);
+    }
+    return (await resumeOrderCancellation(orderId)) ?? Order.findById(orderId);
+  } catch (error) {
+    if (customer && error instanceof ApiError) {
+      const latest = await Order.findById(orderId);
+      if (latest?.shippingCancellationRequested || latest?.orderStatus === "cancelled")
+        return latest;
+    }
+    throw error;
+  }
+}
+
+export function cancellationResponseStatus(order) {
+  return order.shippingCancellationRequested ||
+    (order.orderStatus === "cancelled" && order.payment.status === "refund_pending")
+    ? 202
+    : 200;
+}
+
+export async function checkOrderRefund(orderId, { customer, retry = false } = {}) {
+  if (!mongoose.isObjectIdOrHexString(orderId)) throw new ApiError(400, "Invalid order id");
+  const order = await Order.findOne({ _id: orderId, ...(customer && { customer }) });
+  if (!order) throw new ApiError(404, "Order not found");
+  if (!cancellationRefundStatus(order) || (retry && order.orderStatus !== "cancelled"))
+    throw new ApiError(
+      409,
+      "This order has no refund ready to check or retry",
+      "REFUND_NOT_AVAILABLE"
+    );
+  return updateCancellationRefund(orderId, retry ? "retry" : "check", { reportErrors: !customer });
 }

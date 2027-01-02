@@ -12,6 +12,7 @@ export function paymentFixture() {
   const payments = new Map();
   const refunds = new Map();
   let refundRequests = 0;
+  let refundsFunded = true;
   const json = (value, status = 200) => Response.json(value, { status });
 
   return {
@@ -20,6 +21,10 @@ export function paymentFixture() {
       payments.clear();
       refunds.clear();
       refundRequests = 0;
+      refundsFunded = true;
+    },
+    setRefundsFunded(funded) {
+      refundsFunded = funded;
     },
     get refundRequests() {
       return refundRequests;
@@ -78,6 +83,17 @@ export function paymentFixture() {
         }
         if (action === "refund" && method === "POST") {
           refundRequests += 1;
+          if (!refundsFunded)
+            return json(
+              {
+                error: {
+                  code: "BAD_REQUEST_ERROR",
+                  reason: "insufficient_balance",
+                  description: "Insufficient balance for refund",
+                },
+              },
+              400
+            );
           const { amount } = JSON.parse(options.body);
           const refund = { id: "rfnd_" + id.slice(4), amount, payment_id: id, status: "processed" };
           refunds.set(id, refund);

@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { detailSeparator, formatDiscount, formatPrice } from "@/lib/formatCurrency";
 import { deliveryStatus } from "@/lib/deliveryTimeline.mjs";
+import { refundLabel } from "@/lib/cancellationRefund.mjs";
 
 export const statusLabel = (status) =>
   status === "packed"
@@ -25,10 +26,16 @@ export function orderPaymentStatus(order) {
     if (orderStatus === "delivered" && payment.status === "pending")
       return "Collection confirmation pending";
   }
-  return statusLabel(payment?.status);
+  const status = order.cancellationRefundStatus || payment?.refundStatus;
+  const refund =
+    orderStatus !== "cancelled" && status === "not_initiated" ? null : refundLabel(status);
+  return (
+    refund || (payment?.status === "refunded" ? "Refund completed" : statusLabel(payment?.status))
+  );
 }
 
 export function orderDisplayStatus(order) {
+  if (order.shippingCancellationRequested) return "Cancellation requested";
   if (
     order.orderStatus === "placed" &&
     order.payment.method !== "cod" &&
@@ -188,7 +195,11 @@ export function PaymentSummary({ order, admin = false }) {
     <OrderSection title="Payment summary">
       <p>
         {orderPaymentMethod(order)}{" "}
-        <span className="text-muted-foreground">· {orderPaymentStatus(order)}</span>
+        <span className="text-muted-foreground">
+          ·{" "}
+          {(admin && refundLabel(order.cancellationRefundStatus, payment.refundErrorCode, true)) ||
+            orderPaymentStatus(order)}
+        </span>
       </p>
       <PricingBreakdown pricing={order} method={payment.method} />
       {balance && (
@@ -196,12 +207,10 @@ export function PaymentSummary({ order, admin = false }) {
           <Amount label={balance} value={order.total} />
         </dl>
       )}
-      {payment.refundStatus && payment.refundStatus !== "none" && (
-        <p>
-          Refund {payment.refundStatus}
-          {payment.refundAmountPaise != null &&
-            detailSeparator + formatPrice(payment.refundAmountPaise / 100)}
-        </p>
+      {payment.refundAmountPaise != null && (
+        <dl>
+          <Amount label="Refund amount" value={payment.refundAmountPaise / 100} />
+        </dl>
       )}
       {admin && payment.razorpayPaymentId && (
         <p className="break-all text-xs text-muted-foreground">
@@ -211,7 +220,9 @@ export function PaymentSummary({ order, admin = false }) {
       {admin && payment.refundId && (
         <p className="break-all text-xs text-muted-foreground">Refund ID {payment.refundId}</p>
       )}
-      {admin && payment.refundError && <p className="text-destructive">{payment.refundError}</p>}
+      {admin && !order.cancellationRefundStatus && payment.refundError && (
+        <p className="text-destructive">{payment.refundError}</p>
+      )}
     </OrderSection>
   );
 }

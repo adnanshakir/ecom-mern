@@ -22,6 +22,7 @@ import {
 import { DeliveryTimeline } from "@/components/orders/DeliveryTimeline";
 import { ShipmentAwb } from "@/components/orders/ShipmentActions";
 import { hasShipmentDocuments, terminalShipment } from "@/lib/deliveryTimeline.mjs";
+import { customerRefundNotice } from "@/lib/cancellationRefund.mjs";
 import { useOrderResource } from "@/hooks/shared/useOrderResource";
 import { OrderReturns } from "./OrderReturns";
 
@@ -139,6 +140,11 @@ export function OrderDetail({ id }) {
     ["failed", "pending"].includes(order.payment.status) &&
     order.orderStatus !== "cancelled";
   const cancellable = order.cancellationEligible;
+  const refundNotice = customerRefundNotice(order);
+  const canCheckRefund =
+    order.cancellationRefundStatus &&
+    order.cancellationRefundStatus !== "processed" &&
+    (order.orderStatus === "cancelled" || order.payment.status === "refund_pending");
 
   async function action(kind) {
     if (lock.current) return;
@@ -148,6 +154,7 @@ export function OrderDetail({ id }) {
     try {
       if (kind === "invoice") await downloadDocument(api, id, "invoice");
       if (kind === "cancel") await api.post(base + "/cancel");
+      if (kind === "refundStatus") await api.post(base + "/refund/status");
       if (kind === "track") {
         const { data } = await api.get("/shipping/" + id + "/track");
         setMessage(
@@ -234,25 +241,31 @@ export function OrderDetail({ id }) {
           )}
           {cancellable && (
             <ConfirmOrderAction
-              title={
-                order.payment.status === "refund_pending"
-                  ? "Reconcile cancellation"
-                  : "Cancel order"
-              }
+              title="Cancel order"
               disabled={busy}
               description={
                 cod
                   ? "Cancel this order and stop its shipment if booked."
-                  : "Cancel this order and request a refund of its captured payment. A booked shipment must be cancelled first."
+                  : "Request cancellation and a refund. If your shipment has been booked, we’ll stop it first."
               }
               onConfirm={() => action("cancel")}
             />
+          )}
+          {canCheckRefund && (
+            <Button variant="outline" disabled={busy} onClick={() => action("refundStatus")}>
+              Check refund status
+            </Button>
           )}
         </div>
       </header>
       {message && (
         <p role="status" className="text-sm text-muted-foreground">
           {message}
+        </p>
+      )}
+      {refundNotice && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {refundNotice}
         </p>
       )}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">

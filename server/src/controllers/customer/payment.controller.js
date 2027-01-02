@@ -6,7 +6,7 @@ import { notifyShippingCustomer } from "../../services/shippingNotifications.js"
 import { withOrderImages } from "../../services/orderImages.js";
 import {
   canRequestOrderCancellation,
-  finalizeCancellation,
+  resumeOrderCancellation,
 } from "../../services/orderCancellation.js";
 import crypto from "crypto";
 import mongoose from "mongoose";
@@ -24,8 +24,10 @@ import {
 } from "../../utils/razorpay.js";
 import {
   REFUND_FAILED_MESSAGE,
-  recoverRefundForOrder,
+  applyCancellationRefundEvent,
+  cancellationRefundStatus,
   refundMetadata,
+  updateCancellationRefund,
 } from "../../services/orderRefund.js";
 import { priceCart, priceCustomerCart } from "../../services/cartPricing.js";
 import { normalizeShippingAddress } from "../../utils/shippingAddress.js";
@@ -216,11 +218,7 @@ async function fulfillInventory(current, session) {
  * the captured payment is durably recorded (never left `pending`), and automatic refund/recovery runs.
  */
 const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
-  if (order.payment?.status === "paid") return order;
-  if (order.payment?.status === "refund_pending") {
-    return recoverRefundForOrder(order);
-  }
-  if (order.payment?.status === "refunded") return order;
+  if (FINALIZED_PAYMENT_STATUSES.includes(order.payment?.status)) return order;
 
   try {
     const completed = await mongoose.connection.transaction(async (session) => {
@@ -235,9 +233,7 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
       await current.save({ session });
       return current;
     });
-    return completed.payment.status === "refund_pending"
-      ? recoverRefundForOrder(completed)
-      : completed;
+    return completed;
   } catch (error) {
     if (error instanceof InsufficientStockAtCaptureError) {
       const recorded = await Order.findOneAndUpdate(
@@ -247,7 +243,7 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
             "payment.status": "refund_pending",
             "payment.razorpayPaymentId": paymentId,
             "payment.paidAt": paidAt,
-            "payment.refundStatus": "pending",
+            "payment.refundStatus": "not_initiated",
             orderStatus: "cancelled",
             stockDeducted: false,
             fulfillmentRecoveryNeeded: true,
@@ -256,11 +252,9 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
         },
         { returnDocument: "after" }
       );
-      const target = recorded || (await Order.findById(order._id));
-      if (target?.payment?.status === "refund_pending") {
-        return recoverRefundForOrder(target);
-      }
-      return target;
+      return recorded
+        ? updateCancellationRefund(recorded._id, "initial")
+        : Order.findById(order._id);
     }
     throw error;
   }
@@ -537,7 +531,7 @@ export const verifyPayment = async (req, res, next) => {
       });
     }
     if (order.payment.status === "refund_pending") {
-      const recovered = await recoverRefundForOrder(order);
+      const recovered = await updateCancellationRefund(order._id, "check");
       return res.json({
         success: true,
         data: { status: recovered.payment.status, orderId: recovered._id },
@@ -559,12 +553,14 @@ export const verifyPayment = async (req, res, next) => {
       data: {
         status: completed.payment.status,
         orderId: completed._id,
-        ...(completed.payment.refundId ? { refundId: completed.payment.refundId } : {}),
       },
       ...(completed.payment.status === "refunded"
         ? { message: "Item went out of stock after checkout; your payment has been refunded." }
         : completed.payment.status === "refund_pending"
-          ? { message: "Item went out of stock after checkout; refund initiation is in progress." }
+          ? {
+              message:
+                "An item went out of stock after checkout. Check your order for refund updates.",
+            }
           : {}),
     });
   } catch (error) {
@@ -576,7 +572,7 @@ export const reconcilePayment = async (req, res, next) => {
   try {
     const { razorpayOrderId, razorpayPaymentId } = req.body || {};
     if (!validGatewayId(razorpayOrderId) || !validGatewayId(razorpayPaymentId)) {
-      throw new ApiError(400, "Payment reconciliation details are required");
+      throw new ApiError(400, "Payment details are required to check its status");
     }
 
     const order = await Order.findOne({
@@ -594,7 +590,7 @@ export const reconcilePayment = async (req, res, next) => {
       });
     }
     if (order.payment.status === "refund_pending") {
-      const recovered = await recoverRefundForOrder(order);
+      const recovered = await updateCancellationRefund(order._id, "check");
       return res.json({
         success: true,
         data: { status: recovered.payment.status, orderId: recovered._id },
@@ -620,7 +616,10 @@ export const reconcilePayment = async (req, res, next) => {
       ...(completed.payment.status === "refunded"
         ? { message: "Item went out of stock after checkout; your payment has been refunded." }
         : completed.payment.status === "refund_pending"
-          ? { message: "Item went out of stock after checkout; refund initiation is in progress." }
+          ? {
+              message:
+                "An item went out of stock after checkout. Check your order for refund updates.",
+            }
           : {}),
     });
   } catch (error) {
@@ -629,7 +628,13 @@ export const reconcilePayment = async (req, res, next) => {
 };
 
 const publicOrderFields =
-  "orderNumber items.product items.variantId items.sku items.name items.variant items.image items.quantity items.unitPrice shippingAddress subtotal shipping shippingPaise codFeePaise listSubtotalPaise productDiscountPaise discount tax total totalPaise payment.method payment.status payment.currency payment.paidAt payment.refundStatus payment.refundAmountPaise payment.refundedAt codConfirmedAt orderStatus shippingCancellationRequested shippingOption.estimatedDelivery createdAt";
+  "orderNumber items.product items.variantId items.sku items.name items.variant items.image items.quantity items.unitPrice shippingAddress subtotal shipping shippingPaise codFeePaise listSubtotalPaise productDiscountPaise discount tax total totalPaise payment.method payment.status payment.currency payment.paidAt payment.refundStatus payment.refundId payment.refundAmountPaise payment.refundedAt codConfirmedAt orderStatus shippingCancellationRequested shippingOption.estimatedDelivery createdAt";
+
+function publicOrderRefund(order) {
+  const payment = { ...order.payment };
+  delete payment.refundId;
+  return { ...order, payment, cancellationRefundStatus: cancellationRefundStatus(order) };
+}
 export async function retryPayment(req, res) {
   const order = await Order.findOne({
     _id: req.params.id,
@@ -692,8 +697,9 @@ export async function customerOrderDetail(req, res) {
   res.json({
     success: true,
     data: {
-      ...withShipment(enriched, shipment),
-      cancellationEligible: canRequestOrderCancellation(order, shipment),
+      ...withShipment(publicOrderRefund(enriched), shipment),
+      cancellationEligible:
+        !order.shippingCancellationRequested && canRequestOrderCancellation(order, shipment),
       postDeliveryReturns: order.orderStatus === "delivered",
       shipment: shipment ? shipmentView(shipment, false, false) : null,
     },
@@ -730,7 +736,7 @@ export const getCustomerOrders = async (req, res, next) => {
     ]);
     const byId = new Map(shipments.map((shipment) => [String(shipment._id), shipment]));
     const data = enriched.map((order) => ({
-      ...withShipment(order, byId.get(String(order._id))),
+      ...withShipment(publicOrderRefund(order), byId.get(String(order._id))),
       shippingStatus: byId.get(String(order._id))?.status || "pending",
       postDeliveryReturns: order.orderStatus === "delivered",
       items: order.items.map((item) => ({
@@ -810,53 +816,61 @@ export const handleRazorpayWebhook = async (req, res, next) => {
         "payment.razorpayPaymentId": refund.payment_id,
         "payment.paidAt": { $type: "date" },
       });
-      if (!order || refund.amount !== expectedAmount(order)) return res.sendStatus(204);
-      if (!order.payment.refundId && ["processing", "pending"].includes(order.payment.refundStatus))
-        throw new ApiError(503, "Refund reference is being recorded");
+      if (!order || (refund.currency && refund.currency !== (order.payment.currency || "INR")))
+        return res.sendStatus(204);
+      if (await applyCancellationRefundEvent(order, refund)) {
+        if (refund.status === "processed" && order.shippingCancellationRequested)
+          await resumeOrderCancellation(order._id, { checkOnly: true });
+      } else if (refund.amount === expectedAmount(order) && order.returnRefundApprovedAt) {
+        if (
+          !order.payment.refundId &&
+          ["processing", "pending"].includes(order.payment.refundStatus)
+        )
+          throw new ApiError(503, "Refund reference is being recorded");
 
-      if (order.payment.refundId !== refund.id) return res.sendStatus(204);
-      const processed = refund.status === "processed";
-      const updated = await Order.updateOne(
-        {
-          _id: order._id,
-          "payment.refundId": refund.id,
-          "payment.refundStatus": { $ne: "processed" },
-        },
-        {
-          $set: {
-            ...refundMetadata(refund),
-            "payment.refundStatus": refund.status,
-            "payment.refundError": processed ? "" : REFUND_FAILED_MESSAGE,
-            ...(processed && {
-              "payment.status": "refunded",
-              "payment.refundedAt": new Date(),
-              "payment.refundClaimedAt": null,
-              fulfillmentRecoveryNeeded:
-                !order.returnRefundApprovedAt && order.orderStatus !== "cancelled",
-            }),
+        if (order.payment.refundId !== refund.id) return res.sendStatus(204);
+        const processed = refund.status === "processed";
+        const updated = await Order.updateOne(
+          {
+            _id: order._id,
+            "payment.refundId": refund.id,
+            "payment.refundStatus": { $ne: "processed" },
           },
-        }
-      );
-      if (processed && order.returnRefundApprovedAt) {
-        if (updated.modifiedCount) {
-          notifyShippingCustomer(order, "refund_completed");
-        } else {
-          const recovered = await Order.updateOne(
-            {
-              _id: order._id,
-              returnRefundApprovedAt: { $type: "date" },
-              "payment.refundId": refund.id,
-              "payment.razorpayPaymentId": refund.payment_id,
-              "payment.refundStatus": "processed",
-              "payment.status": "refunded",
-              fulfillmentRecoveryNeeded: true,
+          {
+            $set: {
+              ...refundMetadata(refund),
+              "payment.refundStatus": refund.status,
+              "payment.refundError": processed ? "" : REFUND_FAILED_MESSAGE,
+              ...(processed && {
+                "payment.status": "refunded",
+                "payment.refundedAt": new Date(),
+                "payment.refundClaimedAt": null,
+                fulfillmentRecoveryNeeded:
+                  !order.returnRefundApprovedAt && order.orderStatus !== "cancelled",
+              }),
             },
-            { $set: { fulfillmentRecoveryNeeded: false } }
-          );
-          if (recovered.modifiedCount) notifyShippingCustomer(order, "refund_completed");
+          }
+        );
+        if (processed) {
+          if (updated.modifiedCount) {
+            notifyShippingCustomer(order, "refund_completed");
+          } else {
+            const recovered = await Order.updateOne(
+              {
+                _id: order._id,
+                returnRefundApprovedAt: { $type: "date" },
+                "payment.refundId": refund.id,
+                "payment.razorpayPaymentId": refund.payment_id,
+                "payment.refundStatus": "processed",
+                "payment.status": "refunded",
+                fulfillmentRecoveryNeeded: true,
+              },
+              { $set: { fulfillmentRecoveryNeeded: false } }
+            );
+            if (recovered.modifiedCount) notifyShippingCustomer(order, "refund_completed");
+          }
         }
-      } else if (processed && order.orderStatus !== "cancelled")
-        await finalizeCancellation(order._id);
+      } else return res.sendStatus(204);
     } else {
       return res.sendStatus(204);
     }

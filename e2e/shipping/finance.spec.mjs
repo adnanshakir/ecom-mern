@@ -135,8 +135,46 @@ test("prepaid checkout requires capture for booking and refunds an inspected ret
   await expect(
     page.getByText("Shipment returned to sender", { exact: true }).first()
   ).toBeVisible();
-  await expect(page.getByText(/Razorpay\s+·\s+Refunded/)).toBeVisible();
-  await expect(page.getByText(/Refund processed.*₹1,000/)).toBeVisible();
+  await expect(page.getByText("· Refund completed", { exact: true })).toBeVisible();
+  await expect(page.getByText("Refund amount", { exact: true })).toBeVisible();
   await signInAdmin(page, shop.accounts.admin, adminPage(id));
-  await expect(page.getByText(/Refund processed.*₹1,000/)).toBeVisible();
+  await expect(page.getByText("Refund amount", { exact: true })).toBeVisible();
+});
+
+test("customers can check a delayed refund and only an admin can retry it", async ({
+  page,
+  shop,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const customer = await shop.customer("A", page.request);
+  const { orderId } = await shop.createOrder(customer);
+  shop.gateway.setRefundsFunded(false);
+  await page.goto(customerPage(orderId));
+  await page.getByRole("button", { name: "Cancel order", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm cancel order" }).click();
+  await expect(
+    page.getByText(
+      "Your cancellation request has been received. Your refund is delayed. No further action is needed from you."
+    )
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Check refund status" }).click();
+  await expect(page.getByRole("button", { name: "Check refund status" })).toBeEnabled();
+  await expect(page.getByText(/insufficient Razorpay balance/i)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Retry refund" })).toHaveCount(0);
+  expect(shop.gateway.refundRequests).toBe(1);
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await signInAdmin(page, shop.accounts.admin, adminPage(orderId));
+  await expect(page.getByText(/Refund failed — insufficient Razorpay balance/)).toBeVisible();
+  await page.getByRole("button", { name: "Check refund status" }).click();
+  await expect(page.getByRole("button", { name: "Retry refund", exact: true })).toBeEnabled();
+  expect(shop.gateway.refundRequests).toBe(1);
+  shop.gateway.setRefundsFunded(true);
+  await page.getByRole("button", { name: "Retry refund", exact: true }).click();
+  await page.getByRole("button", { name: "Confirm retry refund" }).click();
+  await expect(page.getByText("· Refund completed", { exact: true })).toBeVisible();
+  expect(shop.gateway.refundRequests).toBe(2);
+  expect(await shop.Movement.countDocuments({ order: orderId, type: "return" })).toBe(1);
 });

@@ -71,6 +71,11 @@ export function ShippingActions({ order, allowed, reload }) {
     payment.razorpayPaymentId &&
     (order.shipmentSetup?.mode !== "production" || payment.gatewayMode === "live");
   const canCancelOrder = allowed && order.cancellationEligible;
+  const refundStatus = order.cancellationRefundStatus;
+  const canCheckRefund =
+    allowed && refundStatus && refundStatus !== "processed" && payment.status === "refund_pending";
+  const canRetryRefund =
+    canCheckRefund && order.orderStatus === "cancelled" && refundStatus !== "processing";
   const canCancelShipment = allowed && beforePickup && !shipment.cancellationPending;
   const canRecoverAwb = allowed && shipment?.status === "processing" && !shipment.awb;
   const legacyTargets = allowed ? (order.legacyFulfillmentTargets ?? []) : [];
@@ -93,7 +98,10 @@ export function ShippingActions({ order, allowed, reload }) {
     try {
       if (isDocument) await downloadDocument(api, order._id, action);
       else if (action === "create") await api.post("/shipping/create", { orderId: order._id });
-      else if (action === "cancelOrder") await api.post("/orders/" + order._id + "/cancel");
+      else if (action === "cancelOrder" || action.startsWith("refund/"))
+        await api.post(
+          "/orders/" + order._id + "/" + (action === "cancelOrder" ? "cancel" : action)
+        );
       else if (action === "pack" || action === "legacyStatus")
         await api.patch("/orders/" + order._id + "/status", {
           orderStatus: action === "pack" ? "packed" : targetStatus,
@@ -230,6 +238,7 @@ export function ShippingActions({ order, allowed, reload }) {
         {(canBook ||
           canCancelShipment ||
           canCancelOrder ||
+          canCheckRefund ||
           canRecoverAwb ||
           legacyTargets.length > 0) && (
           <div className="flex flex-wrap gap-2 border-t pt-3">
@@ -272,14 +281,25 @@ export function ShippingActions({ order, allowed, reload }) {
                 onConfirm={() => run("cancel")}
               />
             )}
-            {canCancelOrder && (
+            {canCancelOrder && !shipment?.cancellationPending && (
               <ConfirmOrderAction
-                title={
-                  payment.status === "refund_pending" ? "Reconcile cancellation" : "Cancel order"
-                }
+                title={order.shippingCancellationRequested ? "Retry cancellation" : "Cancel order"}
                 disabled={busy}
-                description="Cancel any booked shipment, refund the captured payment and restore stock after confirmation."
+                description="Stop any booked shipment, cancel the order, and return the items to stock. The refund is handled separately."
                 onConfirm={() => run("cancelOrder")}
+              />
+            )}
+            {canCheckRefund && (
+              <Button variant="outline" disabled={busy} onClick={() => run("refund/status")}>
+                Check refund status
+              </Button>
+            )}
+            {canRetryRefund && (
+              <ConfirmOrderAction
+                title="Retry refund"
+                disabled={busy}
+                description="Check for an existing Razorpay refund before attempting to send a refund."
+                onConfirm={() => run("refund/retry")}
               />
             )}
           </div>
