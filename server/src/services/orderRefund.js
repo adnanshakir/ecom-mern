@@ -253,7 +253,7 @@ function matchesSubmittedAttempt(order, refund) {
   const { refundSubmittedAt, refundAttempt } = order.payment;
   return Boolean(
     refundSubmittedAt &&
-    !refundAttempt &&
+    String(refund.notes?.refundAttempt ?? "0") === String(refundAttempt ?? 0) &&
     refund.notes?.orderId === String(order._id) &&
     Number.isSafeInteger(refund.created_at) &&
     refund.created_at >= Math.floor(refundSubmittedAt.getTime() / 1000)
@@ -380,7 +380,7 @@ export async function updateCancellationRefund(orderId, operation, { reportError
         "payment.refundStatus": "unknown",
         "payment.refundAttempt": attempt,
         "payment.refundClaimedAt": new Date(),
-        "payment.refundSubmittedAt": order.payment.refundSubmittedAt ?? new Date(),
+        "payment.refundSubmittedAt": failed ? new Date() : (order.payment.refundSubmittedAt ?? new Date()),
         "payment.refundError": "",
         "payment.refundErrorCode": null,
       },
@@ -399,6 +399,7 @@ export async function updateCancellationRefund(orderId, operation, { reportError
       {
         orderId: String(order._id),
         orderNumber: order.orderNumber,
+        ...(attempt > 0 && { refundAttempt: String(attempt) }),
         reason: order.fulfillmentFailureReason
           ? "insufficient_stock_after_payment"
           : "admin_order_cancelled",
@@ -423,11 +424,13 @@ export async function updateCancellationRefund(orderId, operation, { reportError
     }
     const previous = cancellationRefundStatus(order);
     const status =
-      error.outcomeUnknown || error.code === "REFUND_ALREADY_REFUNDED"
-        ? "unknown"
-        : submitting || previous === "not_initiated"
-          ? "failed"
-          : previous;
+      operation === "check" && previous === "not_initiated"
+        ? previous
+        : error.outcomeUnknown || error.code === "REFUND_ALREADY_REFUNDED"
+          ? "unknown"
+          : submitting || previous === "not_initiated"
+            ? "failed"
+            : previous;
     await Order.updateOne(claim, {
       $set: {
         "payment.refundStatus": status,

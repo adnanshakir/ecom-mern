@@ -699,7 +699,8 @@ export async function customerOrderDetail(req, res) {
     data: {
       ...withShipment(publicOrderRefund(enriched), shipment),
       cancellationEligible:
-        !order.shippingCancellationRequested && canRequestOrderCancellation(order, shipment),
+        (!order.shippingCancellationRequested || (shipment && !shipment.cancellationPending)) &&
+        canRequestOrderCancellation(order, shipment),
       postDeliveryReturns: order.orderStatus === "delivered",
       shipment: shipment ? shipmentView(shipment, false, false) : null,
     },

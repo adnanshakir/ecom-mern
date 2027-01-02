@@ -136,9 +136,13 @@ test("prepaid checkout requires capture for booking and refunds an inspected ret
     page.getByText("Shipment returned to sender", { exact: true }).first()
   ).toBeVisible();
   await expect(page.getByText("· Refund completed", { exact: true })).toBeVisible();
-  await expect(page.getByText("Refund amount", { exact: true })).toBeVisible();
+  await expect(page.getByText("Refund amount", { exact: true }).locator("xpath=../dd")).toHaveText(
+    "₹1,000"
+  );
   await signInAdmin(page, shop.accounts.admin, adminPage(id));
-  await expect(page.getByText("Refund amount", { exact: true })).toBeVisible();
+  await expect(page.getByText("Refund amount", { exact: true }).locator("xpath=../dd")).toHaveText(
+    "₹1,000"
+  );
 });
 
 test("customers can check a delayed refund and only an admin can retry it", async ({
@@ -155,7 +159,7 @@ test("customers can check a delayed refund and only an admin can retry it", asyn
   await page.getByRole("button", { name: "Confirm cancel order" }).click();
   await expect(
     page.getByText(
-      "Your cancellation request has been received. Your refund is delayed. No further action is needed from you."
+      "Your refund is delayed. No further action is needed from you."
     )
   ).toBeVisible();
   await page.getByRole("button", { name: "Check refund status" }).click();

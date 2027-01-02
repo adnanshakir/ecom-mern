@@ -1,5 +1,5 @@
 export const refundDelayMessage =
-  "Your cancellation request has been received. Your refund is delayed. No further action is needed from you.";
+  "Your refund is delayed. No further action is needed from you.";
 
 export function refundLabel(status, errorCode, admin = false) {
   if (status === "processed") return "Refund completed";

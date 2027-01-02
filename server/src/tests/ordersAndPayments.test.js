@@ -1718,6 +1718,50 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     expect(global.fetch.mock.calls.filter(([url]) => url.endsWith("/refund"))).toHaveLength(1);
   });
 
+  it("keeps an unstarted refund eligible after a failed status lookup", async () => {
+    const order = await seedPaidOrder();
+    await Order.updateOne(
+      { _id: order.id },
+      { $set: {
+        orderStatus: "cancelled",
+        "payment.status": "refund_pending",
+        "payment.refundStatus": "not_initiated",
+      } }
+    );
+    global.fetch = jest.fn(async () => new Response(null, { status: 503 }));
+    expect((await adminAction(order, "refund/status")).status).toBe(503);
+    expect((await Order.findById(order.id)).payment.refundStatus).toBe("not_initiated");
+  });
+
+  it("matches only the current failed replacement after losing its response", async () => {
+    const order = await seedPaidOrder();
+    const submitted = new Date();
+    await Order.updateOne(
+      { _id: order.id },
+      {
+        $set: {
+          orderStatus: "cancelled",
+          "payment.status": "refund_pending",
+          "payment.refundStatus": "unknown",
+          "payment.refundSubmittedAt": submitted,
+          "payment.refundAttempt": 1,
+        },
+      }
+    );
+    const failed = {
+      ...refundFixture(order, "rfnd_new", "failed"),
+      created_at: Math.floor(submitted.getTime() / 1000),
+      notes: { orderId: order.id, refundAttempt: "1" },
+    };
+    const old = { ...failed, id: "rfnd_old", notes: { orderId: order.id } };
+    global.fetch = jest.fn(async () => Response.json({ items: [old, failed] }));
+    expect((await adminAction(order, "refund/status")).status).toBe(202);
+    expect((await Order.findById(order.id)).payment).toMatchObject({
+      refundStatus: "failed",
+      refundId: failed.id,
+    });
+  });
+
   it("preserves a known refund on lookup failure and discovers a manual refund after failed attempts", async () => {
     const order = await seedPaidOrder();
     const original = refundFixture(order, "rfnd_original", "pending");

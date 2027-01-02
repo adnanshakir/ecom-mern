@@ -8,6 +8,7 @@ import {
 
 test("shows the delay notice only after cancellation was recorded", () => {
   const order = { orderStatus: "placed", cancellationRefundStatus: "failed" };
+  assert.doesNotMatch(refundDelayMessage, /your cancellation request/i);
   assert.equal(customerRefundNotice(order), null);
   assert.equal(
     customerRefundNotice({ ...order, shippingCancellationRequested: true }),

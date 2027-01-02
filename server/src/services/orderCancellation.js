@@ -68,13 +68,23 @@ async function finalizeCancellation(orderId, userId) {
   return order;
 }
 
-export async function resumeOrderCancellation(orderId, { checkOnly = false } = {}) {
+export async function resumeOrderCancellation(orderId, { checkOnly = false, retryCarrier = false } = {}) {
   const order = await Order.findOne({ _id: orderId, shippingCancellationRequested: true });
   if (!order || order.shippingBookingActive || !["placed", "packed"].includes(order.orderStatus))
     return null;
   const mode = order.shippingCancellationMode || order.shippingMode;
   if (mode && mode !== config.shipping.mode) return null;
-  const shipment = await Shipment.findById(orderId);
+  let shipment = await Shipment.findById(orderId);
+  if (
+    retryCarrier &&
+    !checkOnly &&
+    shipment?.mode === config.shipping.mode &&
+    beforePickup(shipment.status) &&
+    !shipment.cancellationPending
+  ) {
+    await cancelShipment(orderId, "order");
+    shipment = await Shipment.findById(orderId);
+  }
   if (
     shipment &&
     (shipment.mode !== config.shipping.mode || !["failed", "cancelled"].includes(shipment.status))
@@ -108,10 +118,11 @@ export async function cancelOrder(orderId, userId, customer) {
   if (!current) throw new ApiError(404, "Order not found");
   if (current.payment.method !== "razorpay") throw new ApiError(409, "This is a historical order.");
   if (current.orderStatus === "cancelled") return current;
-  if (current.shippingCancellationRequested && customer) return current;
   if (!["placed", "packed"].includes(current.orderStatus))
     throw new ApiError(409, "Order is past cancellation");
   const existing = await Shipment.findById(orderId);
+  if (current.shippingCancellationRequested && customer && existing?.cancellationPending)
+    return current;
   if (existing && existing.mode !== config.shipping.mode)
     throw new ApiError(409, "Shipment belongs to another shipping environment");
   if (

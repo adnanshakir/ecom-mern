@@ -35,7 +35,10 @@ export function orderPaymentStatus(order) {
 }
 
 export function orderDisplayStatus(order) {
-  if (order.shippingCancellationRequested) return "Cancellation requested";
+  if (order.shippingCancellationRequested) {
+    const status = deliveryStatus(order);
+    return status === "Cancellation pending" ? "Cancellation requested" : status;
+  }
   if (
     order.orderStatus === "placed" &&
     order.payment.method !== "cod" &&

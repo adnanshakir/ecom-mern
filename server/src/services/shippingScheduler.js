@@ -71,7 +71,7 @@ export async function syncDueCancellations() {
         const operation = order.payment.refundStatus === "not_initiated" ? "initial" : "check";
         await updateCancellationRefund(order._id, operation);
       } else {
-        await resumeOrderCancellation(order._id);
+        await resumeOrderCancellation(order._id, { retryCarrier: true });
       }
     } catch {
       logger.warn("shipping.cancellation_completion_failed", { orderId: String(order._id) });
