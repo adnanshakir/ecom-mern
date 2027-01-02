@@ -266,7 +266,7 @@ test("delivery and checkout validate selected jeans and a simple pencil", async 
   expect((await quote(jeans.variants[1], 1)).status()).toBe(200);
   const customer = await shop.customer();
   const [small, large] = await Promise.all(
-    jeans.variants.map((variantId) => shop.quote(customer, "cod", { variantId, quantity: 1 }))
+    jeans.variants.map((variantId) => shop.quote(customer, "prepaid", { variantId, quantity: 1 }))
   );
   expect(small.delivery.parcel.weightKg).toBe(0.45);
   expect(large.delivery.parcel.weightKg).toBe(0.8);
@@ -326,8 +326,8 @@ test("draft preview scrolls independently and keeps the editor changes private",
       expect(rect.x + rect.width).toBeLessThan(width);
       expect(
         await page.evaluate(() =>
-          [document.body, document.documentElement].some(
-            (node) => getComputedStyle(node).overflowY === "hidden"
+          [document.body, document.documentElement].some((node) =>
+            ["hidden", "clip"].includes(getComputedStyle(node).overflowY)
           )
         )
       ).toBe(true);

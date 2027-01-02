@@ -13,7 +13,6 @@ const routes = readdirSync(new URL("../../client/src/app/admin/", import.meta.ur
 const widths = [390, 768, 1366, 1920];
 const emptyStates = new Map([
   ["/admin/delivery-exceptions", "No matching shipments."],
-  ["/admin/remittances", "No matching records."],
   ["/admin/returns", "No requests match these filters."],
 ]);
 

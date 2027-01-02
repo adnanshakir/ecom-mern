@@ -15,7 +15,6 @@ import {
 } from "./shipmentLifecycle.js";
 import { mockControls } from "../validations/shipping.js";
 import { resumeOrderCancellation } from "./orderCancellation.js";
-import { indiaDateTime } from "../utils/shippingDates.js";
 
 const settings = config.shipping;
 const conflict = (message) => new ApiError(409, message);
@@ -97,10 +96,7 @@ export function assertShippable(order, mode = settings.mode) {
     !["none", null, undefined].includes(order.payment.refundStatus)
   )
     throw conflict("Order is ineligible for shipping");
-  if (order.payment.method === "cod") {
-    if (!order.codConfirmedAt || order.payment.status !== "pending")
-      throw conflict("COD order is unconfirmed");
-  } else if (
+  if (
     order.payment.method !== "razorpay" ||
     order.payment.status !== "paid" ||
     !order.payment.razorpayPaymentId ||
@@ -123,11 +119,7 @@ export async function createShipment(orderId, fault) {
   let parcel = order.shippingPackage,
     option = order.shippingOption;
   if (!parcel || !option) {
-    const rates = await shippingRates(
-      order.items,
-      order.shippingAddress,
-      order.payment.method === "cod" ? "cod" : "prepaid"
-    );
+    const rates = await shippingRates(order.items, order.shippingAddress);
     parcel = rates.parcel;
     option = rates.options[0];
   }
@@ -145,7 +137,7 @@ export async function createShipment(orderId, fault) {
       assertShippable(current);
       shipment = await Shipment.findById(orderId).session(session);
       if (shipment?.status === "cancelled" && !settings.rebookEnabled)
-        throw conflict("Replacement bookings are disabled in this shipping environment");
+        throw conflict("Shipment rebooking is disabled in this shipping environment");
       if (
         shipment &&
         (shipment.mode !== settings.mode ||
@@ -476,13 +468,8 @@ export async function reconcileShipmentCancellation(id, awb, { rejectedAt = null
   if (!result.modifiedCount) throw conflict("Cancellation changed during reconciliation");
 }
 
-export async function mockControl(
-  id,
-  { status, fault, reason, ndrFault, cancelOutcome, collection }
-) {
+export async function mockControl(id, { status, fault, reason, ndrFault, cancelOutcome }) {
   if (!mockControls) throw new ApiError(404, "Mock controls unavailable");
-  if (collection && !(await Order.exists({ _id: id, "payment.method": "cod" })))
-    throw conflict("Collection simulation requires a COD order");
   await findShipment(id);
   const shipment = await synchronizeShipment(id, (current) => {
     const fields = {
@@ -490,16 +477,6 @@ export async function mockControl(
       ...(ndrFault !== undefined && { mockNdrFault: ndrFault }),
       ...(cancelOutcome !== undefined && { mockCancelOutcome: cancelOutcome }),
     };
-    if (collection) {
-      if (current.status !== "delivered")
-        throw conflict("Deliver the shipment before confirming collection");
-      fields.codCollection = {
-        status: collection,
-        at: new Date(),
-        source: "mock",
-        remittanceDate: indiaDateTime().slice(0, 10),
-      };
-    }
     if (!status) return fields;
     if (status === current.status && status === "cancelled") return fields;
     const index = shipmentStages.indexOf(current.status);

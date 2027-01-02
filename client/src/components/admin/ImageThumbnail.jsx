@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 
-export function ImageThumbnail({ src, name, className }) {
+export function ImageThumbnail({ src, name, className, imageClassName }) {
   const [failed, setFailed] = useState(null);
   return (
     <span
@@ -18,7 +18,7 @@ export function ImageThumbnail({ src, name, className }) {
           alt=""
           loading="lazy"
           onError={() => setFailed(src)}
-          className="size-full object-cover"
+          className={cn("size-full object-cover", imageClassName)}
         />
       ) : (
         name?.slice(0, 2).toUpperCase()

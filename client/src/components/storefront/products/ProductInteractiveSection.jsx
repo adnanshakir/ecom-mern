@@ -1,7 +1,6 @@
 "use client";
 
 import { DeliveryOptions } from "./DeliveryOptions";
-import { returnTypes } from "@/lib/returnLabels";
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
@@ -124,7 +123,9 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
   const [copiedSku, setCopiedSku] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const { selectedVariant } = variantSelectorProps;
-  const isCustomerAuthed = useSelector((state) => state.customerAuth.status === "authenticated");
+  const authStatus = useSelector((state) => state.customerAuth.status);
+  const isCustomerAuthed = authStatus === "authenticated";
+  const sessionPending = !isCustomerAuthed && authStatus !== "unauthenticated";
 
   const { addItem, isPending: isCartPending } = useCart();
   const {
@@ -157,7 +158,13 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
   };
 
   const handleAddToCart = async () => {
-    if (!inStock || !selectedVariant?._id || isCartPending(selectedVariant._id) || buyNowPending)
+    if (
+      sessionPending ||
+      !inStock ||
+      !selectedVariant?._id ||
+      isCartPending(selectedVariant._id) ||
+      buyNowPending
+    )
       return;
     const result = await addItem(selectedVariant._id, quantity);
     if (result?.payload?.message) {
@@ -168,7 +175,13 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
   };
 
   const handleBuyNow = async () => {
-    if (!inStock || !selectedVariant?._id || isCartPending(selectedVariant._id) || buyNowPending)
+    if (
+      sessionPending ||
+      !inStock ||
+      !selectedVariant?._id ||
+      isCartPending(selectedVariant._id) ||
+      buyNowPending
+    )
       return;
     setBuyNowPending(true);
     try {
@@ -190,7 +203,11 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
   };
 
   const handleToggleWishlist = () => {
-    toggleWishlist(product);
+    toggleWishlist({
+      ...product,
+      selectedVariantId: selectedVariant?._id,
+      images: selectedVariant?.images?.length ? selectedVariant.images : product.images,
+    });
     toast.success(isWishlisted ? "Removed from wishlist" : "Added to wishlist");
   };
 
@@ -239,20 +256,11 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
         }
       />
 
-      {product.paymentPolicy === "prepaid_only" && (
-        <p className="text-sm text-muted-foreground">Prepaid payment only</p>
-      )}
-      {product.paymentPolicy === "cod_only" && (
-        <p className="text-sm text-muted-foreground">Cash on delivery only</p>
-      )}
-      {product.returnPolicy?.types?.length > 0 && (
-        <div className="grid gap-1 text-sm text-muted-foreground">
-          <p className="font-medium text-foreground">Returns &amp; exchanges</p>
-          <p>
-            {product.returnPolicy.types.map((type) => returnTypes[type]).join(" · ")} within{" "}
-            {product.returnPolicy.windowDays} days of delivery.
-          </p>
-        </div>
+      {product.returnPolicy && (
+        <p className="text-sm text-muted-foreground">
+          Full-order returns within {product.returnPolicy.windowDays} days of delivery, subject to
+          inspection.
+        </p>
       )}
       <DeliveryOptions
         productId={product._id}
@@ -279,7 +287,9 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
           <Button
             variant="outline"
             className="flex-1 h-[38px] border-[#033936] text-[#033936] hover:bg-[#033936]/10 font-bold text-xs uppercase tracking-wider rounded-lg transition-all"
-            disabled={!inStock || isCartPending(selectedVariant?._id) || buyNowPending}
+            disabled={
+              sessionPending || !inStock || isCartPending(selectedVariant?._id) || buyNowPending
+            }
             onClick={handleAddToCart}
           >
             {isCartPending(selectedVariant?._id) && !buyNowPending ? (
@@ -327,7 +337,9 @@ export function ProductInteractiveSection({ product, variantSelectorProps, child
         {/* Row 2: Full-Width Buy Now Button matching height (38px) */}
         <Button
           className="w-full h-[38px] bg-red-500 hover:bg-red-600 text-white font-bold text-xs uppercase tracking-wider shadow-2xs transition-all flex items-center justify-center gap-2 rounded-lg"
-          disabled={!inStock || isCartPending(selectedVariant?._id) || buyNowPending}
+          disabled={
+            sessionPending || !inStock || isCartPending(selectedVariant?._id) || buyNowPending
+          }
           onClick={handleBuyNow}
         >
           {buyNowPending ? (

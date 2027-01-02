@@ -1,6 +1,7 @@
 import express from "express";
 import {
   createMovement,
+  createBulkMovements,
   getMovementsByVariant,
   reconcileStock,
   listInventory,
@@ -9,7 +10,10 @@ import {
 import { authenticate } from "../../middleware/authenticate.middleware.js";
 import { authorize } from "../../middleware/authorize.middleware.js";
 import { validate } from "../../middleware/validate.middleware.js";
-import { createMovementSchema } from "../../validations/admin/inventory.validation.js";
+import {
+  bulkMovementSchema,
+  createMovementSchema,
+} from "../../validations/admin/inventory.validation.js";
 
 const router = express.Router();
 
@@ -27,6 +31,13 @@ router.post(
   authorize("super_admin", "admin"),
   validate(createMovementSchema),
   createMovement
+);
+router.post(
+  "/movements/bulk",
+  authenticate,
+  authorize("super_admin", "admin"),
+  validate(bulkMovementSchema),
+  createBulkMovements
 );
 
 /**

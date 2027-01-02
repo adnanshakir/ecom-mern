@@ -84,6 +84,7 @@ const unbookedOrder = {
 function legacyFulfillmentTargets(order, shipment) {
   if (
     shipment ||
+    order.payment?.method === "cod" ||
     order.payment?.status !== "paid" ||
     order.shippingBookingActive ||
     order.shippingCancellationRequested ||
@@ -228,6 +229,7 @@ export const getAdminOrder = async (req, res, next) => {
       success: true,
       data: {
         ...withShipment(enriched, shipment),
+        postDeliveryReturnsEnabled: config.returns.enabled,
         cancellationEligible: canRequestOrderCancellation(order, shipment),
         legacyFulfillmentTargets: legacyFulfillmentTargets(order, existingShipment),
         shipment: shipment
@@ -277,7 +279,8 @@ export const updateAdminOrderStatus = async (req, res, next) => {
     const order = await Order.findOneAndUpdate(
       {
         _id: req.params.id,
-        ...placedOrderQuery,
+        "payment.method": { $ne: "cod" },
+        ...baseQuery(),
         orderStatus: { $in: ["placed", "packed"] },
         shippingBookingActive: { $ne: true },
         shippingCancellationRequested: { $ne: true },

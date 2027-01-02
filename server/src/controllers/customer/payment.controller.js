@@ -10,7 +10,6 @@ import {
 } from "../../services/orderCancellation.js";
 import crypto from "crypto";
 import mongoose from "mongoose";
-import { effectiveReturnPolicy } from "../../services/returnPolicies.js";
 import Cart from "../../models/customer/cart.model.js";
 import Order from "../../models/customer/order.model.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
@@ -30,7 +29,10 @@ import {
 } from "../../services/orderRefund.js";
 import { priceCart, priceCustomerCart } from "../../services/cartPricing.js";
 import { normalizeShippingAddress } from "../../utils/shippingAddress.js";
-import { assertPaymentMethod, paymentEligibility } from "../../services/catalogPolicies.js";
+import {
+  assertCheckoutAvailable,
+  prepaidAvailability,
+} from "../../services/checkoutAvailability.js";
 import { checkoutEligibility } from "../../services/shippingQuotes.js";
 
 const MAX_RECEIPT_ATTEMPTS = 5;
@@ -77,7 +79,7 @@ const waitForIdempotentOrder = async (customerId, idempotencyKey) => {
     );
     if (!existing) return null;
     if (
-      existing.codConfirmedAt ||
+      existing.payment?.method !== "razorpay" ||
       existing.payment?.razorpayOrderId ||
       FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)
     ) {
@@ -103,7 +105,6 @@ async function checkPendingExemption(order, profile) {
     config.paymentTest.enabled &&
     (await priceCustomerCart(profile, {
       address: normalizeShippingAddress(address),
-      method: "prepaid",
       includeEligibility: true,
     }));
   if (!quote || quote.pricing.quoteId !== order.quoteId || !quote.pricing.canCheckout) {
@@ -116,18 +117,11 @@ async function checkPendingExemption(order, profile) {
 }
 
 async function checkRetryEligibility(order, profile) {
-  const products = await Product.find({
-    _id: { $in: order.items.map(({ product }) => product).filter(Boolean) },
-  })
-    .select("name paymentPolicy")
-    .lean();
-  assertPaymentMethod(paymentEligibility(products), "prepaid");
-  if (order.shippingMode && order.shippingAddress?.postalCode) {
-    assertPaymentMethod(
-      paymentEligibility(products, await checkoutEligibility(order.shippingAddress)),
-      "prepaid"
-    );
-  }
+  const destination =
+    order.shippingMode && order.shippingAddress?.postalCode
+      ? await checkoutEligibility(order.shippingAddress)
+      : undefined;
+  assertCheckoutAvailable(prepaidAvailability(destination).reasons);
   await checkPendingExemption(order, profile);
 }
 
@@ -140,7 +134,6 @@ export const quoteCheckout = async (req, res, next) => {
         req.body,
         address && {
           address,
-          method: req.body.paymentMethod || "prepaid",
           includeEligibility: true,
         }
       );
@@ -204,16 +197,6 @@ async function fulfillInventory(current, session) {
   );
   if (purchasedItems.size) {
     const cart = await Cart.findOne({ customer: current.customer }).session(session);
-    if (
-      current.payment.method === "cod" &&
-      [...purchasedItems].some(([id, quantity]) => cart?.items.id(id)?.quantity !== quantity)
-    ) {
-      throw new ApiError(
-        409,
-        "Cart changed before COD confirmation. Review the updated cart.",
-        "QUOTE_CHANGED"
-      );
-    }
     if (cart) {
       for (const item of [...cart.items]) {
         const purchased = purchasedItems.get(String(item._id));
@@ -286,7 +269,8 @@ const markOrderPaid = async (order, paymentId, paidAt = new Date()) => {
 export const createPaymentOrder = async (req, res, next) => {
   try {
     const { addressId, variantId, quantity, quoteId } = req.body;
-    const cod = req.body.paymentMethod === "cod";
+    if (req.body.paymentMethod && req.body.paymentMethod !== "prepaid")
+      throw new ApiError(400, "Online prepaid payment is required");
     const rawKey = req.get("Idempotency-Key") ?? req.body?.idempotencyKey;
     let idempotencyKey;
     if (rawKey !== undefined && rawKey !== null) {
@@ -299,8 +283,8 @@ export const createPaymentOrder = async (req, res, next) => {
     if (idempotencyKey) {
       const existing = await waitForIdempotentOrder(req.customerProfile._id, idempotencyKey);
       if (existing) {
-        if ((existing.payment.method === "cod") !== cod)
-          throw new ApiError(409, "Checkout payment method changed");
+        if (existing.payment.method !== "razorpay")
+          throw new ApiError(409, "Start a new prepaid checkout.");
         if (
           existing.checkoutAddressId &&
           (String(existing.checkoutAddressId) !== addressId ||
@@ -310,11 +294,6 @@ export const createPaymentOrder = async (req, res, next) => {
             (quoteId && existing.quoteId !== quoteId))
         )
           throw new ApiError(409, "Checkout details changed. Start a new payment.");
-        if (cod)
-          return res.json({
-            success: true,
-            data: { orderId: existing._id, paymentMethod: "cod", total: existing.total },
-          });
         if (FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)) {
           throw new ApiError(409, "Payment has already been completed for this checkout");
         }
@@ -327,12 +306,8 @@ export const createPaymentOrder = async (req, res, next) => {
     }
 
     const address = checkoutAddress(req.customerProfile, addressId);
-    const quote = await getCheckoutQuote(
-      req.customerProfile,
-      { variantId, quantity },
-      { address, method: cod ? "cod" : "prepaid" }
-    );
-    assertPaymentMethod({ reasons: quote.eligibilityReasons }, cod ? "cod" : "prepaid");
+    const quote = await getCheckoutQuote(req.customerProfile, { variantId, quantity }, { address });
+    assertCheckoutAvailable(quote.eligibilityReasons);
     if (quoteId && quoteId !== quote.pricing.quoteId) {
       throw new ApiError(
         409,
@@ -356,7 +331,6 @@ export const createPaymentOrder = async (req, res, next) => {
       quantity: item.quantity,
       unitPrice: item.unitPrice,
       unitPricePaise: Math.round(item.unitPrice * 100),
-      returnPolicy: effectiveReturnPolicy(item.variant.product.returnPolicy),
     }));
     const { subtotal, shipping, total, totalPaise } = quote.pricing;
     if (!Number.isSafeInteger(totalPaise) || totalPaise < 100) {
@@ -379,35 +353,21 @@ export const createPaymentOrder = async (req, res, next) => {
           subtotal,
           shipping,
           shippingPaise: quote.pricing.shippingPaise,
-          codFeePaise: quote.pricing.codFeePaise,
           listSubtotalPaise: quote.pricing.listSubtotalPaise,
           productDiscountPaise: quote.pricing.discountPaise,
           totalPaise,
           total,
-          codConfirmedAt: cod ? new Date() : undefined,
           shippingMode: config.shipping.mode,
           shippingPackage: quote.delivery.parcel,
           shippingOption: quote.delivery.options[0],
           payment: {
-            method: cod ? "cod" : "razorpay",
-            gatewayMode: cod ? undefined : config.razorpay.mode,
+            method: "razorpay",
+            gatewayMode: config.razorpay.mode,
             status: "pending",
             currency: "INR",
           },
           stockDeducted: false,
         };
-        if (cod) {
-          order = await mongoose.connection.transaction(async (session) => {
-            const [current] = await Order.create([orderData], { session });
-            await fulfillInventory(current, session);
-            await current.save({ session });
-            return current;
-          });
-          return res.status(201).json({
-            success: true,
-            data: { orderId: order._id, paymentMethod: "cod", total: order.total },
-          });
-        }
         order = await Order.create(orderData);
         break;
       } catch (err) {
@@ -428,18 +388,13 @@ export const createPaymentOrder = async (req, res, next) => {
             const existing = await waitForIdempotentOrder(req.customerProfile._id, idempotencyKey);
             if (existing) {
               if (
-                (existing.payment.method === "cod") !== cod ||
+                existing.payment.method !== "razorpay" ||
                 existing.quoteId !== quote.pricing.quoteId ||
                 String(existing.checkoutAddressId) !== addressId ||
                 String(existing.directVariantId || "") !== (variantId || "")
               ) {
                 throw new ApiError(409, "Checkout details changed. Start a new payment.");
               }
-              if (cod)
-                return res.json({
-                  success: true,
-                  data: { orderId: existing._id, paymentMethod: "cod", total: existing.total },
-                });
               if (FINALIZED_PAYMENT_STATUSES.includes(existing.payment?.status)) {
                 throw new ApiError(409, "Payment has already been completed for this checkout");
               }
@@ -739,7 +694,7 @@ export async function customerOrderDetail(req, res) {
     data: {
       ...withShipment(enriched, shipment),
       cancellationEligible: canRequestOrderCancellation(order, shipment),
-      postDeliveryReturns: config.returns.enabled && order.orderStatus === "delivered",
+      postDeliveryReturns: order.orderStatus === "delivered",
       shipment: shipment ? shipmentView(shipment, false, false) : null,
     },
   });
@@ -777,7 +732,7 @@ export const getCustomerOrders = async (req, res, next) => {
     const data = enriched.map((order) => ({
       ...withShipment(order, byId.get(String(order._id))),
       shippingStatus: byId.get(String(order._id))?.status || "pending",
-      postDeliveryReturns: config.returns.enabled && order.orderStatus === "delivered",
+      postDeliveryReturns: order.orderStatus === "delivered",
       items: order.items.map((item) => ({
         ...item,
         lineTotal: Math.round(item.unitPrice * item.quantity * 100) / 100,

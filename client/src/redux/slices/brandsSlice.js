@@ -1,12 +1,7 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import { getBrands, createBrand, updateBrand, deleteBrand } from "@/services/admin/brands";
 
-const initialState = {
-  items: [],
-  loading: false,
-  error: null,
-  fetched: false, // true once loaded — lets consumers skip refetching on remount
-};
+import { entityCacheState, trackEntityCache } from "@/redux/catalogEntityCache";
 
 export const fetchBrands = createAsyncThunk(
   "brands/fetch",
@@ -18,7 +13,12 @@ export const fetchBrands = createAsyncThunk(
       return rejectWithValue(err.response?.data?.message || "Failed to load brands");
     }
   },
-  { condition: (counts, { getState }) => counts || !getState().brands.loading }
+  {
+    condition: (counts, { getState }) => {
+      const state = getState().brands;
+      return !state.loading || (counts && !state.requestingCounts);
+    },
+  }
 );
 
 export const addBrand = createAsyncThunk("brands/add", async (payload, { rejectWithValue }) => {
@@ -53,34 +53,15 @@ export const removeBrand = createAsyncThunk("brands/remove", async (id, { reject
 
 const brandsSlice = createSlice({
   name: "brands",
-  initialState,
+  initialState: entityCacheState,
   reducers: {},
-  extraReducers: (builder) => {
-    builder
-      .addCase(fetchBrands.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-      })
-      .addCase(fetchBrands.fulfilled, (state, action) => {
-        state.loading = false;
-        state.items = action.payload;
-        state.fetched = true;
-      })
-      .addCase(fetchBrands.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-      })
-      .addCase(addBrand.fulfilled, (state, action) => {
-        state.items.push(action.payload);
-      })
-      .addCase(editBrand.fulfilled, (state, action) => {
-        const index = state.items.findIndex((b) => b._id === action.payload._id);
-        if (index !== -1) state.items[index] = { ...state.items[index], ...action.payload };
-      })
-      .addCase(removeBrand.fulfilled, (state, action) => {
-        state.items = state.items.filter((b) => b._id !== action.payload);
-      });
-  },
+  extraReducers: (builder) =>
+    trackEntityCache(builder, {
+      fetch: fetchBrands,
+      add: addBrand,
+      edit: editBrand,
+      remove: removeBrand,
+    }),
 });
 
 export default brandsSlice.reducer;

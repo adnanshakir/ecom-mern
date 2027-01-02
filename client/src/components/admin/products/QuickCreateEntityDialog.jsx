@@ -28,9 +28,6 @@ import {
 
 const quickNameSchema = z.object({ name: z.string().min(1, "Name is required") });
 
-// Generic "+" trigger + small dialog for creating a Category or Brand
-// inline, without leaving the product form. createFn must return the
-// created entity as { data: { data: {...} } } (matches your axios services).
 export function QuickCreateEntityDialog({ label, createFn, onCreated }) {
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -45,12 +42,14 @@ export function QuickCreateEntityDialog({ label, createFn, onCreated }) {
     setSubmitting(true);
     setError(null);
     try {
-      const { data } = await createFn({ name: values.name, isActive: true });
-      onCreated(data.data);
+      const entity = await createFn({ name: values.name, isActive: true });
+      onCreated(entity);
       setOpen(false);
       form.reset();
     } catch (err) {
-      setError(err.response?.data?.message || `Failed to create ${label.toLowerCase()}`);
+      setError(
+        typeof err === "string" ? err : err.message || `Failed to create ${label.toLowerCase()}`
+      );
     } finally {
       setSubmitting(false);
     }
@@ -66,6 +65,7 @@ export function QuickCreateEntityDialog({ label, createFn, onCreated }) {
             size="icon"
             className="size-6"
             title={`New ${label.toLowerCase()}`}
+            aria-label={`New ${label.toLowerCase()}`}
           >
             <Plus className="size-3.5" />
           </Button>

@@ -1,6 +1,33 @@
 import { z } from "zod";
 import { objectId } from "../shared.js";
 
+export const bulkMovementSchema = z
+  .strictObject({
+    requestId: z.uuid(),
+    productId: objectId,
+    reason: z.string().trim().min(1).max(300),
+    adjustments: z
+      .array(
+        z
+          .strictObject({
+            variantId: objectId,
+            expectedStock: z.number().int().nonnegative(),
+            targetStock: z.number().int().nonnegative(),
+          })
+          .refine(
+            (row) => row.expectedStock !== row.targetStock,
+            "Stock adjustment must change the quantity"
+          )
+      )
+      .min(1)
+      .max(100),
+  })
+  .refine(
+    ({ adjustments }) =>
+      new Set(adjustments.map((row) => row.variantId.toLowerCase())).size === adjustments.length,
+    "Each variant can appear only once"
+  );
+
 export const createMovementSchema = z
   .object({
     variantId: objectId,

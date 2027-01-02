@@ -8,7 +8,6 @@ import { useDispatch, useSelector } from "react-redux";
 import { ArrowLeft, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
-import { selectPaymentMethod } from "@/redux/slices/cartSlice";
 import { refreshCustomerCart } from "@/redux/slices/cartSlice";
 import {
   createPaymentOrderRequest,
@@ -41,8 +40,6 @@ function Checkout() {
   const cartQuoteId = useSelector((state) => state.cart.pricing?.quoteId);
   const [directCheckoutItem, setDirectCheckoutItem] = useState(undefined);
   const [quoteResult, setQuoteResult] = useState(null);
-  const paymentMethod = useSelector((s) => s.cart.paymentMethod);
-  const setPaymentMethod = (value) => dispatch(selectPaymentMethod(value));
   const [quoteAttempt, setQuoteAttempt] = useState(0);
   const [isPaying, setIsPaying] = useState(false);
   const selectedAddress = useSelector(selectedSavedAddress);
@@ -126,20 +123,11 @@ function Checkout() {
     ? `${directCheckoutItem.variantId}:${directCheckoutItem.quantity}`
     : cartQuoteId || "cart";
   const addressVersion = addressFingerprint(selectedAddress);
-  const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${addressVersion}:${paymentMethod}:${quoteAttempt}`;
+  const quoteKey = `${customerId}:${selectionKey}:${selectedAddressId}:${addressVersion}:${quoteAttempt}`;
   const quote = quoteResult?.key === quoteKey ? quoteResult.data : null;
   const quoteError =
     quoteResult?.key === quoteKey ? (quoteResult.error ?? quote?.deliveryError) : null;
-  const eligibility = quote?.eligibility;
-  const canPlaceOrder = Boolean(
-    quote?.delivery?.options?.length &&
-    quote.pricing.canCheckout &&
-    eligibility?.[paymentMethod] !== false
-  );
-  // Older servers can return a priced delivery without explicit method eligibility.
-  const canTryMethod = (method) =>
-    eligibility?.[method] ??
-    Boolean(selectedAddressId && (quote?.delivery || quoteError?.status === 422));
+  const canPlaceOrder = Boolean(quote?.delivery?.options?.length && quote.pricing.canCheckout);
 
   useEffect(() => {
     if (
@@ -150,7 +138,7 @@ function Checkout() {
       return;
     const controller = new AbortController();
     quoteCheckoutRequest(
-      { ...directCheckoutItem, addressId: selectedAddressId || undefined, paymentMethod },
+      { ...directCheckoutItem, addressId: selectedAddressId || undefined },
       controller.signal
     )
       .then(({ data }) => {
@@ -173,7 +161,7 @@ function Checkout() {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [authStatus, directCheckoutItem, quoteKey, selectedAddressId, customerId, paymentMethod]);
+  }, [authStatus, directCheckoutItem, quoteKey, selectedAddressId, customerId]);
 
   const checkoutItems = quote?.items ?? [];
   const checkoutCount = checkoutItems.reduce((sum, item) => sum + item.quantity, 0);
@@ -184,7 +172,7 @@ function Checkout() {
       customerId,
       selectionKey,
       selectedAddressId,
-      paymentMethod,
+      "prepaid",
       quote?.pricing.quoteId,
     ]);
   const clearCheckoutAttempt = () => {
@@ -330,9 +318,8 @@ function Checkout() {
     paymentInProgress.current = true;
     setIsPaying(true);
     try {
-      const Razorpay = paymentMethod === "prepaid" ? await loadRazorpay() : null;
-      if (paymentMethod === "prepaid" && typeof Razorpay !== "function")
-        throw new Error("Payment gateway is unavailable");
+      const Razorpay = await loadRazorpay();
+      if (typeof Razorpay !== "function") throw new Error("Payment gateway is unavailable");
       idempotencyKeyRef.current = sessionStorage.getItem(checkoutKey) || "";
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current =
@@ -341,13 +328,12 @@ function Checkout() {
             : `chk_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
       }
       sessionStorage.setItem(checkoutKey, idempotencyKeyRef.current);
-      const previousOrderId =
-        paymentMethod === "prepaid" && sessionStorage.getItem(checkoutKey + ":order");
+      const previousOrderId = sessionStorage.getItem(checkoutKey + ":order");
       const { data: orderResponse } = previousOrderId
         ? await retryPaymentRequest(previousOrderId)
         : await createPaymentOrderRequest(
             selectedAddressId,
-            { ...directCheckoutItem, paymentMethod },
+            { ...directCheckoutItem },
             idempotencyKeyRef.current,
             quote.pricing.quoteId
           );
@@ -358,15 +344,7 @@ function Checkout() {
         router.replace("/account/orders/" + previousOrderId);
         return;
       }
-      if (paymentMethod === "prepaid")
-        sessionStorage.setItem(checkoutKey + ":order", order.orderId);
-      if (paymentMethod === "cod") {
-        sessionStorage.removeItem(checkoutKey);
-        sessionStorage.removeItem("fibio:buy-now");
-        if (!directCheckoutItem) dispatch(refreshCustomerCart());
-        router.replace("/account/orders/" + order.orderId);
-        return;
-      }
+      sessionStorage.setItem(checkoutKey + ":order", order.orderId);
       const razorpay = new Razorpay({
         key: order.keyId,
         amount: order.amount,
@@ -545,66 +523,17 @@ function Checkout() {
 
         <div className="h-fit rounded-lg border bg-card p-6">
           <h2 className="text-xl font-semibold">Order summary</h2>
-          <fieldset className="mt-5 space-y-2">
-            <legend className="font-semibold">Payment method</legend>
-            {["prepaid", "cod"].map((value) => {
-              const disabled = !canTryMethod(value) || isPaying;
-              return (
-                <label
-                  key={value}
-                  className={"flex items-center gap-2 text-sm " + (disabled ? "opacity-55" : "")}
-                >
-                  <input
-                    type="radio"
-                    name="paymentMethod"
-                    checked={paymentMethod === value}
-                    disabled={disabled}
-                    onChange={() => setPaymentMethod(value)}
-                  />
-                  {value === "cod" ? "Cash on Delivery" : "Pay online with Razorpay"}
-                </label>
-              );
-            })}
+          <div className="mt-5 space-y-2">
             {selectedAddressId && !quote && !quoteError && (
               <p role="status" className="text-sm text-muted-foreground">
                 Checking delivery…
               </p>
             )}
-            {Object.entries(quote?.eligibilityReasons ?? {})
-              .filter(([, reason]) => reason.code !== "DELIVERY_UNAVAILABLE")
-              .map(([method, reason]) => (
-                <p key={method} role="status" className="text-sm text-muted-foreground">
-                  {reason.message}
-                </p>
-              ))}
-            {selectedAddressId &&
-              eligibility &&
-              !eligibility.prepaid &&
-              !eligibility.cod &&
-              (!Object.keys(quote?.eligibilityReasons ?? {}).length ||
-                Object.values(quote.eligibilityReasons).some(
-                  (reason) => reason.code === "DELIVERY_UNAVAILABLE"
-                )) && (
-                <p role="status" className="text-sm">
-                  Delivery is unavailable for this pincode. Please select another address.
-                </p>
-              )}
-            {eligibility?.prepaid &&
-              !eligibility.cod &&
-              !quote?.eligibilityReasons?.cod?.products && (
-                <p className="text-sm text-muted-foreground">
-                  Cash on Delivery is unavailable for this pincode.
-                </p>
-              )}
-            {eligibility &&
-              !eligibility.prepaid &&
-              eligibility.cod &&
-              (!quote?.eligibilityReasons?.prepaid ||
-                quote.eligibilityReasons.prepaid.code === "DELIVERY_UNAVAILABLE") && (
-                <p className="text-sm text-muted-foreground">
-                  Online payment is unavailable for this pincode.
-                </p>
-              )}
+            {quote?.eligibilityReasons?.prepaid && (
+              <p role="status" className="text-sm">
+                {quote.eligibilityReasons.prepaid.message}
+              </p>
+            )}
             {quote?.delivery && (
               <p className="text-sm">
                 Delivery available
@@ -630,12 +559,11 @@ function Checkout() {
                 )}
               </div>
             )}
-          </fieldset>
+          </div>
           {quote && (!selectedAddressId || quote.delivery) && (
             <div className="mt-6 border-t pt-4">
               <PricingBreakdown
                 pricing={quote.pricing}
-                method={paymentMethod}
                 shippingAvailable={Boolean(quote.delivery)}
                 checkout
               />
@@ -683,21 +611,17 @@ function Checkout() {
             {isPaying ? (
               <>
                 <Loader2 className="mr-2 size-4 animate-spin" />
-                {paymentMethod === "cod" ? "Placing order…" : "Opening payment…"}
+                Opening payment…
               </>
             ) : paymentReconciliation ? (
               "Reconciling previous checkout…"
-            ) : paymentMethod === "cod" ? (
-              "Place order"
             ) : (
-              "Pay securely"
+              "Pay online with Razorpay"
             )}
           </Button>
           <p className="mt-4 flex items-center justify-center gap-2 text-xs text-muted-foreground">
             <ShieldCheck className="size-4" />
-            {paymentMethod === "cod"
-              ? "Pay when your order arrives"
-              : "Payments secured by Razorpay"}
+            Payments secured by Razorpay
           </p>
         </div>
       </div>

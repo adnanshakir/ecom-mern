@@ -222,10 +222,6 @@ export function DeliveryOperations({ order, reload }) {
     order.payment.method === "razorpay" &&
     order.payment.paidAt &&
     ["paid", "refund_pending"].includes(order.payment.status);
-  const canConfirmCollection =
-    shipment.status === "delivered" &&
-    order.payment.method === "cod" &&
-    !["collected", "disputed"].includes(shipment.codCollection?.status);
 
   async function run(path, body) {
     if (busy) return;
@@ -353,14 +349,6 @@ export function DeliveryOperations({ order, reload }) {
             disabled={busy}
             description="Review the warehouse receipt before authorizing a full refund to the original payment. The gateway verifies the refundable balance."
             onConfirm={() => run("/rto/refund", { confirmed: true })}
-          />
-        )}
-        {canConfirmCollection && (
-          <ConfirmOrderAction
-            title="Confirm COD collection"
-            disabled={busy}
-            description="Confirm that carrier evidence shows the full COD amount was collected from the customer."
-            onConfirm={() => run("/cod/confirm-collection", { confirmed: true })}
           />
         )}
       </div>

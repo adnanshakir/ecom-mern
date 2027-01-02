@@ -2,8 +2,7 @@ import {
   nestedCreateVariantSchema,
   updateProductSchema,
 } from "../validations/admin/product.validation.js";
-import { combinationKey, normalizeSku } from "../services/catalogProducts.js";
-import { shippingReadiness } from "../services/catalogShipping.js";
+import { combinationKey, normalizeSku, publicationReadiness } from "../services/catalogProducts.js";
 import Category from "../models/admin/category.model.js";
 import Brand from "../models/admin/brand.model.js";
 import Product from "../models/admin/product.model.js";
@@ -380,29 +379,6 @@ export const mapGroupToProduct = async (group) => {
     : [];
 
   const shared = (label) => getRowValue(parentRow, [label]);
-  const returnMode = shared("Return policy");
-  const returnTypes = shared("Return types");
-  const returnDays = shared("Return window (days)");
-  const returnReasons = shared("Return reasons");
-  const returnPolicy =
-    !returnMode && !returnTypes && !returnDays && !returnReasons
-      ? undefined
-      : {
-          mode: returnMode,
-          ...(returnMode === "custom" || returnTypes || returnDays || returnReasons
-            ? {
-                types: returnTypes
-                  .split("|")
-                  .map((value) => value.trim())
-                  .filter(Boolean),
-                windowDays: Number(returnDays),
-                reasons: returnReasons
-                  .split("|")
-                  .map((value) => value.trim())
-                  .filter(Boolean),
-              }
-            : {}),
-        };
   const weight = shared("Shared packed weight");
   const size = [
     ["length", "Shared length (cm)"],
@@ -413,9 +389,7 @@ export const mapGroupToProduct = async (group) => {
     featured: shared("Featured").toLowerCase() === "true",
     keyFeatures: shared("Key features"),
     productDimensions: shared("Product dimensions"),
-    paymentPolicy: shared("Payment policy") || undefined,
     shippingPolicy: shared("Shipping policy") || undefined,
-    returnPolicy,
     shippingDefaults: {
       weight: weight
         ? { value: Number(weight), unit: shared("Shared weight unit") || "g" }
@@ -427,8 +401,19 @@ export const mapGroupToProduct = async (group) => {
         : undefined,
     },
   };
-  for (const variant of variants)
-    variant.warnings = shippingReadiness(variant, catalogFields).reasons;
+  const galleryText = shared("Attribute galleries");
+  if (galleryText) {
+    try {
+      const parsed = JSON.parse(galleryText);
+      const validated = updateProductSchema.shape.attributeGalleries.safeParse(parsed);
+      if (!validated.success) throw new Error("Invalid galleries");
+      catalogFields.attributeGalleries = validated.data;
+    } catch {
+      errors.push(
+        "Attribute galleries must contain option names, values and between one and four image URLs per option."
+      );
+    }
+  }
   const productData = {
     ...catalogFields,
     name: title,
@@ -454,12 +439,34 @@ export const mapGroupToProduct = async (group) => {
       ...productValidation.error.issues.map(({ path, message }) => path.join(".") + ": " + message)
     );
   const allVariantsValid = variants.every((v) => v.valid);
+  const publication = publicationReadiness(
+    { ...productData, category: category.path, brand: vendorStr },
+    variants.map((variant) => ({
+      ...variant,
+      images: (variant.imageUrls ?? (variant.image ? [variant.image] : [])).map((url) => ({ url })),
+    }))
+  );
+  const checklist = publication.variants.values();
+  for (const variant of variants) {
+    const entry = variant.isActive === false ? null : checklist.next().value;
+    variant.warnings = entry
+      ? [
+          ...entry.issues.filter(({ field }) =>
+            ["weight", "dimensionsCm", "images"].includes(field)
+          ),
+          ...entry.warnings,
+        ].map(({ message }) => message)
+      : [];
+  }
 
   return {
     handle,
     product: productData,
     variants,
     errors,
+    warnings: publication.issues
+      .filter(({ field }) => field !== "category" && field !== "brand")
+      .map(({ message }) => message),
     valid: errors.length === 0 && allVariantsValid,
   };
 };

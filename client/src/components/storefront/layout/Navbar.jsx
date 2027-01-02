@@ -23,6 +23,7 @@ import { useSearchSuggestions } from "@/hooks/storefront/useSearchSuggestions";
 import { formatPrice } from "@/lib/formatCurrency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { BrandLogo } from "@/components/layout/BrandLogo";
 
 export function Navbar() {
   const handleLogout = useCustomerLogout();
@@ -36,11 +37,19 @@ export function Navbar() {
     <header className="border-b bg-background">
       <div className="mx-auto max-w-400 px-4 py-3 sm:px-6 lg:px-8">
         {/* Desktop Single-Row & Mobile Top Row */}
-        <div className="flex items-center justify-between gap-4 md:gap-6">
-          {/* Logo */}
-          <Link href="/" className="shrink-0">
-            <span className="text-xl font-bold tracking-tight">Fibio</span>
-            <span className="ml-1.5 text-xs text-muted-foreground">Wholesale</span>
+        <div className="flex items-center justify-between gap-1 md:gap-6">
+          <Link
+            href="/"
+            aria-label="Fibio Wholesale home"
+            className="flex shrink-0 items-center gap-2"
+          >
+            <BrandLogo />
+            <span className="leading-none">
+              <span className="text-xl font-bold tracking-tight">Fibio</span>
+              <span className="ml-1.5 text-xs text-muted-foreground max-[409px]:sr-only">
+                Wholesale
+              </span>
+            </span>
           </Link>
 
           {/* Desktop Search Bar (Hidden on Mobile) */}

@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminRowsSkeleton } from "@/components/admin/AdminSkeleton";
 import { useState } from "react";
 import Link from "next/link";
 import { ImageThumbnail } from "@/components/admin/ImageThumbnail";
@@ -275,16 +276,11 @@ export default function CategoriesPage() {
           Collapse all
         </Button>
       </div>
-      {loading && (
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          Loading categories...
-        </div>
-      )}
+      {loading && !categories.length && <AdminRowsSkeleton label="Loading categories" />}
 
       {!loading && error && <p className="text-sm text-destructive">{error}</p>}
 
-      {!loading && !error && (
+      {(!loading || categories.length > 0) && !error && (
         <div className="w-full overflow-x-auto rounded-lg border bg-card">
           <Table>
             <TableHeader>

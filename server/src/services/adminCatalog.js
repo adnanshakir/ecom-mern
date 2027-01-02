@@ -69,13 +69,11 @@ export async function queryCatalog(query, selectionOnly = false) {
   }
   if (query.status) match.status = String(query.status);
   if (query.featured) match.featured = query.featured === "true";
-  for (const [key, fallback] of [
-    ["paymentPolicy", "all"],
-    ["shippingPolicy", "standard"],
-  ]) {
-    if (query[key])
-      match[key] = query[key] === fallback ? { $in: [null, fallback] } : String(query[key]);
-  }
+  if (query.shippingPolicy)
+    match.shippingPolicy =
+      query.shippingPolicy === "standard"
+        ? { $in: [null, "standard"] }
+        : String(query.shippingPolicy);
 
   if (query.search) {
     const regex = new RegExp(escapeRegex(String(query.search).slice(0, 200)), "i");

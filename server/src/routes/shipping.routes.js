@@ -26,21 +26,6 @@ router.post("/create", ...admin, validate(schema.booking), shipping.book);
 router.get("/warehouses", ...admin, shipping.warehouses);
 router.get("/ndr", ...admin, validateQuery(operations.ndrFilters), operation.failures);
 router.get("/operations/alerts", ...admin, operation.alerts);
-router.get(
-  "/remittances",
-  ...admin,
-  validateQuery(operations.remittanceFilters),
-  operation.summaries
-);
-router.get(
-  "/remittances/details",
-  ...admin,
-  validateQuery(operations.remittanceFilters),
-  operation.details
-);
-router.get("/remittances/pending", ...admin, validateQuery(operations.pageOnly), operation.pending);
-router.post("/remittances/sync", ...admin, validate(operations.dateBody), operation.sync);
-router.post("/remittances/review", ...admin, validate(operations.review), operation.review);
 router.get("/:orderId/ndr", ...admin, operation.history);
 router.post(
   "/:orderId/ndr/reattempt",
@@ -62,12 +47,6 @@ router.post(
 );
 router.post("/:orderId/rto/receive", ...admin, validate(operations.receipt), operation.receive);
 router.post("/:orderId/rto/refund", ...admin, validate(operations.confirm), operation.refund);
-router.post(
-  "/:orderId/cod/confirm-collection",
-  ...admin,
-  validate(operations.confirm),
-  operation.collection
-);
 router.get("/:orderId/track", shipmentReader, shipping.track);
 router.get("/:orderId/invoice", shipmentReader, shipping.document("invoice"));
 router.get("/:orderId/label", ...admin, shipping.document("label"));
@@ -78,11 +57,5 @@ router.post("/:orderId/sync", ...admin, shipping.track);
 router.post("/:orderId/cancel", ...admin, shipping.cancel);
 if (schema.mockControls) {
   router.patch("/mock/:orderId/status", ...admin, validate(schema.control), shipping.control);
-  router.patch(
-    "/mock/remittances",
-    ...admin,
-    validate(operations.mockRemittance),
-    operation.mockScenario
-  );
 }
 export default router;

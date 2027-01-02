@@ -1,5 +1,10 @@
 import { cn } from "@/lib/utils";
 
 export function Skeleton({ className, ...props }) {
-  return <div className={cn("animate-pulse rounded-md bg-muted/80", className)} {...props} />;
+  return (
+    <div
+      className={cn("animate-pulse rounded-md bg-muted/80 motion-reduce:animate-none", className)}
+      {...props}
+    />
+  );
 }

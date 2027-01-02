@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminRowsSkeleton } from "@/components/admin/AdminSkeleton";
 import { useSelector } from "react-redux";
 import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 
@@ -146,16 +147,11 @@ function UsersTable() {
         </Select>
       </div>
 
-      {loading && (
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          Loading users...
-        </div>
-      )}
+      {loading && !users.length && <AdminRowsSkeleton label="Loading users" />}
 
       {!loading && error && <p className="text-sm text-destructive">{error}</p>}
 
-      {!loading && !error && (
+      {(!loading || users.length > 0) && !error && (
         <>
           <div className="w-full overflow-x-auto rounded-lg border bg-card">
             <Table>

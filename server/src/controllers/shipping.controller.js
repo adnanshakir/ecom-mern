@@ -6,14 +6,11 @@ import Order from "../models/customer/order.model.js";
 import ApiError from "../utils/apiError.js";
 import Product from "../models/admin/product.model.js";
 import ProductVariant from "../models/admin/productVariant.model.js";
-import { paymentEligibility } from "../services/catalogPolicies.js";
 const send = (res, data) => res.json({ success: true, mode: config.shipping.mode, data });
 export const serviceability = async (req, res) => {
   const { pincode, productId, variantId, quantity } = req.body;
   if (!productId) return send(res, await provider.checkServiceability(pincode));
-  const product = await Product.findOne({ _id: productId, status: "active" })
-    .select("name paymentPolicy")
-    .lean();
+  const product = await Product.findOne({ _id: productId, status: "active" }).select("_id").lean();
   if (!product) throw new ApiError(404, "Product not found");
   if (variantId) {
     const variant = await ProductVariant.findOne({
@@ -31,21 +28,16 @@ export const serviceability = async (req, res) => {
       throw new ApiError(422, "The selected quantity is unavailable");
     }
   }
-  const destination = await provider.checkServiceability(pincode);
-  const { eligibility, reasons } = paymentEligibility([product], destination);
-  return send(res, { ...destination, ...eligibility, eligibilityReasons: reasons });
+  return send(res, await provider.checkServiceability(pincode));
 };
 export const rates = async (req, res) => {
-  const { orderId, addressId, paymentMethod } = req.body;
+  const { orderId, addressId } = req.body;
   const profile = req.customerProfile;
   if (orderId) {
     const order = await Order.findOne({ _id: orderId, customer: profile._id }).select(
       "+paymentTestShippingApplied"
     );
     if (!order) throw new ApiError(404, "Order not found");
-    const method = order.payment.method === "cod" ? "cod" : "prepaid";
-    if (paymentMethod && paymentMethod !== method)
-      throw new ApiError(422, "Payment method differs from the order");
     if (
       order.shippingMode === config.shipping.mode &&
       order.shippingPackage &&
@@ -57,14 +49,13 @@ export const rates = async (req, res) => {
         options: [order.shippingOption],
       });
     }
-    return send(
-      res,
-      await shippingRates(order.items, order.shippingAddress, paymentMethod || method)
-    );
+    if (order.payment.method !== "razorpay")
+      throw new ApiError(422, "This historical order has no saved shipping quote");
+    return send(res, await shippingRates(order.items, order.shippingAddress));
   }
   const address = profile.addresses.id(addressId);
   if (!address) throw new ApiError(404, "Address not found");
-  return send(res, await customerCartRates(profile, address, paymentMethod || "prepaid"));
+  return send(res, await customerCartRates(profile, address));
 };
 export const book = async (req, res) =>
   send(res.status(201), await shipping.createShipment(req.body.orderId, req.body.fault));

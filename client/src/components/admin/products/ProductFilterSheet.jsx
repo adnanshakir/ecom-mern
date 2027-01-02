@@ -36,14 +36,6 @@ export const catalogOptions = (categories, brands) => ({
       ["ready", "Ready"],
     ],
   ],
-  paymentPolicy: [
-    "Payment policy",
-    [
-      ["all", "All payment methods"],
-      ["cod_only", "COD only"],
-      ["prepaid_only", "Prepaid only"],
-    ],
-  ],
   shippingPolicy: [
     "Shipping policy",
     [

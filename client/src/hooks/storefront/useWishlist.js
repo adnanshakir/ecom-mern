@@ -33,7 +33,12 @@ export function useWishlist(productId) {
       if (isWishlisted) {
         dispatch(removeFromWishlist(productId.toString()));
       } else {
-        dispatch(addToWishlist(productId.toString()));
+        dispatch(
+          addToWishlist({
+            productId: productId.toString(),
+            variantId: productSnapshot?.selectedVariantId,
+          })
+        );
       }
     } else {
       // Guest mode

@@ -177,8 +177,6 @@ export async function synchronizeShipment(id, getUpdate) {
       shipment.cancellationPending = false;
       shipment.cancellationConflict = "Carrier reported pickup or progression during cancellation";
     }
-    if (returns.includes(next) && shipment.codCollection?.status === "collected")
-      shipment.codCollection = { ...shipment.codCollection, status: "disputed" };
     await shipment.save({ session });
 
     let notice;

@@ -24,7 +24,6 @@ const startServer = async () => {
     shippingSyncEnabled: !config.isTest && config.shipping.syncEnabled,
     cancellationReconciliationEnabled:
       !config.isTest && config.shipping.cancellationReconciliationEnabled,
-    remittanceSyncEnabled: !config.isTest && config.shipping.remittanceSyncEnabled,
     reviewCleanupEnabled: !config.isTest,
   });
 

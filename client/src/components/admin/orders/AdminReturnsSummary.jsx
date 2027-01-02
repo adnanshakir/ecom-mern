@@ -15,7 +15,7 @@ export function AdminReturnsSummary({ orderId, actor }) {
   const { data } = useOrderResource(actor && `admin-returns:${actor}:${orderId}`, load);
   if (!data) return null;
   return (
-    <OrderSection title="Returns & exchanges">
+    <OrderSection title="Returns">
       <Link href={`/admin/returns?orderId=${orderId}`} className="text-primary hover:underline">
         Manage returns · {data.total} {data.total === 1 ? "request" : "requests"}
       </Link>

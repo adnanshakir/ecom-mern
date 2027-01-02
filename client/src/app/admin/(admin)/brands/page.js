@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminRowsSkeleton } from "@/components/admin/AdminSkeleton";
 import { useState } from "react";
 import Link from "next/link";
 import { ImageThumbnail } from "@/components/admin/ImageThumbnail";
@@ -104,16 +105,11 @@ export default function BrandsPage() {
           {desc ? "Name Z?A" : "Name A?Z"}
         </Button>
       </div>
-      {loading && (
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />
-          Loading brands...
-        </div>
-      )}
+      {loading && !brands.length && <AdminRowsSkeleton label="Loading brands" />}
 
       {!loading && error && <p className="text-sm text-destructive">{error}</p>}
 
-      {!loading && !error && (
+      {(!loading || brands.length > 0) && !error && (
         <div className="w-full overflow-x-auto rounded-lg border bg-card">
           <Table>
             <TableHeader>

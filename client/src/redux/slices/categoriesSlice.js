@@ -6,12 +6,7 @@ import {
   deleteCategory,
 } from "@/services/admin/categories";
 
-const initialState = {
-  items: [],
-  loading: false,
-  error: null,
-  fetched: false,
-};
+import { entityCacheState, trackEntityCache } from "@/redux/catalogEntityCache";
 
 export const fetchCategories = createAsyncThunk(
   "categories/fetch",
@@ -23,7 +18,12 @@ export const fetchCategories = createAsyncThunk(
       return rejectWithValue(err.response?.data?.message || "Failed to load categories");
     }
   },
-  { condition: (counts, { getState }) => counts || !getState().categories.loading }
+  {
+    condition: (counts, { getState }) => {
+      const state = getState().categories;
+      return !state.loading || (counts && !state.requestingCounts);
+    },
+  }
 );
 
 export const addCategory = createAsyncThunk(
@@ -64,34 +64,15 @@ export const removeCategory = createAsyncThunk(
 
 const categoriesSlice = createSlice({
   name: "categories",
-  initialState,
+  initialState: entityCacheState,
   reducers: {},
-  extraReducers: (builder) => {
-    builder
-      .addCase(fetchCategories.pending, (state) => {
-        state.loading = true;
-        state.error = null;
-      })
-      .addCase(fetchCategories.fulfilled, (state, action) => {
-        state.loading = false;
-        state.items = action.payload;
-        state.fetched = true;
-      })
-      .addCase(fetchCategories.rejected, (state, action) => {
-        state.loading = false;
-        state.error = action.payload;
-      })
-      .addCase(addCategory.fulfilled, (state, action) => {
-        state.items.push(action.payload);
-      })
-      .addCase(editCategory.fulfilled, (state, action) => {
-        const index = state.items.findIndex((c) => c._id === action.payload._id);
-        if (index !== -1) state.items[index] = { ...state.items[index], ...action.payload };
-      })
-      .addCase(removeCategory.fulfilled, (state, action) => {
-        state.items = state.items.filter((c) => c._id !== action.payload);
-      });
-  },
+  extraReducers: (builder) =>
+    trackEntityCache(builder, {
+      fetch: fetchCategories,
+      add: addCategory,
+      edit: editCategory,
+      remove: removeCategory,
+    }),
 });
 
 export default categoriesSlice.reducer;

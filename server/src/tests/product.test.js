@@ -61,6 +61,7 @@ describe("POST /api/products", () => {
     const published = await edit({
       status: "active",
       description: "Cotton pouch",
+      images: [{ url: "https://example.com/pouch.png" }],
       category: categoryId,
       brand: brandId,
       shippingDefaults: {
@@ -133,12 +134,18 @@ describe("POST /api/products", () => {
     expect(edited.body.data.variants).toContainEqual(
       expect.objectContaining({ _id: variant._id, sku: variant.sku, stock: 4, salePrice: 249.99 })
     );
-    const report = await request(app).get("/api/products/shipping-readiness").set(headers);
-    expect(report.body.data).toMatchObject({
-      totalProducts: 1,
-      totalVariants: 2,
-      missingWeight: 2,
-      productsRequiringCorrection: 1,
+    const detail = await request(app).get(`/api/products/${product._id}`).set(headers);
+    expect(detail.body.data.publication).toMatchObject({
+      ready: false,
+      variants: expect.arrayContaining([
+        expect.objectContaining({
+          variantId: variant._id,
+          issues: expect.arrayContaining([
+            { field: "weight", message: "Enter the packed weight." },
+            { field: "dimensionsCm", message: "Enter the packed length, width and height." },
+          ]),
+        }),
+      ]),
     });
   });
 
@@ -174,6 +181,131 @@ describe("POST /api/products", () => {
   });
 });
 
+it("previews all activation failures and revalidates the ready selection before writing", async () => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const shippingDefaults = {
+    weight: { value: 200, unit: "g" },
+    dimensionsCm: { length: 10, width: 12, height: 3 },
+  };
+  const fields = {
+    description: "Cotton pouch",
+    category: categoryId,
+    brand: brandId,
+    images: [{ url: "https://example.com/pouch.png" }],
+  };
+  async function draft(name, extra = {}) {
+    const response = await request(app)
+      .post("/api/products")
+      .set(headers)
+      .send({ name, ...extra });
+    expect(response.status).toBe(201);
+    return response.body.data._id;
+  }
+  const ready = await draft("Ready pouch", {
+    ...fields,
+    shippingDefaults,
+    variants: [
+      { sku: "READY", price: 20 },
+      { sku: "INACTIVE", price: 15, isActive: false },
+    ],
+  });
+  const incomplete = await draft("Unpacked pouch", {
+    ...fields,
+    variants: [{ sku: "UNPACKED", price: 15, options: [{ name: "Size", value: "Large" }] }],
+  });
+  const empty = await draft("Empty pouch");
+  const ids = [ready, incomplete, empty];
+  const preview = () =>
+    request(app).post("/api/products/bulk/preview-activation").set(headers).send({ ids });
+  const activate = (selection) =>
+    request(app)
+      .patch("/api/products/bulk")
+      .set(headers)
+      .send({
+        ids: selection,
+        updates: { status: "active" },
+      });
+  const summary = (await preview()).body.data;
+  expect(summary.readyIds).toEqual([ready]);
+  expect(summary.incomplete).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        id: incomplete,
+        name: "Unpacked pouch",
+        variants: [
+          expect.objectContaining({
+            variantId: expect.any(String),
+            sku: "UNPACKED",
+            name: "Large",
+            issues: expect.arrayContaining([
+              expect.objectContaining({ field: "weight" }),
+              expect.objectContaining({ field: "dimensionsCm" }),
+            ]),
+          }),
+        ],
+      }),
+      expect.objectContaining({
+        id: empty,
+        issues: expect.arrayContaining(
+          ["description", "category", "brand", "variants", "images"].map((field) =>
+            expect.objectContaining({ field })
+          )
+        ),
+      }),
+    ])
+  );
+  expect((await activate(ids)).body.fields.activation.incomplete).toHaveLength(2);
+  expect(await Product.countDocuments({ status: "active" })).toBe(0);
+
+  // A legacy SKU collision appears after the preview, including case and spaces.
+  const collision = await ProductVariant.collection.insertOne({
+    product: new mongoose.Types.ObjectId(empty),
+    sku: " ready ",
+  });
+  const stale = await activate(summary.readyIds);
+  expect(stale.status).toBe(409);
+  expect(stale.body.fields.activation.incomplete[0].variants[0].issues).toEqual([
+    expect.objectContaining({ field: "sku" }),
+  ]);
+  await ProductVariant.collection.deleteOne({ _id: collision.insertedId });
+  expect((await activate(summary.readyIds)).body.modifiedCount).toBe(1);
+  expect((await activate(summary.readyIds)).body).toMatchObject({ modifiedCount: 0, skipped: 1 });
+  expect((await preview()).body.data.alreadyActive).toBe(1);
+  expect(await Product.countDocuments({ status: "draft" })).toBe(2);
+});
+
+it("blocks direct publishing with missing measurements without leaving opening stock behind", async () => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const data = {
+    name: "Unmeasured pouch",
+    description: "Pouch",
+    images: [{ url: "https://example.com/pouch.png" }],
+    category: categoryId,
+    brand: brandId,
+  };
+  const variant = { price: 25, stock: 4 };
+  const create = (payload) => request(app).post("/api/products").set(headers).send(payload);
+  const rejected = await create({ ...data, status: "active", simpleVariant: variant });
+  expect(rejected.status).toBe(400);
+  expect(rejected.body.fields.publication.variants[0].issues.map(({ field }) => field)).toEqual([
+    "weight",
+    "dimensionsCm",
+  ]);
+  expect(await Product.countDocuments({})).toBe(0);
+  const draft = await create(data);
+  const update = await request(app)
+    .put(`/api/products/${draft.body.data._id}`)
+    .set(headers)
+    .send({
+      status: "active",
+      variantChanges: { create: [variant] },
+    });
+  expect(update.status).toBe(400);
+  expect(await ProductVariant.countDocuments({})).toBe(0);
+  const movements = mongoose.connection.collection("inventorymovements");
+  expect(await movements.countDocuments({})).toBe(0);
+});
+
 describe("DELETE /api/products/:id", () => {
   it("preserves a product and variants with opening inventory history", async () => {
     const createRes = await request(app)
@@ -197,6 +329,67 @@ describe("DELETE /api/products/:id", () => {
     expect(response.status).toBe(409);
     expect(remainingVariants).toHaveLength(1);
   });
+});
+
+it("generates unique short SKUs and resolves override, colour and product photos", async () => {
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const photo = (file) => ({ url: `https://example.com/${file}.png` });
+  const response = await request(app)
+    .post("/api/products")
+    .set(headers)
+    .send({
+      name: "Colour fixture",
+      description: "Variant photo fixture",
+      category: categoryId,
+      brand: brandId,
+      status: "active",
+      images: [photo("default")],
+      attributeGalleries: [{ name: "Colour", value: "Matcha", images: [photo("matcha")] }],
+      shippingDefaults: {
+        weight: { value: 20, unit: "g" },
+        dimensionsCm: { length: 5, width: 5, height: 5 },
+      },
+      variants: [
+        {
+          price: 20,
+          options: [
+            { name: "Colour", value: "Matcha" },
+            { name: "Size", value: "S" },
+          ],
+        },
+        {
+          price: 30,
+          options: [
+            { name: "Colour", value: "Matcha" },
+            { name: "Size", value: "M" },
+          ],
+          images: [photo("override")],
+        },
+        {
+          price: 20,
+          options: [
+            { name: "Colour", value: "Grey" },
+            { name: "Size", value: "S" },
+          ],
+        },
+      ],
+    });
+  expect(response.status).toBe(201);
+  const product = response.body.data;
+  const skus = product.variants.map((variant) => variant.sku);
+  expect(skus.every((sku) => /^FB-[A-F\d]{10}$/.test(sku))).toBe(true);
+  expect(new Set(skus).size).toBe(3);
+  const customer = (await request(app).get("/api/public/products/" + product.slug)).body.data;
+  expect(customer.variants.map((variant) => variant.images[0].url)).toEqual([
+    photo("matcha").url,
+    photo("override").url,
+    photo("default").url,
+  ]);
+  const updated = await request(app)
+    .put("/api/products/" + product._id)
+    .set(headers)
+    .send({ featured: true });
+  expect(updated.body.data.variants.map((variant) => variant.sku)).toEqual(skus);
 });
 
 describe("GET /api/public/sitemap/products", () => {

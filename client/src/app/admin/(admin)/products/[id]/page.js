@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminEditorSkeleton } from "@/components/admin/AdminSkeleton";
 import { useParams } from "next/navigation";
 import { RoleGate } from "@/components/admin/RoleGate";
 import { ProductEditor } from "@/components/admin/products/ProductEditor";
@@ -11,7 +12,7 @@ export default function ProductDetailPage() {
   return (
     <RoleGate allow={["super_admin", "admin"]}>
       {loading ? (
-        <p role="status">Loading product...</p>
+        <AdminEditorSkeleton />
       ) : error ? (
         <p role="alert" className="text-destructive">
           {error}

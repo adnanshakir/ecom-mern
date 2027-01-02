@@ -162,11 +162,15 @@ function CsvImportFlow() {
                 `${preview.validCount} valid, ${preview.invalidCount} invalid, out of ${preview.totalProducts} products (${preview.totalRows} rows)`}
               {preview && (
                 <span className="block">
-                  {preview.validRows} valid rows ? {preview.totalRows - preview.validRows} invalid
-                  or skipped rows ? {preview.duplicateRows} duplicate rows ? {preview.warnings}{" "}
-                  shipping warnings
+                  {preview.validRows} valid rows · {preview.totalRows - preview.validRows} invalid
+                  or skipped rows · {preview.duplicateRows} duplicate rows · {preview.warnings}{" "}
+                  publishing and tax notices
                 </span>
               )}
+              <span className="block">
+                Valid products import as drafts. Review the publishing and tax notices before
+                activation.
+              </span>
             </DialogDescription>
           </DialogHeader>
 
@@ -179,6 +183,7 @@ function CsvImportFlow() {
                     onClick={() => {
                       const issues = preview.products.flatMap((p) => [
                         ...(p.errors ?? []).map((message) => ({ handle: p.handle, message })),
+                        ...(p.warnings ?? []).map((message) => ({ handle: p.handle, message })),
                         ...(p.variants ?? []).flatMap((v) =>
                           [...v.errors, ...(v.warnings ?? [])].map((message) => ({
                             row: v.rowNumber,
@@ -207,7 +212,7 @@ function CsvImportFlow() {
                       <TableHead>Product</TableHead>
                       <TableHead>Variants</TableHead>
                       <TableHead>Status</TableHead>
-                      <TableHead>Errors and shipping warnings</TableHead>
+                      <TableHead>What to fix</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody className="text-xs">
@@ -222,28 +227,41 @@ function CsvImportFlow() {
                               row.valid ? "text-emerald-500" : "text-destructive"
                             }`}
                           >
-                            {row.valid ? "Valid" : "Invalid"}
+                            {row.valid ? "Valid draft" : "Invalid"}
                           </span>
                         </TableCell>
                         <TableCell className="text-muted-foreground">
                           {row.errors?.map((message, index) => (
-                            <p key={index}>{message}</p>
+                            <p key={index} className="text-destructive">
+                              {message}
+                            </p>
+                          ))}
+                          {row.warnings?.map((message) => (
+                            <p key={message}>{message}</p>
                           ))}
                           {row.variants
                             ?.filter(
                               (variant) => variant.errors?.length || variant.warnings?.length
                             )
                             .map((variant) => (
-                              <p key={variant.rowNumber ?? variant.rowIndex}>
-                                Row {variant.rowNumber ?? variant.rowIndex + 2} (
-                                {variant.sku || "no SKU"}) ?{" "}
-                                {[
-                                  ...(variant.errors ?? []),
-                                  ...(variant.warnings ?? []).map((code) =>
-                                    code.toLowerCase().replaceAll("_", " ")
-                                  ),
-                                ].join("; ")}
-                              </p>
+                              <div key={variant.rowNumber ?? variant.rowIndex} className="mt-2">
+                                <p className="font-medium text-foreground">
+                                  Row {variant.rowNumber ?? variant.rowIndex + 2} ·{" "}
+                                  {variant.sku || "No SKU"}
+                                  {variant.options?.length > 0 &&
+                                    " · " + variant.options.map(({ value }) => value).join(" / ")}
+                                </p>
+                                <ul className="list-disc pl-4">
+                                  {variant.errors?.map((message, index) => (
+                                    <li key={index} className="text-destructive">
+                                      {message}
+                                    </li>
+                                  ))}
+                                  {variant.warnings?.map((message) => (
+                                    <li key={message}>{message}</li>
+                                  ))}
+                                </ul>
+                              </div>
                             ))}
                         </TableCell>
                       </TableRow>

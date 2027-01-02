@@ -4,7 +4,6 @@ import Order from "../models/customer/order.model.js";
 import { config } from "../config/config.js";
 import { trackShipment } from "./shipping.js";
 import { resumeOrderCancellation } from "./orderCancellation.js";
-import { syncDueRemittances } from "./remittance.js";
 
 export async function syncDueShipments({ cancellationOnly = false } = {}) {
   const interval = config.shipping.syncMinutes * 60000;
@@ -63,8 +62,8 @@ export async function syncDueCancellations() {
 }
 
 export function startShippingScheduler() {
-  const { syncEnabled, cancellationReconciliationEnabled, remittanceSyncEnabled } = config.shipping;
-  if (!syncEnabled && !cancellationReconciliationEnabled && !remittanceSyncEnabled) return;
+  const { syncEnabled, cancellationReconciliationEnabled } = config.shipping;
+  if (!syncEnabled && !cancellationReconciliationEnabled) return;
   let running = false;
   async function poll() {
     if (running) return;
@@ -73,7 +72,6 @@ export function startShippingScheduler() {
       if (syncEnabled || cancellationReconciliationEnabled)
         await syncDueShipments({ cancellationOnly: !syncEnabled });
       if (cancellationReconciliationEnabled) await syncDueCancellations();
-      if (remittanceSyncEnabled) await syncDueRemittances();
     } catch {
       logger.warn("Shipment polling interrupted");
     } finally {

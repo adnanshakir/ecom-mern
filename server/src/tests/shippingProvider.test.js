@@ -134,70 +134,6 @@ it("keeps a failed scan reason when the last scan has a blank reason", async () 
   });
 });
 
-it("requires staging remittance detail opt-in and preserves zero, unknown and signed amounts", async () => {
-  const date = new Date().toISOString().slice(0, 10);
-  const call = stub({
-    status: "success",
-    status_code: 200,
-    data: [
-      {
-        remittance_id: "00001",
-        cod_generated: "0.00",
-        cod_remitted: "010.91",
-        bill_adjusted: "-1.05",
-      },
-    ],
-  });
-  await expect(provider.getRemittanceDetails(date)).rejects.toMatchObject({
-    statusCode: 503,
-  });
-  expect(call).not.toHaveBeenCalled();
-  expect(await provider.getRemittances(date)).toMatchObject([
-    {
-      remittanceId: "00001",
-      codGeneratedPaise: 0,
-      codRemittedPaise: 1091,
-      billAdjustedPaise: -105,
-      walletAmountPaise: null,
-    },
-  ]);
-  const path = settings.base + "/remittance/get_details.json";
-  expect(() =>
-    shippingConfig({
-      ...credentials,
-      SHIPPING_MODE: "staging",
-      ITHINK_STAGING_REMITTANCE_DETAILS_URL:
-        "https://my.ithinklogistics.com/api_v3/remittance/get_details.json",
-    })
-  ).toThrow("staging remittance details URL");
-  const staging = ithinkProvider({ ...settings, remittanceDetailsUrl: path });
-  call.mockResolvedValue({
-    ok: true,
-    json: async () => ({
-      status: "success",
-      status_code: 200,
-      data: [
-        {
-          airway_bill_no: "AWB-01",
-          order_no: "#01",
-          price: "1.01",
-          delivered_date: "2026-01-01 13:14:16",
-        },
-      ],
-    }),
-  });
-  expect(await staging.getRemittanceDetails(date)).toEqual([
-    {
-      awb: "AWB-01",
-      orderReference: "#01",
-      amountPaise: 101,
-      deliveredAt: "2026-01-01T07:44:16.000Z",
-    },
-  ]);
-  expect(call.mock.calls[1][0]).toBe(path);
-  expect(JSON.parse(call.mock.calls[1][1].body).data.remittance_date).toBe(date);
-});
-
 it("validates environment isolation and credentials at startup", () => {
   expect(shippingConfig({}).mode).toBe("mock");
   expect(() => shippingConfig({ SHIPPING_MODE: "staging" })).toThrow("ITHINK_ACCESS_TOKEN");
@@ -223,7 +159,10 @@ it("normalizes documented pincode flags without returning provider payloads", as
     status: "success",
     data: { 400001: { first: { prepaid: "Y", cod: "N" } } },
   });
-  expect(await provider.checkServiceability("400001")).toMatchObject({ prepaid: true, cod: false });
+  expect(await provider.checkServiceability("400001")).toMatchObject({
+    prepaid: true,
+    serviceable: true,
+  });
   const [url, req] = call.mock.calls[0];
   expect(url).toBe(settings.base + "/pincode/check.json");
   expect(req.method).toBe("POST");
@@ -271,12 +210,12 @@ it("rejects off-site labels and ambiguous item-level cancellation", async () => 
     statusCode: 502,
   });
 });
-it("sends collectable rupees and parcel units and rejects a missing AWB", async () => {
+it("sends prepaid amounts and parcel units and rejects a missing AWB", async () => {
   const call = stub({ status: "success", status_code: 200, data: { 1: { status: "Success" } } });
   const order = {
     orderNumber: "local-1",
     createdAt: new Date(),
-    payment: { method: "cod" },
+    payment: { method: "razorpay" },
     items: [{ name: "Shirt", quantity: 2, unitPrice: 240 }],
     total: 530,
     shipping: 50,
@@ -319,7 +258,8 @@ it("sends collectable rupees and parcel units and rejects a missing AWB", async 
     billing_country: "India",
     billing_phone: "9999000000",
     return_address_id: "14",
-    cod_amount: 530,
+    payment_mode: "Prepaid",
+    cod_amount: 0,
     shipping_charges: 50,
     total_amount: 530,
     weight: 0.5,
@@ -390,7 +330,6 @@ it("rates the configured pickup location and filters couriers by payment method"
     );
   const result = await provider.getShippingRates({
     pincode: "560001",
-    method: "cod",
     mrp: 260,
     parcel: { weightKg: 0.75, lengthCm: 16, widthCm: 8, heightCm: 6 },
   });
@@ -401,7 +340,7 @@ it("rates the configured pickup location and filters couriers by payment method"
     from_pincode: "400001",
     to_pincode: "560001",
     shipping_weight_kg: 0.75,
-    payment_method: "COD",
+    payment_method: "Prepaid",
     product_mrp: 260,
   });
 });

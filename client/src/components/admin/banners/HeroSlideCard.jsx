@@ -27,7 +27,7 @@ export function HeroSlideCard({
     >
       {/* Slide Header */}
       <div className="flex items-center justify-between gap-2 border-b pb-3">
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           {dragEnabled && (
             <span
               title="Drag to reorder"
@@ -49,12 +49,12 @@ export function HeroSlideCard({
                   onMove(index, Number(target.dataset.bannerIndex) - index);
                 }
               }}
-              className="cursor-grab touch-none p-1 text-muted-foreground active:cursor-grabbing"
+              className="shrink-0 cursor-grab touch-none p-1 text-muted-foreground active:cursor-grabbing"
             >
               <GripVertical className="size-4" aria-hidden="true" />
             </span>
           )}
-          <span className="flex size-6 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
+          <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
             {index + 1}
           </span>
           <span className="text-sm font-semibold truncate max-w-[220px] sm:max-w-[350px]">
@@ -62,7 +62,7 @@ export function HeroSlideCard({
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <div className="flex items-center gap-1">
             <Button
               type="button"

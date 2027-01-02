@@ -53,7 +53,6 @@ export function deliveryKey(state) {
     addressFingerprint(address),
     state.cart.revision,
     state.cart.pricing?.quoteId,
-    state.cart.paymentMethod,
     state.cart.deliveryRevision,
   ]);
 }
@@ -69,8 +68,8 @@ export function watchDeliveryQuote({ request, receive, refresh, cachedExpiresAt 
           let result;
           try {
             const { data } = await request(controller.signal);
-            const { chargePaise, codFeePaise } = data.data.options[0];
-            result = { chargePaise, ...(codFeePaise !== undefined && { codFeePaise }) };
+            const { chargePaise } = data.data.options[0];
+            result = { chargePaise };
           } catch (error) {
             result = { error: error.response?.data?.message || "Could not calculate delivery" };
           }

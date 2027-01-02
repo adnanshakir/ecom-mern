@@ -82,32 +82,6 @@ export const ndrFilters = z.strictObject({
     ])
     .optional(),
 });
-export const pageOnly = z.strictObject(pagination);
-export const dateBody = z.strictObject({ date: calendarDate });
-export const remittanceFilters = z.strictObject({
-  ...pagination,
-  date: calendarDate,
-  search: z.string().trim().max(100).optional(),
-});
-export const review = z.strictObject({
-  id: objectId,
-  evidenceVersion: z.uuid().nullable(),
-  note: z.string().trim().min(5).max(1000),
-});
-export const mockRemittance = z.strictObject({
-  date: calendarDate,
-  scenario: z.enum([
-    "matching",
-    "missing",
-    "mismatch",
-    "unknown",
-    "duplicate",
-    "deductions",
-    "multiple",
-    "partial",
-    "wrong_reference",
-  ]),
-});
 export const validateQuery = (schema) => (req, res, next) => {
   const result = schema.safeParse(req.query);
   if (!result.success)

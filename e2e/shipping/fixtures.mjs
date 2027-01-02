@@ -69,8 +69,6 @@ export const test = base.extend({
           COOKIE_SAME_SITE: "lax",
           SHIPPING_FEE_PAISE: "10000",
           POST_DELIVERY_RETURNS_MOCK: "true",
-          RETURNS_DEFAULT_TYPES: "return,replacement,exchange",
-          RETURNS_DEFAULT_WINDOW_DAYS: "14",
           SHIPPING_BOX_PADDING_CM: "0",
           LOG_LEVEL: "error",
         });
@@ -236,25 +234,38 @@ export const test = base.extend({
       return api(request, { Authorization: "Bearer " + result.accessToken });
     }
 
-    const quote = async ({ call, addressId }, paymentMethod = "cod", selection = {}) =>
+    const quote = async ({ call, addressId }, paymentMethod = "prepaid", selection = {}) =>
       payload(
         await call("POST", checkout + "/quote", { addressId, paymentMethod, ...selection }),
         200
       );
 
-    async function createOrder(customer, { paymentMethod = "cod", quantity = 2 } = {}) {
+    async function captureOrder(gatewayOrderId) {
+      const request = await newRequest();
+      const payment = shippingServer.gateway.capture(gatewayOrderId);
+      const event = shippingServer.gateway.webhook("payment.captured", payment);
+      const response = await request.post(storefront + "/api/webhooks/razorpay", {
+        ...event,
+        maxRedirects: 0,
+      });
+      expect(response.status()).toBe(204);
+      return payment;
+    }
+
+    async function createOrder(customer, { capture = true, quantity = 2 } = {}) {
       const selection = { variantId: variants[0].id, quantity };
-      const priced = await quote(customer, paymentMethod, selection);
-      return payload(
+      const priced = await quote(customer, "prepaid", selection);
+      const result = await payload(
         await customer.call("POST", checkout + "/orders", {
           ...selection,
           addressId: customer.addressId,
-          paymentMethod,
           quoteId: priced.pricing.quoteId,
           idempotencyKey: randomUUID(),
         }),
         201
       );
+      if (capture) await captureOrder(result.razorpayOrderId);
+      return result;
     }
 
     try {
@@ -267,6 +278,7 @@ export const test = base.extend({
         operator,
         quote,
         createOrder,
+        captureOrder,
         Order,
         Shipment,
         Movement,

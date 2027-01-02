@@ -1,11 +1,10 @@
 import { config } from "../config/config.js";
 
-export function qualifiesForPaymentTestShipping({ customerProfile, items, method, subtotalPaise }) {
+export function qualifiesForPaymentTestShipping({ customerProfile, items, subtotalPaise }) {
   const { enabled, userId, productId } = config.paymentTest;
   if (
     !enabled ||
     config.shipping.mode !== "mock" ||
-    method !== "prepaid" ||
     !customerProfile?.authUserId ||
     String(customerProfile.authUserId).toLowerCase() !== userId ||
     items.length !== 1 ||

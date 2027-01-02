@@ -1,5 +1,6 @@
 "use client";
 
+import { BrandLogo } from "@/components/layout/BrandLogo";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import { Loader2 } from "lucide-react";
@@ -29,6 +30,7 @@ export function SignInView() {
       aria-labelledby="signin-heading"
       className="mx-auto w-full max-w-sm px-5 py-8 sm:px-0 sm:py-14"
     >
+      <BrandLogo className="mb-4 size-16 sm:size-20" />
       <h1 id="signin-heading" className="text-3xl font-semibold tracking-tight text-balance">
         {auth.step === "input" ? "Welcome to Fibio" : "Verify your number"}
       </h1>

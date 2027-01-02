@@ -6,7 +6,7 @@ test("checkout rejects a quote from before an address edit and accepts a fresh p
 }) => {
   const customer = await shop.customer();
   const selection = { variantId: shop.variants[0].id, quantity: 2 };
-  const original = await shop.quote(customer, "cod", selection);
+  const original = await shop.quote(customer, "prepaid", selection);
   const profile = await payload(await customer.call("GET", "/customers/profile"), 200);
   const addresses = profile.addresses.map(
     ({ _id, type, fullName, phone, postalCode, line1, city, state, country, isDefault }) => ({
@@ -31,14 +31,13 @@ test("checkout rejects a quote from before an address edit and accepts a fresh p
     customer.call("POST", paymentOrders, {
       ...selection,
       addressId: customer.addressId,
-      paymentMethod: "cod",
       quoteId,
       idempotencyKey: "same-checkout",
     });
   expect((await place(original.pricing.quoteId)).status()).toBe(409);
   expect(await shop.Order.countDocuments()).toBe(0);
   expect(await shop.stock()).toBe(12);
-  const revised = await shop.quote(customer, "cod", selection);
+  const revised = await shop.quote(customer, "prepaid", selection);
   expect(revised.pricing.quoteId).not.toBe(original.pricing.quoteId);
   expect(revised.pricing.totalPaise).toBe(original.pricing.totalPaise);
   const submissions = await Promise.all([
@@ -53,6 +52,8 @@ test("checkout rejects a quote from before an address edit and accepts a fresh p
   expect(await shop.Order.findById(ids[0]).lean()).toMatchObject({
     shippingAddress: { line1: "Edited Market Road", postalCode: "400001" },
   });
+  const paid = await shop.Order.findById(ids[0]);
+  await shop.captureOrder(paid.payment.razorpayOrderId);
   expect(await shop.stock()).toBe(10);
 });
 
@@ -91,14 +92,14 @@ test("rejected booking can be retried, pending shipment cancellation survives li
     ],
   });
   expect(await shop.Order.findById(orderId).lean()).toMatchObject({
-    payment: { status: "pending" },
+    payment: { status: "paid" },
     stockRestored: false,
   });
   expect(await shop.stock()).toBe(10);
   expect(await shop.Movement.countDocuments({ order: orderId, type: "return" })).toBe(0);
 });
 
-test("an owned full cancellation restores COD inventory once under concurrent requests", async ({
+test("an owned full cancellation restores prepaid inventory once under concurrent requests", async ({
   shop,
 }) => {
   const customer = await shop.customer();
@@ -108,8 +109,8 @@ test("an owned full cancellation restores COD inventory once under concurrent re
     customer.call("POST", paymentOrders + "/" + orderId + "/cancel"),
     admin("POST", "/orders/" + orderId + "/cancel"),
   ]);
-  for (const response of attempts)
-    expect(await payload(response, 200)).toMatchObject({ orderStatus: "cancelled" });
+  expect(attempts.some((response) => response.status() === 200)).toBe(true);
+  expect(attempts.every((response) => [200, 409].includes(response.status()))).toBe(true);
   expect(await shop.stock()).toBe(12);
   expect(await shop.Movement.countDocuments({ order: orderId, type: "return" })).toBe(1);
 });

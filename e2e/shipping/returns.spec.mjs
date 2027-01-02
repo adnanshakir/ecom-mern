@@ -64,7 +64,7 @@ test("NDR reattempt acknowledges corrected details while tracking remains at the
   expect(await shop.stock()).toBe(10);
 });
 
-test("warehouse inspection restores only sellable units from a multi-variant COD return", async ({
+test("warehouse inspection restores only sellable units from a multi-variant prepaid return", async ({
   shop,
 }) => {
   const customer = await shop.customer();
@@ -80,14 +80,15 @@ test("warehouse inspection restores only sellable units from a multi-variant COD
     ).toBe(true);
   }
   const quote = await shop.quote(customer);
-  const { orderId } = await payload(
+  const { orderId, razorpayOrderId } = await payload(
     await customer.call("POST", paymentOrders, {
       addressId: customer.addressId,
-      paymentMethod: "cod",
+      paymentMethod: "prepaid",
       quoteId: quote.pricing.quoteId,
     }),
     201
   );
+  await shop.captureOrder(razorpayOrderId);
   await book(admin, orderId);
   await reachDelivery(admin, orderId);
   for (const status of ["rto_initiated", "rto_in_transit", "rto_delivered"]) {
@@ -124,5 +125,5 @@ test("warehouse inspection restores only sellable units from a multi-variant COD
   expect(await shop.stock(shop.variants[1])).toBe(7);
   expect(await shop.Movement.countDocuments({ order: orderId, type: "return" })).toBe(1);
   const visible = await payload(await customer.call("GET", paymentOrders + "/" + orderId), 200);
-  expect(visible).toMatchObject({ shipmentStatus: "return_received", codPaymentDue: false });
+  expect(visible).toMatchObject({ shipmentStatus: "return_received" });
 });

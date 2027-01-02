@@ -24,7 +24,7 @@ export function EditorInput({ label, value, onChange, ...props }) {
   );
 }
 
-export function PriceFields({ row, update }) {
+export function PriceFields({ row, update, target }) {
   const { discount, profit, margin } = priceMetrics(row.price, row.salePrice, row.costPrice);
   return (
     <>
@@ -36,10 +36,12 @@ export function PriceFields({ row, update }) {
         ].map(([label, key]) => (
           <EditorInput
             key={key}
+            id={target?.(key)}
             label={label}
             type="number"
             min="0"
             step="0.01"
+            inputMode="decimal"
             value={row[key]}
             onChange={(value) => update(key, value)}
           />
@@ -57,9 +59,21 @@ export function PriceFields({ row, update }) {
           {margin != null && ` · ${margin.toFixed(1)}% margin`}
         </p>
       )}
+    </>
+  );
+}
+
+export function TaxFields({ row, update, target }) {
+  return (
+    <details className="space-y-2 text-sm">
+      <summary className="cursor-pointer font-medium">Tax &amp; compliance</summary>
+      <p className="text-xs text-muted-foreground">
+        Product prices include GST. Use the applicable tax classification and rate.
+      </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <EditorInput
           label="HSN code"
+          id={target?.("hsnCode")}
           inputMode="numeric"
           maxLength={8}
           pattern="[0-9]{4,8}"
@@ -68,6 +82,7 @@ export function PriceFields({ row, update }) {
         />
         <EditorInput
           label="GST rate (%)"
+          id={target?.("gstRate")}
           type="number"
           min="0"
           max="100"
@@ -76,25 +91,21 @@ export function PriceFields({ row, update }) {
           onChange={(value) => update("gstRate", value)}
         />
       </div>
-    </>
+    </details>
   );
 }
 
-export function InventoryFields({ row, update }) {
+export function InventoryFields({ row, update, target }) {
   return (
     <>
       <div className="grid gap-3 sm:grid-cols-3">
         <EditorInput
           label="SKU"
+          id={target?.("sku")}
           maxLength={100}
-          placeholder="Generated on save if blank"
+          placeholder={row._id ? undefined : "Generated on save if blank"}
           value={row.sku}
           onChange={(value) => update("sku", value)}
-        />
-        <EditorInput
-          label="Barcode"
-          value={row.barcode}
-          onChange={(value) => update("barcode", value)}
         />
         {row._id ? (
           <div className="grid content-start gap-1.5 text-sm">
@@ -112,11 +123,25 @@ export function InventoryFields({ row, update }) {
             type="number"
             min="0"
             step="1"
+            inputMode="numeric"
             value={row.openingStock}
             onChange={(value) => update("openingStock", value)}
           />
         )}
       </div>
+      <InventorySettings row={row} update={update} />
+    </>
+  );
+}
+
+export function InventorySettings({ row, update }) {
+  return (
+    <>
+      <EditorInput
+        label="Barcode"
+        value={row.barcode}
+        onChange={(value) => update("barcode", value)}
+      />
       <div className="grid gap-3 sm:grid-cols-3">
         {[
           ["Low-stock threshold", "lowStockThreshold", 0],
@@ -129,6 +154,8 @@ export function InventoryFields({ row, update }) {
             type="number"
             min={min}
             step="1"
+            inputMode="numeric"
+            list={key === "lowStockThreshold" ? "low-stock-presets" : undefined}
             value={row[key]}
             onChange={(value) => update(key, value)}
           />

@@ -41,7 +41,6 @@ export function shippingConfig(env) {
   if (!Number.isFinite(settings.paddingCm) || settings.paddingCm < 0 || settings.paddingCm > 100)
     throw new Error("Invalid SHIPPING_BOX_PADDING_CM");
   for (const [key, name] of Object.entries({
-    mockCodFee: "SHIPPING_MOCK_COD_FEE_PAISE",
     mockExtraKg: "SHIPPING_MOCK_EXTRA_KG_PAISE",
     mockExpressPremium: "SHIPPING_MOCK_EXPRESS_PREMIUM_PAISE",
   })) {
@@ -55,20 +54,6 @@ export function shippingConfig(env) {
     env,
     "CANCELLATION_RECONCILIATION_ENABLED"
   );
-  settings.remittanceSyncEnabled = booleanSetting(env, "REMITTANCE_SYNC_ENABLED");
-  settings.remittanceSyncMinutes = Number(env.REMITTANCE_SYNC_INTERVAL_MINUTES || 360);
-  if (
-    !Number.isInteger(settings.remittanceSyncMinutes) ||
-    settings.remittanceSyncMinutes < 1 ||
-    settings.remittanceSyncMinutes > 1440
-  )
-    throw new Error("Invalid REMITTANCE_SYNC_INTERVAL_MINUTES");
-  if (mode === "staging" && env.ITHINK_STAGING_REMITTANCE_DETAILS_URL) {
-    const url = new URL(env.ITHINK_STAGING_REMITTANCE_DETAILS_URL.trim());
-    if (url.href !== bases.staging + "/remittance/get_details.json")
-      throw new Error("Unexpected iThink staging remittance details URL");
-    settings.remittanceDetailsUrl = url.href;
-  }
   settings.syncMinutes = Number(env.SHIPPING_SYNC_INTERVAL_MINUTES || 30);
   if (
     !Number.isInteger(settings.syncMinutes) ||

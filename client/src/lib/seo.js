@@ -56,6 +56,7 @@ export const rootMetadata = {
   title: { default: storeTitle, template: `%s | ${storeName}` },
   description: storeDescription,
   robots: canIndex ? indexable : noIndex,
+  icons: { icon: { url: "/fibio.webp", type: "image/webp" } },
   ...(canIndex && { verification: verification() }),
 };
 
@@ -186,7 +187,7 @@ export function siteJsonLd() {
         "@id": storeId,
         name: storeName,
         url,
-        logo: absoluteUrl("/icon.png"),
+        logo: absoluteUrl("/fibio.webp"),
       },
       { "@type": "WebSite", "@id": websiteId, name: storeName, url, publisher: { "@id": storeId } },
     ],

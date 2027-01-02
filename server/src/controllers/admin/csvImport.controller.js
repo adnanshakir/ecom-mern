@@ -19,9 +19,8 @@ import InventoryMovement from "../../models/admin/inventoryMovement.model.js";
 import {
   addCatalogVariant,
   assertVariantValues,
-  normalizeSku,
+  catalogSkuCounts,
 } from "../../services/catalogProducts.js";
-import { escapeRegex } from "../../utils/escapeRegex.js";
 import {
   nestedCreateVariantSchema,
   updateProductSchema,
@@ -115,12 +114,7 @@ export const exportCatalog = async (req, res) => {
             Description: product.description,
             Vendor: product.brand?.name,
             "Product category": names.join(" > "),
-            "Payment policy": product.paymentPolicy ?? "all",
             "Shipping policy": product.shippingPolicy ?? "standard",
-            "Return policy": product.returnPolicy?.mode,
-            "Return types": product.returnPolicy?.types?.join("|"),
-            "Return window (days)": product.returnPolicy?.windowDays,
-            "Return reasons": product.returnPolicy?.reasons?.join("|"),
             "Key features": product.keyFeatures,
             "Product dimensions": product.productDimensions,
             "SEO Title": product.seo?.metaTitle,
@@ -132,6 +126,13 @@ export const exportCatalog = async (req, res) => {
             "Shared width (cm)": defaults?.dimensionsCm?.width,
             "Shared height (cm)": defaults?.dimensionsCm?.height,
             "Product gallery": JSON.stringify((product.images ?? []).map((img) => img.url)),
+            "Attribute galleries": JSON.stringify(
+              (product.attributeGalleries ?? []).map(({ name, value, images }) => ({
+                name,
+                value,
+                images: images.map(({ url, altText }) => ({ url, altText })),
+              }))
+            ),
             "Product Image URL": product.images?.[0]?.url,
             "Catalog status": product.status,
             Featured: product.featured,
@@ -278,13 +279,7 @@ export const previewCsvImport = async (req, res, next) => {
     for (const { variants } of mappedProducts) {
       for (const { sku } of variants) if (sku) skuCounts.set(sku, (skuCounts.get(sku) ?? 0) + 1);
     }
-    const skuPatterns = [...skuCounts.keys()].map(
-      (sku) => new RegExp("^" + escapeRegex(sku) + "$", "i")
-    );
-    const existingVariants = await ProductVariant.find({ sku: { $in: skuPatterns } })
-      .select("sku")
-      .lean();
-    const existingSkuSet = new Set(existingVariants.map(({ sku }) => normalizeSku(sku)));
+    const existingSkus = await catalogSkuCounts([...skuCounts.keys()]);
     const groupedRows = new Set(
       groups.flatMap((group) => group.variantRows.map((row) => row.__rowNumber))
     );
@@ -294,7 +289,7 @@ export const previewCsvImport = async (req, res, next) => {
     for (const product of mappedProducts) {
       if (!product.variants) continue;
       for (const variant of product.variants) {
-        if (existingSkuSet.has(variant.sku))
+        if (existingSkus.has(variant.sku))
           variant.errors.push(
             "SKU already exists. Use the product editor to update existing variants."
           );
@@ -319,9 +314,13 @@ export const previewCsvImport = async (req, res, next) => {
         duplicateRows: mappedProducts
           .flatMap((p) => p.variants ?? [])
           .filter((v) => v.errors.some((e) => /duplicate sku|sku already exists/i.test(e))).length,
-        warnings: mappedProducts
-          .flatMap((p) => p.variants ?? [])
-          .reduce((n, v) => n + (v.warnings?.length ?? 0), 0),
+        warnings: mappedProducts.reduce(
+          (count, product) =>
+            count +
+            (product.warnings?.length ?? 0) +
+            (product.variants ?? []).reduce((n, v) => n + v.warnings.length, 0),
+          0
+        ),
         totalProducts: mappedProducts.length,
         validCount,
         invalidCount,
@@ -359,9 +358,8 @@ export const confirmCsvImport = async (req, res, next) => {
       keyFeatures: item.product?.keyFeatures,
       productDimensions: item.product?.productDimensions,
       shippingDefaults: item.product?.shippingDefaults,
-      paymentPolicy: item.product?.paymentPolicy,
       shippingPolicy: item.product?.shippingPolicy,
-      returnPolicy: item.product?.returnPolicy,
+      attributeGalleries: item.product?.attributeGalleries,
     });
     if (!product.success || !product.data.name)
       throw new ApiError(400, "Invalid product information in import confirmation");
@@ -425,6 +423,20 @@ export const confirmCsvImport = async (req, res, next) => {
           return images.filter(Boolean).map(({ url, fileId }) => ({ url, fileId }));
         })
       );
+      const preparedGalleries = await Promise.all(
+        (item.catalogFields.attributeGalleries ?? []).map(async ({ name, value, images }) => ({
+          name,
+          value,
+          images: (
+            await Promise.all(
+              images.map(async ({ url, altText }) => {
+                const image = await prepareImportImage(url, errors, value + " image");
+                return image && { ...image, altText };
+              })
+            )
+          ).filter(Boolean),
+        }))
+      );
 
       // Process category image if present
       const preparedCategoryImage = item.product?.categoryImage
@@ -436,6 +448,7 @@ export const confirmCsvImport = async (req, res, next) => {
         preparedProductImages: resolvedProductImages.filter(Boolean),
         preparedVariantImagesList: resolvedVariantImagesList,
         preparedCategoryImage,
+        preparedGalleries: preparedGalleries.filter(({ images }) => images.length),
       };
     })
   );
@@ -453,8 +466,13 @@ export const confirmCsvImport = async (req, res, next) => {
 
   try {
     for (const prepared of preparedItems) {
-      const { item, preparedProductImages, preparedVariantImagesList, preparedCategoryImage } =
-        prepared;
+      const {
+        item,
+        preparedProductImages,
+        preparedVariantImagesList,
+        preparedCategoryImage,
+        preparedGalleries,
+      } = prepared;
 
       if (!item.valid) {
         errors.push(`Skipped "${item.product?.name || item.handle}": marked invalid`);
@@ -496,6 +514,7 @@ export const confirmCsvImport = async (req, res, next) => {
             ...item.catalogFields,
             slug,
             images: preparedProductImages,
+            attributeGalleries: preparedGalleries,
             optionTypes: item.product.optionTypes || [],
             category: categoryId,
             brand: brandId,

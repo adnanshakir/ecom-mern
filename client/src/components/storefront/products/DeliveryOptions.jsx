@@ -74,14 +74,7 @@ export function DeliveryOptions({ productId, variantId, quantity, disabled }) {
         {shown?.error ||
           (shown?.data &&
             (shown.data.serviceable
-              ? [
-                  "Delivery available",
-                  shown.data.cod ? "COD available" : "COD unavailable",
-                  shown.data.prepaid ? "Prepaid available" : "Prepaid unavailable",
-                  shown.data.estimatedDelivery,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")
+              ? ["Delivery available", shown.data.estimatedDelivery].filter(Boolean).join(" · ")
               : "Delivery unavailable"))}
       </p>
     </form>

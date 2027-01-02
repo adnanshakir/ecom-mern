@@ -70,22 +70,18 @@ export async function packageItems(items) {
 
 export async function checkoutEligibility(address) {
   assertDomesticAddress(address);
-  const { prepaid, cod } = await provider.checkServiceability(address.postalCode.trim());
-  return { prepaid: Boolean(prepaid), cod: Boolean(cod) };
+  const { prepaid } = await provider.checkServiceability(address.postalCode.trim());
+  return { prepaid: Boolean(prepaid) };
 }
 
-export async function shippingRates(items, address, method, eligibility) {
+export async function shippingRates(items, address, eligibility) {
   assertDomesticAddress(address);
   const pincode = address.postalCode.trim();
   const availability = eligibility ?? (await provider.checkServiceability(pincode));
-  if (!availability[method])
-    throw new ApiError(
-      422,
-      "Delivery is unavailable for the selected payment method",
-      "DELIVERY_UNAVAILABLE"
-    );
+  if (!availability.prepaid)
+    throw new ApiError(422, "Delivery is unavailable at this pincode", "DELIVERY_UNAVAILABLE");
   const { parcel, mrp } = await packageItems(items);
-  const options = await provider.getShippingRates({ parcel, pincode, method, mrp });
+  const options = await provider.getShippingRates({ parcel, pincode, mrp });
   if (options.some(({ chargePaise }) => !Number.isSafeInteger(chargePaise) || chargePaise < 0))
     throw new ApiError(502, "Invalid shipping rate");
   options.sort((a, b) => a.chargePaise - b.chargePaise || a.courier.localeCompare(b.courier));

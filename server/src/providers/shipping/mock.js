@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import ApiError from "../../utils/apiError.js";
 import { config } from "../../config/config.js";
-import { mockRemittances, mockRemittanceDetails } from "./mockRemittance.js";
 import { assertDomesticAddress } from "../../utils/shippingAddress.js";
 
 const pickup = {
@@ -21,50 +20,38 @@ export function simulateFault(fault) {
 }
 
 export const mockProvider = {
-  getRemittances: mockRemittances,
-  getRemittanceDetails: mockRemittanceDetails,
   async checkServiceability(pincode) {
     const prepaid = pincode !== "999999";
     return {
       pincode,
       serviceable: prepaid,
       prepaid,
-      cod: prepaid && pincode !== "888888",
       estimatedDelivery: prepaid ? "3-5 days" : null,
     };
   },
-  async getShippingRates({ parcel, method }) {
+  async getShippingRates({ parcel }) {
     const base =
       config.shippingFeePaise +
       Math.max(0, Math.ceil(parcel.weightKg) - 1) * config.shipping.mockExtraKg;
-    const codFeePaise = method === "cod" ? config.shipping.mockCodFee : 0;
     return [
       {
         courier: "Mock Surface",
         service: "surface",
-        chargePaise: base + codFeePaise,
-        codFeePaise,
+        chargePaise: base,
         estimatedDelivery: "3-5 days",
       },
       {
         courier: "Mock Express",
         service: "air",
-        chargePaise: base + config.shipping.mockExpressPremium + codFeePaise,
-        codFeePaise,
+        chargePaise: base + config.shipping.mockExpressPremium,
         estimatedDelivery: "1-2 days",
       },
     ];
   },
-  async createShipment({
-    order,
-    option,
-    fault,
-    bookingReference = order.orderNumber,
-    replacement = false,
-  }) {
+  async createShipment({ order, option, fault, bookingReference = order.orderNumber }) {
     simulateFault(fault);
     return {
-      awb: replacement ? "FWD-" + bookingReference : "MOCK" + randomUUID().replaceAll("-", ""),
+      awb: "MOCK" + randomUUID().replaceAll("-", ""),
       courier: option.courier,
       providerReference: bookingReference,
     };
@@ -74,7 +61,7 @@ export const mockProvider = {
     const availability = await this.checkServiceability(address.postalCode);
     if (!availability.prepaid)
       throw new ApiError(422, "Reverse pickup is unavailable at this pincode");
-    return this.getShippingRates({ parcel, method: "prepaid" });
+    return this.getShippingRates({ parcel });
   },
   async scheduleReversePickup({ reference, address, parcel, attempt, fault }) {
     simulateFault(fault);

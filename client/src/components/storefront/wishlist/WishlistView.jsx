@@ -96,7 +96,13 @@ export function WishlistView() {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {products.map((product) => {
+          {products.map((saved) => {
+            const preferred = saved.variants?.find(
+              (variant) => variant._id === saved.selectedVariantId
+            );
+            const product = preferred ? { ...saved, variants: [preferred] } : saved;
+            const href =
+              "/product/" + product.slug + (preferred ? "?variant=" + preferred._id : "");
             const thumbnail = product.images?.[0]?.url;
             const price = getDisplayPrice(product.variants);
             const inStock = isInStock(product.variants);
@@ -114,7 +120,7 @@ export function WishlistView() {
                 className="group relative flex flex-col rounded-lg border overflow-hidden transition-opacity"
                 style={{ opacity: isRemovePending ? 0.5 : 1 }}
               >
-                <Link href={`/product/${product.slug}`} className="relative block">
+                <Link href={href} className="relative block">
                   <div className="relative flex aspect-square items-center justify-center bg-muted overflow-hidden">
                     {thumbnail ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -138,10 +144,7 @@ export function WishlistView() {
                 </Link>
 
                 <div className="flex flex-1 flex-col gap-2 p-3">
-                  <Link
-                    href={`/product/${product.slug}`}
-                    className="line-clamp-1 text-sm font-medium hover:underline"
-                  >
+                  <Link href={href} className="line-clamp-1 text-sm font-medium hover:underline">
                     {product.name}
                   </Link>
                   <div className="flex items-baseline gap-1.5">

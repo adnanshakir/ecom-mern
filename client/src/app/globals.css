@@ -132,6 +132,11 @@
   html {
     @apply font-sans;
   }
+  html:has([data-admin-shell]),
+  body:has([data-admin-shell]) {
+    overflow: clip;
+    overscroll-behavior: none;
+  }
 }
 
 /* Global Custom Scrollbar Styling (WebKit) */

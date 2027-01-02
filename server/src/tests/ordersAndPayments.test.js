@@ -13,11 +13,8 @@ import CustomerProfile from "../models/customer/customer.model.js";
 import Order from "../models/customer/order.model.js";
 import Shipment from "../models/shipment.model.js";
 import Ndr from "../models/ndr.model.js";
-import Remittance, { RemittanceAudit, RemittanceDay } from "../models/remittance.model.js";
 import { indiaDateTime } from "../utils/shippingDates.js";
 import { mockProvider } from "../providers/shipping/mock.js";
-import { mockRemittanceDetails, mockRemittances } from "../providers/shipping/mockRemittance.js";
-import { syncDueRemittances } from "../services/remittance.js";
 import { reconcileShipmentCancellation, trackShipment } from "../services/shipping.js";
 import { syncDueCancellations, syncDueShipments } from "../services/shippingScheduler.js";
 import Cart from "../models/customer/cart.model.js";
@@ -278,7 +275,6 @@ describe("Controlled Razorpay checkout", () => {
         );
       },
     ],
-    ["COD", () => {}, "cod"],
     [
       "a changed merchandise price",
       () => ProductVariant.updateOne({ _id: variantA._id }, { $set: { price: 1.01 } }),
@@ -310,7 +306,7 @@ describe("Controlled Razorpay checkout", () => {
   ])("charges normal shipping for %s", async (_label, arrange, method = "prepaid") => {
     await arrange();
     const [delivery, checkout] = await Promise.all([rates(method), quote(method)]);
-    const shippingPaise = normalShippingPaise + (method === "cod" ? 3000 : 0);
+    const shippingPaise = normalShippingPaise;
     expect(delivery.status).toBe(200);
     expect(delivery.body.data.options[0].chargePaise).toBe(shippingPaise);
     expect(checkout.status).toBe(200);
@@ -1925,7 +1921,7 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
   });
 });
 
-describe("Shipping and COD checkout", () => {
+describe("Prepaid shipping and checkout", () => {
   const publicCall = (pincode) =>
     request(app).post("/api/shipping/serviceability").send({ pincode });
   const rates = (paymentMethod) =>
@@ -1938,16 +1934,66 @@ describe("Shipping and COD checkout", () => {
     return endpoint.set("Authorization", "Bearer " + adminToken);
   };
   async function checkout() {
-    await CustomerProfile.updateOne(
-      { "addresses._id": addressId },
-      { $set: { "addresses.$.fullName": "Test Recipient" } }
-    );
-    const r = await request(app)
-      .post("/api/customers/payments/orders")
-      .set("Cookie", customerCookies)
-      .send({ addressId, paymentMethod: "cod" });
-    expect(r.status).toBe(201);
-    return r.body.data.orderId;
+    const priorFetch = global.fetch;
+    const gatewayOrder = "order_shipping_" + new mongoose.Types.ObjectId();
+    const paymentId = "pay_shipping_" + new mongoose.Types.ObjectId();
+    let amount;
+    global.fetch = async (url, options) => {
+      if (url.endsWith("/orders")) {
+        amount = JSON.parse(options.body).amount;
+        return Response.json({ id: gatewayOrder, amount, currency: "INR" });
+      }
+      if (url.endsWith("/" + paymentId))
+        return Response.json({
+          id: paymentId,
+          order_id: gatewayOrder,
+          status: "captured",
+          amount,
+          amount_refunded: 0,
+          currency: "INR",
+        });
+      throw new Error("Unexpected checkout transport");
+    };
+    try {
+      const payments = (path) =>
+        request(app)
+          .post("/api/customers/payments/" + path)
+          .set("Cookie", customerCookies);
+      const placed = await payments("orders").send({ addressId });
+      expect(placed.status).toBe(201);
+      const paid = await payments("verify").send({
+        razorpay_order_id: gatewayOrder,
+        razorpay_payment_id: paymentId,
+        razorpay_signature: signRazorpay(gatewayOrder, paymentId),
+      });
+      expect(paid.body.data?.status).toBe("paid");
+      return placed.body.data.orderId;
+    } finally {
+      global.fetch = priorFetch;
+    }
+  }
+  function stubRefund(order) {
+    const paymentId = order.payment.razorpayPaymentId;
+    global.fetch = jest.fn(async (url) => {
+      if (url.endsWith("/" + paymentId))
+        return Response.json({
+          id: paymentId,
+          order_id: order.payment.razorpayOrderId,
+          status: "captured",
+          amount: order.totalPaise,
+          amount_refunded: 0,
+          currency: "INR",
+        });
+      if (url.endsWith("/refunds")) return Response.json({ items: [] });
+      if (url.endsWith("/refund"))
+        return Response.json({
+          id: "rfnd_shipping",
+          payment_id: paymentId,
+          amount: order.totalPaise,
+          status: "processed",
+        });
+      throw new Error("Unexpected refund transport");
+    });
   }
   async function booked() {
     const id = await checkout();
@@ -2116,16 +2162,15 @@ describe("Shipping and COD checkout", () => {
     expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(1);
     expect((await ProductVariant.findById(variantA.id)).stock).toBe(9);
     expect((await Order.findById(id)).payment).toMatchObject({
-      status: "pending",
+      status: "paid",
       refundStatus: "none",
     });
-    expect((await admin("post", id + "/rto/refund").send({ confirmed: true })).status).toBe(409);
+    expect((await admin("post", id + "/rto/refund").send({ confirmed: false })).status).toBe(400);
     const customer = await request(app)
       .get("/api/customers/payments/orders/" + id)
       .set("Cookie", customerCookies);
     expect(customer.body.data).toMatchObject({
       shipmentStatus: "return_received",
-      codPaymentDue: false,
     });
     expect(JSON.stringify(customer.body)).not.toContain("Customer refused delivery");
   });
@@ -2168,182 +2213,45 @@ describe("Shipping and COD checkout", () => {
     expect(carrier).toHaveBeenCalledTimes(2);
   });
 
-  it("reconciles remittance details without equating delivery, settlement and collection", async () => {
-    const id = await booked();
-    await reachDelivery(id);
-    await mockStatus(id, "delivered");
-    const date = indiaDateTime().slice(0, 10);
-    const sync = () => admin("post", "remittances/sync").send({ date });
-    const details = () => admin("get", "remittances/details?date=" + date);
-    expect((await admin("get", "remittances/pending")).body.data.records).toHaveLength(1);
-    expect(
-      (
-        await request(app)
-          .post("/api/shipping/remittances/sync")
-          .set("Authorization", "Bearer " + staffToken)
-          .send({ date })
-      ).status
-    ).toBe(403);
-    expect((await sync()).status).toBe(200);
-    expect((await details()).body.data.records).toEqual([]);
-    expect(
-      (
-        await admin("patch", `mock/${id}/status`).send({
-          collection: "collected",
-        })
-      ).status
-    ).toBe(200);
-    expect((await sync()).status).toBe(200);
-    expect((await details()).body.data.records[0].reconciliation.status).toBe("reconciled");
-    const auditCount = await RemittanceAudit.countDocuments();
-    expect((await sync()).status).toBe(200);
-    expect(await RemittanceAudit.countDocuments()).toBe(auditCount);
-    for (const [scenario, issue] of [
-      ["deductions", null],
-      ["mismatch", "reported_amount_differs_from_expected_cod"],
-      ["partial", "reported_amount_differs_from_expected_cod"],
-      ["duplicate", "duplicate_awb_entry"],
-      ["wrong_reference", "order_reference_mismatch"],
-      ["unknown", "unknown_awb"],
-      ["multiple", "multiple_summaries"],
-    ]) {
-      expect((await admin("patch", "mock/remittances").send({ date, scenario })).status).toBe(200);
-      expect((await sync()).status).toBe(200);
-      const records = (await details()).body.data.records;
-      const issues = records.flatMap((row) => row.reconciliation.issues);
-      if (issue) expect(issues).toContain(issue);
-      else expect(issues).toEqual([]);
-    }
-    expect((await admin("get", "remittances?date=" + date)).body.data.records).toHaveLength(2);
-    const setScenario = (scenario) => admin("patch", "mock/remittances").send({ date, scenario });
-    await setScenario("mismatch");
-    await sync();
-    const stale = (await details()).body.data.records[0];
-    await setScenario("partial");
-    await sync();
-    const current = (await details()).body.data.records[0];
-    expect(current._id).toBe(stale._id);
-    expect(current.evidenceVersion).not.toBe(stale.evidenceVersion);
-    const review = (row) =>
-      admin("post", "remittances/review").send({
-        id: row._id,
-        evidenceVersion: row.evidenceVersion,
-        note: "Checked with carrier",
-      });
-    expect((await review(stale)).status).toBe(409);
-    expect((await details()).body.data.records[0].reconciliation.review).toBeUndefined();
-    expect((await review(current)).status).toBe(200);
-    await setScenario("matching");
-    await sync();
-    expect((await details()).body.data.records[0].reconciliation.status).toBe("reconciled");
-    expect((await admin("get", "remittances?date=" + date)).body.data.records).toHaveLength(1);
-    expect(
-      await Remittance.countDocuments({
-        date,
-        type: "summary",
-        superseded: true,
-      })
-    ).toBe(1);
-    expect(
-      await RemittanceAudit.exists({
-        record: current._id,
-        "previous.reconciliation.review.note": "Checked with carrier",
-      })
-    ).toBeTruthy();
-    await setScenario("missing");
-    await sync();
-    expect((await details()).body.data.records).toEqual([]);
-    expect(
-      await Remittance.countDocuments({
-        date,
-        type: "detail",
-        superseded: true,
-      })
-    ).toBe(2);
-    expect((await admin("get", "remittances/pending")).body.data.records).toHaveLength(1);
-    await Remittance.create({
-      mode: "production",
-      provider: "ithink",
-      date,
-      type: "summary",
-      key: "PROD",
-    });
-    expect(
-      (await admin("get", "remittances?date=" + date)).body.data.records.every(
-        (row) => row.mode === "mock"
-      )
-    ).toBe(true);
-  });
-
-  it("paginates mock remittances within the requested India calendar date", async () => {
-    const id = await booked();
-    const order = await Order.findById(id).lean();
-    const date = "2026-12-15";
-    const collectedAtMidnight = new Date("2026-12-14T18:30:00.000Z");
-    const fixtures = Array.from({ length: 104 }, (_, index) => {
-      const _id = new mongoose.Types.ObjectId();
-      return {
-        order: { ...order, _id, orderNumber: "COD-DATE-" + index },
-        shipment: {
-          _id,
-          mode: "mock",
-          provider: "mock",
-          status: "delivered",
-          awb: "DATE-" + index,
-          codCollection:
-            index < 51
-              ? { status: "collected", remittanceDate: "2026-12-14" }
-              : { status: "collected", at: collectedAtMidnight },
-        },
-      };
-    });
-    fixtures.at(-1).shipment.codCollection.at = new Date("2026-12-15T18:30:00.000Z");
-    fixtures.at(-2).shipment.codCollection = {
-      status: "collected",
-      remittanceDate: date,
-    };
-    await Order.insertMany(fixtures.map((entry) => entry.order));
-    await Shipment.insertMany(fixtures.map((entry) => entry.shipment));
-    const details = await mockRemittanceDetails(date);
-    expect(details).toHaveLength(52);
-    expect(details[0].awb).toBe("DATE-51");
-    expect(details.at(-1).awb).toBe("DATE-102");
-    expect(await mockRemittances(date)).toMatchObject([
-      { codGeneratedPaise: 52 * order.totalPaise },
-    ]);
-  });
-
-  it("keeps fetching an older settlement with only a partial set of detail rows", async () => {
-    const id = await booked();
-    await reachDelivery(id);
-    await mockStatus(id, "delivered");
-    const shipment = await Shipment.findById(id).lean();
-    const date = indiaDateTime(new Date(Date.now() - 3 * 86400_000)).slice(0, 10);
-    const amountPaise = (await Order.findById(id)).totalPaise;
-    await Shipment.updateOne(
+  it("blocks COD checkout and remittance mutations while keeping historical orders readable", async () => {
+    const id = await checkout();
+    await Order.updateOne(
       { _id: id },
-      { $set: { codCollection: { status: "collected", amountPaise } } }
+      {
+        $set: {
+          "payment.method": "cod",
+          "payment.status": "pending",
+          codConfirmedAt: new Date(),
+          codFeePaise: 3000,
+          shippingPaise: 10000,
+        },
+      }
     );
-    const summary = jest.spyOn(mockProvider, "getRemittances").mockResolvedValue([
-      {
-        remittanceId: "partial-settlement",
-        codGeneratedPaise: amountPaise * 2,
-      },
-    ]);
-    jest.spyOn(mockProvider, "getRemittanceDetails").mockResolvedValue([
-      {
-        awb: shipment.awb,
-        orderReference: shipment.bookingReference,
-        amountPaise,
-      },
-    ]);
-    expect((await admin("post", "remittances/sync").send({ date })).status).toBe(200);
-    const detail = await Remittance.findOne({ date, type: "detail" }).lean();
-    expect(detail.reconciliation.status).toBe("reconciled");
-    await RemittanceDay.updateOne({ _id: "mock:" + date }, { $set: { nextSyncAt: new Date(0) } });
-    summary.mockClear();
-    await syncDueRemittances();
-    expect(summary).toHaveBeenCalledWith(date);
+    const read = await request(app)
+      .get("/api/customers/payments/orders/" + id)
+      .set("Cookie", customerCookies);
+    expect(read.body.data).toMatchObject({
+      codFeePaise: 3000,
+      shippingPaise: 10000,
+      payment: { method: "cod" },
+    });
+    expect(read.body.data.cancellationEligible).toBe(false);
+    for (const path of ["quote", "orders"]) {
+      const rejected = await request(app)
+        .post("/api/customers/payments/" + path)
+        .set("Cookie", customerCookies)
+        .send({ addressId, paymentMethod: "cod" });
+      expect(rejected.status).toBe(400);
+      expect(rejected.body.message).toMatch(/online prepaid/i);
+    }
+    expect((await rates("cod")).status).toBe(400);
+    expect((await admin("post", "create").send({ orderId: id })).status).toBe(409);
+    expect(
+      (await admin("post", id + "/cod/confirm-collection").send({ confirmed: true })).status
+    ).toBe(404);
+    expect((await admin("get", "remittances")).status).toBe(404);
+    expect(await Order.countDocuments()).toBe(1);
+    expect(await ProductVariant.findById(variantA.id)).toMatchObject({ stock: 8 });
   });
 
   it("does not reconcile or restore stock when pickup wins a pending cancellation", async () => {
@@ -2366,7 +2274,7 @@ describe("Shipping and COD checkout", () => {
     expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(0);
   });
 
-  it("retains cancelled booking history after delayed shipment-only confirmation and flags its AWB remittance", async () => {
+  it("retains cancelled booking history after delayed shipment-only confirmation", async () => {
     const id = await booked();
     const original = await Shipment.findById(id).lean();
     await admin("patch", `mock/${id}/status`).send({
@@ -2384,25 +2292,11 @@ describe("Shipping and COD checkout", () => {
     expect((await Shipment.findById(id)).awb).not.toEqual(original.awb);
     await reachDelivery(id);
     await mockStatus(id, "delivered");
-    const date = indiaDateTime().slice(0, 10);
-    jest.spyOn(mockProvider, "getRemittances").mockResolvedValue([{ remittanceId: "historical" }]);
-    jest.spyOn(mockProvider, "getRemittanceDetails").mockResolvedValue([
-      {
-        awb: original.awb,
-        orderReference: original.bookingReference,
-        amountPaise: 100,
-        deliveredAt: null,
-      },
+    const replacement = await Shipment.findById(id).lean();
+    expect(replacement.previousBookings).toMatchObject([
+      { awb: original.awb, status: "cancelled" },
     ]);
-    expect((await admin("post", "remittances/sync").send({ date })).status).toBe(200);
-    const response = await admin("get", "remittances/details?date=" + date);
-    expect(response.body.data.records[0].reconciliation).toMatchObject({
-      orderId: id,
-      historical: true,
-      status: "disputed",
-      bookingReference: original.bookingReference,
-      issues: ["booking_not_delivered"],
-    });
+    expect(replacement.status).toBe("delivered");
   });
   it("validates the saved recipient before calculating a checkout quote or creating a payment", async () => {
     await CustomerProfile.updateOne(
@@ -2413,7 +2307,6 @@ describe("Shipping and COD checkout", () => {
     for (const [path, body] of [
       ["quote", { addressId }],
       ["orders", { addressId }],
-      ["orders", { addressId, paymentMethod: "cod" }],
     ]) {
       const response = await request(app)
         .post("/api/customers/payments/" + path)
@@ -2451,43 +2344,34 @@ describe("Shipping and COD checkout", () => {
     });
     expect((await admin("post", "create").send({ orderId })).status).toBe(201);
   });
-  it("returns both payment eligibility flags and blocks an ineligible submission", async () => {
-    const quote = (paymentMethod) =>
-      request(app)
-        .post("/api/customers/payments/quote")
-        .set("Cookie", customerCookies)
-        .send({ addressId, paymentMethod });
-    for (const [postalCode, eligibility] of [
-      ["400001", { prepaid: true, cod: true }],
-      ["888888", { prepaid: true, cod: false }],
-      ["999999", { prepaid: false, cod: false }],
+  it("uses prepaid serviceability and blocks orders to unsupported delivery addresses", async () => {
+    for (const [postalCode, prepaid] of [
+      ["400001", true],
+      ["888888", true],
+      ["999999", false],
     ]) {
       await CustomerProfile.updateOne(
         { "addresses._id": addressId },
         { $set: { "addresses.$.postalCode": postalCode } }
       );
-      const response = await quote("cod");
+      const response = await request(app)
+        .post("/api/customers/payments/quote")
+        .set("Cookie", customerCookies)
+        .send({ addressId });
       expect(response.status).toBe(200);
-      expect(response.body.data.eligibility).toEqual(eligibility);
-      expect(Boolean(response.body.data.delivery)).toBe(eligibility.cod);
-      if (!eligibility.cod) {
-        const order = await request(app)
-          .post("/api/customers/payments/orders")
-          .set("Cookie", customerCookies)
-          .send({ addressId, paymentMethod: "cod" });
-        expect(order.status).toBe(422);
-      }
+      expect(response.body.data.eligibility).toEqual({ prepaid });
+      expect(Boolean(response.body.data.delivery)).toBe(prepaid);
     }
+    const rejected = await request(app)
+      .post("/api/customers/payments/orders")
+      .set("Cookie", customerCookies)
+      .send({ addressId });
+    expect(rejected.status).toBe(422);
     expect(await Order.countDocuments()).toBe(0);
   });
 
-  it("keeps alternative payment eligibility when one method has no carrier rate", async () => {
-    const ratesForMethod = mockProvider.getShippingRates.bind(mockProvider);
-    jest
-      .spyOn(mockProvider, "getShippingRates")
-      .mockImplementation((input) =>
-        input.method === "prepaid" ? Promise.resolve([]) : ratesForMethod(input)
-      );
+  it("blocks checkout when prepaid shipping has no carrier rate", async () => {
+    jest.spyOn(mockProvider, "getShippingRates").mockResolvedValue([]);
     const quote = (paymentMethod) =>
       request(app)
         .post("/api/customers/payments/quote")
@@ -2496,12 +2380,11 @@ describe("Shipping and COD checkout", () => {
     const prepaid = await quote("prepaid");
     expect(prepaid.status).toBe(200);
     expect(prepaid.body.data).toMatchObject({
-      eligibility: { prepaid: true, cod: true },
+      eligibility: { prepaid: true },
       deliveryError: { code: "NO_ELIGIBLE_COURIER" },
       pricing: { canCheckout: false },
     });
     expect(prepaid.body.data.delivery).toBeUndefined();
-    expect((await quote("cod")).body.data.pricing.canCheckout).toBe(true);
     const order = await request(app)
       .post("/api/customers/payments/orders")
       .set("Cookie", customerCookies)
@@ -2510,36 +2393,20 @@ describe("Shipping and COD checkout", () => {
     expect(await Order.countDocuments()).toBe(0);
   });
 
-  it("enforces conflicting payment policies for guests and customer checkout", async () => {
-    const { category, brand } = await Product.findById(variantA.product).lean();
-    const other = await Product.create({
-      name: "COD-only case",
-      slug: "cod-only-case",
-      category,
-      brand,
-      status: "active",
-      paymentPolicy: "cod_only",
-    });
-    await ProductVariant.updateOne({ _id: variantB._id }, { product: other._id });
-    await Product.updateOne({ _id: variantA.product }, { paymentPolicy: "prepaid_only" });
-    const items = [variantA, variantB].map(({ id }) => ({ variantId: id, quantity: 1 }));
-    const guest = await request(app).post("/api/customers/cart/quote").send({ items });
-    expect(guest.body.data).toMatchObject({
-      eligibility: { prepaid: false, cod: false },
-      pricing: { canCheckout: false },
-    });
-    expect(guest.body.data.eligibilityReasons.cod.products[0].id).toBe(String(variantA.product));
-    const select = (paymentMethod, variantId) =>
-      request(app)
-        .post("/api/customers/payments/orders")
-        .set("Cookie", customerCookies)
-        .send({ addressId, paymentMethod, variantId, quantity: 1 });
-    expect((await select("cod", variantA.id)).body.code).toBe("PRODUCT_PAYMENT_RESTRICTED");
-    expect((await select("prepaid", variantB.id)).body.code).toBe("PRODUCT_PAYMENT_RESTRICTED");
-    expect(await Order.countDocuments()).toBe(0);
+  it("ignores obsolete product payment flags on existing catalog records", async () => {
+    await Product.collection.updateOne(
+      { _id: variantA.product },
+      { $set: { paymentPolicy: "cod_only" } }
+    );
+    const quote = await request(app)
+      .post("/api/customers/payments/quote")
+      .set("Cookie", customerCookies)
+      .send({ addressId });
+    expect(quote.body.data.pricing.canCheckout).toBe(true);
+    expect(quote.body.data.items[0].variant.product).not.toHaveProperty("paymentPolicy");
   });
 
-  it("waives carriage only when every item is free and retains the COD surcharge and carrier quote", async () => {
+  it("waives carriage only when every item is free and preserves the carrier quote", async () => {
     const { category, brand } = await Product.findById(variantA.product).lean();
     const other = await Product.create({
       name: "Standard case",
@@ -2554,14 +2421,13 @@ describe("Shipping and COD checkout", () => {
       request(app)
         .post("/api/customers/payments/quote")
         .set("Cookie", customerCookies)
-        .send({ addressId, paymentMethod: "cod", ...selection });
+        .send({ addressId, ...selection });
     const onlyFree = await quote({ variantId: variantA.id, quantity: 1 });
     expect(onlyFree.body.data.pricing).toMatchObject({
       shippingPaise: 0,
-      codFeePaise: 3000,
       canCheckout: true,
     });
-    expect(onlyFree.body.data.delivery.options[0].carrierChargePaise).toBeGreaterThan(3000);
+    expect(onlyFree.body.data.delivery.options[0].carrierChargePaise).toBeGreaterThan(0);
     const mixed = await quote();
     expect(mixed.body.data.pricing.shippingPaise).toBeGreaterThan(0);
     await CustomerProfile.updateOne(
@@ -2573,17 +2439,14 @@ describe("Shipping and COD checkout", () => {
     ).toBe(false);
   });
 
-  it("checks pincodes and quotes prepaid and COD from stored cart data", async () => {
+  it("quotes prepaid from stored cart data", async () => {
     expect((await publicCall("01234")).status).toBe(400);
     expect((await publicCall("999999")).body.data.serviceable).toBe(false);
-    expect((await publicCall("888888")).body.data.cod).toBe(false);
     expect((await publicCall("400001")).body.data.prepaid).toBe(true);
     const prepaid = (await rates("prepaid")).body.data;
     expect(prepaid.options).toHaveLength(2);
     expect(prepaid.parcel).toMatchObject({ sample: true, weightKg: 0.8, heightCm: 8 });
-    expect((await rates("cod")).body.data.options[0].chargePaise).toBeGreaterThan(
-      prepaid.options[0].chargePaise
-    );
+    expect((await rates("cod")).status).toBe(400);
   });
   it("lets admins complete older paid orders without allowing carrier-managed transitions", async () => {
     const id = await checkout();
@@ -2708,8 +2571,8 @@ describe("Shipping and COD checkout", () => {
     expect((await getStats()).body.data).toMatchObject({
       newCount: 1,
       pendingCount: 1,
-      todayCount: 0,
-      todayRevenue: 0,
+      todayCount: 1,
+      todayRevenue: 3700,
     });
     const create = () => admin("post", "create").send({ orderId });
     expect((await request(app).post("/api/shipping/create").send({ orderId })).status).toBe(401);
@@ -2783,7 +2646,7 @@ describe("Shipping and COD checkout", () => {
       expect((await adminDetail()).body.data.orderStatus).toBe(orderStatus);
       expect((await customerDetail()).body.data.orderStatus).toBe(orderStatus);
       if (status === "out_for_delivery") {
-        expect((await getStats()).body.data).toMatchObject({ pendingCount: 1, todayRevenue: 0 });
+        expect((await getStats()).body.data).toMatchObject({ pendingCount: 1, todayRevenue: 3700 });
       }
       if (status === "picked_up")
         expect(
@@ -2795,7 +2658,7 @@ describe("Shipping and COD checkout", () => {
         ).toBe(409);
     }
     expect((await patch({ status: "delivered" })).status).toBe(409);
-    expect((await Order.findById(orderId)).payment.status).toBe("pending");
+    expect((await Order.findById(orderId)).payment.status).toBe("paid");
     expect(
       (
         await request(app)
@@ -2818,50 +2681,6 @@ describe("Shipping and COD checkout", () => {
       ).status
     ).toBe(404);
   });
-  it("cancels an owned COD order and restores booked inventory once", async () => {
-    global.fetch = jest.fn();
-    const id = await checkout();
-    expect((await admin("post", "create").send({ orderId: id })).status).toBe(201);
-    for (let i = 0; i < 2; i++) {
-      const result = await request(app)
-        .post("/api/customers/payments/orders/" + id + "/cancel")
-        .set("Cookie", customerCookies);
-      expect(result.body.data?.orderStatus).toBe("cancelled");
-    }
-    expect((await ProductVariant.findById(variantA._id)).stock).toBe(10);
-    expect((await Order.findById(id)).payment.status).toBe("pending");
-    expect(global.fetch).not.toHaveBeenCalled();
-  });
-  it("restores unbooked COD stock once under concurrent customer and admin cancellation", async () => {
-    global.fetch = jest.fn();
-    await Cart.updateOne(
-      { customer: customerProfile.id },
-      { $pull: { items: { variant: variantB.id } } }
-    );
-    const id = await checkout();
-    const path = `/api/orders/${id}/cancel`;
-    expect(
-      (
-        await request(app)
-          .post(path)
-          .set("Authorization", "Bearer " + staffToken)
-      ).status
-    ).toBe(403);
-    const results = await Promise.all([
-      request(app)
-        .post(path)
-        .set("Authorization", "Bearer " + adminToken),
-      request(app)
-        .post(`/api/customers/payments/orders/${id}/cancel`)
-        .set("Cookie", customerCookies),
-    ]);
-    expect(results.map((result) => result.status)).toEqual([200, 200]);
-    expect(await Shipment.findById(id)).toBeNull();
-    expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(1);
-    expect((await ProductVariant.findById(variantA.id)).stock).toBe(10);
-    expect(global.fetch).not.toHaveBeenCalled();
-  });
-
   it("reconciles duplicate and stale carrier scans through manual sync and the scheduler entry point", async () => {
     const id = await checkout();
     expect((await admin("post", "create").send({ orderId: id })).status).toBe(201);
@@ -2921,6 +2740,7 @@ describe("Shipping and COD checkout", () => {
     jest
       .spyOn(mockProvider, "trackShipment")
       .mockResolvedValue({ status: "cancelled", providerStatus: "cancelled", history: [] });
+    stubRefund(await Order.findById(id));
     expect((await admin("post", id + "/sync")).body.data.status).toBe("cancelled");
     expect((await Order.findById(id)).orderStatus).toBe("cancelled");
     expect((await admin("post", "create").send({ orderId: id })).status).toBe(409);
@@ -2928,7 +2748,7 @@ describe("Shipping and COD checkout", () => {
     expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(1);
   });
 
-  it("separates and snapshots product discount, weight pricing and the COD fee", async () => {
+  it("separates and snapshots product discount, weight pricing", async () => {
     await Cart.updateOne(
       { customer: customerProfile.id },
       {
@@ -2950,27 +2770,21 @@ describe("Shipping and COD checkout", () => {
         .post("/api/customers/payments/quote")
         .set("Cookie", customerCookies)
         .send({ addressId, paymentMethod });
-    const [cod, prepaid] = await Promise.all([quote("cod"), quote("prepaid")]);
-    expect(cod.body.data?.pricing).toMatchObject({
+    const prepaid = await quote("prepaid");
+    expect(prepaid.body.data?.pricing).toMatchObject({
       listSubtotalPaise: 74900,
       discountPaise: 15000,
       shippingPaise: 12500,
-      codFeePaise: 3000,
-      totalPaise: 75400,
-    });
-    expect(prepaid.body.data?.pricing).toMatchObject({
-      shippingPaise: 12500,
-      codFeePaise: 0,
       totalPaise: 72400,
     });
+    expect(prepaid.body.data.pricing).not.toHaveProperty("codFeePaise");
     const id = await checkout();
     await ProductVariant.updateOne({ _id: variantA.id }, { $set: { price: 999, salePrice: 899 } });
     expect(await Order.findById(id)).toMatchObject({
-      total: 754,
-      shipping: 155,
+      total: 724,
+      shipping: 125,
       productDiscountPaise: 15000,
       shippingPaise: 12500,
-      codFeePaise: 3000,
     });
   });
 
@@ -2978,7 +2792,7 @@ describe("Shipping and COD checkout", () => {
     const quote = await request(app)
       .post("/api/customers/payments/quote")
       .set("Cookie", customerCookies)
-      .send({ addressId, paymentMethod: "cod" });
+      .send({ addressId });
     await CustomerProfile.updateOne(
       { "addresses._id": addressId },
       { $set: { "addresses.$.postalCode": "400002" } }
@@ -2986,7 +2800,7 @@ describe("Shipping and COD checkout", () => {
     const result = await request(app)
       .post("/api/customers/payments/orders")
       .set("Cookie", customerCookies)
-      .send({ addressId, paymentMethod: "cod", quoteId: quote.body.data.pricing.quoteId });
+      .send({ addressId, quoteId: quote.body.data.pricing.quoteId });
     expect(result.body.code).toBe("QUOTE_CHANGED");
     expect(await Order.countDocuments()).toBe(0);
   });
@@ -3008,7 +2822,7 @@ describe("Shipping and COD checkout", () => {
     for (let i = 0; i < 2; i++)
       expect((await admin("post", orderId + "/cancel")).body.data.status).toBe("cancelled");
     const order = await Order.findById(orderId);
-    expect(order.payment.status).toBe("pending");
+    expect(order.payment.status).toBe("paid");
     expect(order.orderStatus).toBe("placed");
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
   });
@@ -3060,23 +2874,11 @@ describe("Shipping and COD checkout", () => {
     expect(await Order.findById(id)).toMatchObject({
       orderStatus: "packed",
       shippingBookingActive: true,
-      payment: { status: "pending" },
+      payment: { status: "paid" },
     });
     expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
     expect(await InventoryMovement.countDocuments({ order: id, type: "return" })).toBe(0);
     expect(global.fetch).not.toHaveBeenCalled();
-  });
-  it("consumes a COD cart once when two checkouts arrive together", async () => {
-    await ProductVariant.updateMany({}, { $set: { stock: 10 } });
-    const place = () =>
-      request(app)
-        .post("/api/customers/payments/orders")
-        .set("Cookie", customerCookies)
-        .send({ addressId, paymentMethod: "cod" });
-    const responses = await Promise.all([place(), place()]);
-    expect(responses.filter((r) => r.status === 201)).toHaveLength(1);
-    expect(await Order.countDocuments()).toBe(1);
-    expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
   });
   it("holds ambiguous bookings until AWB recovery and rejects cancelled and unpaid orders", async () => {
     const orderId = await checkout();
@@ -3085,10 +2887,10 @@ describe("Shipping and COD checkout", () => {
     expect((await create()).status).toBe(409);
     await Order.updateOne(
       { _id: orderId },
-      { $set: { orderStatus: "placed", "payment.method": "razorpay" } }
+      { $set: { orderStatus: "placed", "payment.status": "pending" } }
     );
     expect((await create()).status).toBe(409);
-    await Order.updateOne({ _id: orderId }, { $set: { "payment.method": "cod" } });
+    await Order.updateOne({ _id: orderId }, { $set: { "payment.status": "paid" } });
     expect((await create({ fault: "timeout" })).status).toBe(504);
     expect((await admin("get", orderId + "/invoice")).status).toBe(409);
     expect((await admin("get", orderId + "/awb")).status).toBe(409);

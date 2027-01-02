@@ -30,7 +30,10 @@ router.param("id", (req, res, next, id) =>
 );
 const checkoutSelection = cartLineSchema
   .partial()
-  .extend({ addressId: objectId.optional(), paymentMethod: z.enum(["prepaid", "cod"]).optional() })
+  .extend({
+    addressId: objectId.optional(),
+    paymentMethod: z.literal("prepaid", "Online prepaid payment is required").optional(),
+  })
   .refine(
     ({ variantId, quantity }) => (variantId === undefined) === (quantity === undefined),
     "Supply a variant and quantity together"
@@ -54,10 +57,16 @@ router.post(
 );
 router.post("/orders/:id/retry", gatewayLimiter, authenticateCustomer, retryPayment);
 router.get("/orders/:id", authenticateCustomer, customerOrderDetail);
-router.post("/orders/:id/cancel", gatewayLimiter, authenticateCustomer, async (req, res) => {
-  const order = await cancelOrder(req.params.id, undefined, req.customerProfile._id);
-  res.json({ success: true, data: { orderStatus: order.orderStatus } });
-});
+router.post(
+  "/orders/:id/cancel",
+  gatewayLimiter,
+  authenticateCustomer,
+  validate(z.strictObject({}).default({})),
+  async (req, res) => {
+    const order = await cancelOrder(req.params.id, undefined, req.customerProfile._id);
+    res.json({ success: true, data: { orderStatus: order.orderStatus } });
+  }
+);
 router.get("/orders", authenticateCustomer, getCustomerOrders);
 router.post("/verify", gatewayLimiter, authenticateCustomerSession, verifyPayment);
 router.post("/reconcile", gatewayLimiter, authenticateCustomerSession, reconcilePayment);

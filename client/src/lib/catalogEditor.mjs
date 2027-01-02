@@ -3,6 +3,34 @@ export const combinationKey = (options) =>
     options.map(({ name, value }) => [name.trim().toLowerCase(), value.trim().toLowerCase()]).sort()
   );
 
+export function newSku(options = []) {
+  const suffix = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(5)), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  )
+    .join("")
+    .toUpperCase();
+  const labels = options
+    .slice(0, 2)
+    .map(({ value }) =>
+      value
+        .toUpperCase()
+        .replace(/[^A-Z0-9]/g, "")
+        .slice(0, 6)
+    )
+    .filter(Boolean);
+  return ["FB", ...labels, suffix].join("-");
+}
+
+export const variationDefaults = {
+  price: "",
+  salePrice: "",
+  costPrice: "",
+  openingStock: 0,
+  lowStockThreshold: 5,
+  minPurchaseQuantity: 1,
+  maxPurchaseQuantity: "",
+};
+
 export function generateCombinations(attributes) {
   const types = attributes.map(({ name, values }) => ({
     name: name.trim(),

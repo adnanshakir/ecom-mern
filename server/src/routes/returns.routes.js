@@ -9,7 +9,7 @@ import Order from "../models/customer/order.model.js";
 import { objectId } from "../validations/shared.js";
 import ApiError from "../utils/apiError.js";
 import { indiaDateTime } from "../utils/shippingDates.js";
-import { returnReasons, returnTypes } from "../services/returnPolicies.js";
+import { returnReasons } from "../services/returnPolicies.js";
 import {
   applyReturnAction,
   assertReturnsEnabled,
@@ -19,13 +19,13 @@ import {
   quoteReverse,
   reverseLabel,
   returnListFilter,
-  returnStatuses,
   returnView,
 } from "../services/returnRequests.js";
 
 const key = z.uuid();
 const reason = z.string().trim().min(3).max(1000);
 const quantity = z.number().int().min(1).max(10000);
+const itemIndex = z.number().int().nonnegative();
 const reference = z
   .string()
   .trim()
@@ -50,33 +50,28 @@ const image = z
       return bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"));
     return bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
   }, "Use a JPEG, PNG, or WebP image up to 250 KB");
-const submission = z
-  .strictObject({
-    key,
-    itemIndex: z.number().int().min(0),
-    type: z.enum(returnTypes),
-    quantity,
-    reason: z.enum(returnReasons),
-    description: z.string().trim().max(2000).default(""),
-    replacementVariantId: objectId.optional(),
-    evidence: z.array(image).max(3).default([]),
-    assisted: z.boolean().default(false),
-  })
-  .refine(
-    ({ type, replacementVariantId, assisted }) =>
-      type === "exchange" ? Boolean(replacementVariantId) || assisted : !replacementVariantId,
-    "Select the replacement variant for an exchange"
-  );
+const submission = z.strictObject({
+  key,
+  type: z.literal("return", "Only full-order returns are supported").optional(),
+  reason: z.enum(returnReasons),
+  description: z.string().trim().max(2000).default(""),
+  evidence: z.array(image).max(3).default([]),
+});
 const fault = z.enum(["timeout", "failure"]).optional();
 const confirmation = z.literal(true);
 const action = z.discriminatedUnion("action", [
   z.strictObject({ action: z.enum(["review", "complete"]), key }),
   z.strictObject({
-    action: z.enum(["approve", "cancel", "cancel_pickup", "initiate_refund"]),
+    action: z.enum(["approve", "cancel", "cancel_pickup", "approve_refund", "initiate_refund"]),
     key,
     confirmed: confirmation,
   }),
-  z.strictObject({ action: z.literal("reject"), key, reason, confirmed: confirmation }),
+  z.strictObject({
+    action: z.enum(["reject", "reject_refund"]),
+    key,
+    reason,
+    confirmed: confirmation,
+  }),
   z.strictObject({ action: z.literal("note"), key, reason }),
   z.strictObject({
     action: z.enum(["schedule_pickup", "retry_pickup"]),
@@ -93,12 +88,14 @@ const action = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("receive"),
     key,
+    itemIndex,
     confirmed: confirmation,
     quantity: z.number().int().min(0).max(10000),
   }),
   z.strictObject({
     action: z.literal("inspect"),
     key,
+    itemIndex,
     confirmed: confirmation,
     quantity,
     reason,
@@ -112,35 +109,11 @@ const action = z.discriminatedUnion("action", [
     ]),
   }),
   z.strictObject({
-    action: z.literal("resolve"),
-    key,
-    confirmed: confirmation,
-    reason,
-    deliveryAt: occurredAt.optional(),
-    replacementVariantId: objectId.optional(),
-  }),
-  z.strictObject({ action: z.literal("settle_cod"), key, confirmed: confirmation, reference }),
-  z.strictObject({
-    action: z.literal("reselect"),
-    key,
-    confirmed: confirmation,
-    reason,
-    replacementVariantId: objectId,
-  }),
-  z.strictObject({ action: z.literal("dispatch"), key, confirmed: confirmation, fault }),
-  z.strictObject({
     action: z.literal("carrier_event"),
     key,
     reference,
     occurredAt,
-    leg: z.enum(["reverse", "replacement"]),
-    outcome: z.enum([
-      "pickup_failed",
-      "picked_up",
-      "in_transit",
-      "received_at_warehouse",
-      "delivered",
-    ]),
+    outcome: z.enum(["pickup_failed", "picked_up", "in_transit", "received_at_warehouse"]),
   }),
   z.strictObject({
     action: z.literal("refund_event"),
@@ -156,9 +129,11 @@ const action = z.discriminatedUnion("action", [
 const filter = z.strictObject({
   orderId: objectId.optional(),
   page: z.coerce.number().int().min(1).max(10000).default(1),
-  type: z.enum(returnTypes).optional(),
-  status: z.enum(returnStatuses).optional(),
-  queue: z.enum(["approval", "pickup", "inspection", "refund", "replacement"]).optional(),
+  status: z
+    .string()
+    .regex(/^[a-z_]{1,40}$/)
+    .optional(),
+  queue: z.enum(["approval", "pickup", "inspection", "refund"]).optional(),
   search: z.string().trim().min(1).max(100).optional(),
   from: date.optional(),
   to: date.optional(),
@@ -177,7 +152,7 @@ for (const [router, authentication] of [
   [customerReturns, [authenticateCustomer]],
   [adminReturns, fulfillmentAdmin],
 ]) {
-  router.use(assertReturnsEnabled, ...authentication);
+  router.use(...authentication);
   for (const param of ["id", "orderId"])
     router.param(param, (req, res, next, value) =>
       next(objectId.safeParse(value).success ? undefined : new ApiError(400, "Invalid identifier"))
@@ -205,8 +180,13 @@ customerReturns.get("/", (req, res) => list(req, res));
 customerReturns.get("/orders/:orderId/eligibility", async (req, res) =>
   send(res, await inspectEligibility(req.params.orderId, customerId(req)))
 );
-customerReturns.post("/orders/:orderId", mutations, validate(submission), async (req, res) =>
-  send(res, returnView(await openReturn(req.params.orderId, customerId(req), req.body)), 201)
+customerReturns.post(
+  "/orders/:orderId",
+  assertReturnsEnabled,
+  mutations,
+  validate(submission),
+  async (req, res) =>
+    send(res, returnView(await openReturn(req.params.orderId, customerId(req), req.body)), 201)
 );
 customerReturns.get("/:id", async (req, res) =>
   send(res, returnView(await getReturn(req.params.id, customerId(req))))
@@ -219,6 +199,7 @@ customerReturns.get("/:id/tracking", async (req, res) => {
 });
 customerReturns.post(
   "/:id/cancel",
+  assertReturnsEnabled,
   mutations,
   validate(z.strictObject({ key, confirmed: confirmation })),
   async (req, res) =>
@@ -236,12 +217,17 @@ customerReturns.post(
 );
 
 adminReturns.get("/", (req, res) => list(req, res, true));
-adminReturns.post("/orders/:orderId", mutations, validate(submission), async (req, res) =>
-  send(
-    res,
-    returnView(await openReturn(req.params.orderId, null, req.body, req.user.id), true),
-    201
-  )
+adminReturns.post(
+  "/orders/:orderId",
+  assertReturnsEnabled,
+  mutations,
+  validate(submission),
+  async (req, res) =>
+    send(
+      res,
+      returnView(await openReturn(req.params.orderId, null, req.body, req.user.id), true),
+      201
+    )
 );
 adminReturns.get("/:id", async (req, res) => {
   const entry = await getReturn(req.params.id);
@@ -254,13 +240,18 @@ adminReturns.get("/:id", async (req, res) => {
     orderTotalPaise: order?.totalPaise,
   });
 });
-adminReturns.get("/:id/pickup/quote", async (req, res) =>
+adminReturns.get("/:id/pickup/quote", assertReturnsEnabled, async (req, res) =>
   send(res, await quoteReverse(req.params.id))
 );
-adminReturns.get("/:id/pickup/label", async (req, res) => {
+adminReturns.get("/:id/pickup/label", assertReturnsEnabled, async (req, res) => {
   const label = await reverseLabel(req.params.id);
   res.attachment("mock-pickup-label.txt").type(label.contentType).send(label.content);
 });
-adminReturns.post("/:id/actions", mutations, validate(action), async (req, res) =>
-  send(res, returnView(await applyReturnAction(req.params.id, req.body, req.user.id), true))
+adminReturns.post(
+  "/:id/actions",
+  assertReturnsEnabled,
+  mutations,
+  validate(action),
+  async (req, res) =>
+    send(res, returnView(await applyReturnAction(req.params.id, req.body, req.user.id), true))
 );

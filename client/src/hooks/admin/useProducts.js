@@ -16,7 +16,6 @@ const PARAM_KEYS = [
   "shipping",
   "sort",
   "stock",
-  "paymentPolicy",
   "shippingPolicy",
   "type",
   "minPrice",

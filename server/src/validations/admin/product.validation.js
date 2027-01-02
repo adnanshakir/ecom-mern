@@ -1,7 +1,6 @@
 import { sanitizeDescription, descriptionText } from "../../utils/productDescription.js";
 import { z } from "zod";
 import { objectId } from "../shared.js";
-import { returnPolicySchema } from "../../services/returnPolicies.js";
 import { KG_PER_UNIT, PARCEL_LIMITS, packedWeightKg } from "../../services/catalogShipping.js";
 
 const imageSchema = z.object({
@@ -196,15 +195,33 @@ const baseProductSchema = z.object({
     })
     .nullable()
     .optional(),
-  paymentPolicy: z.enum(["all", "prepaid_only", "cod_only"]).optional(),
   shippingPolicy: z.enum(["standard", "free"]).optional(),
-  returnPolicy: returnPolicySchema.optional(),
 
   status: z.enum(["draft", "active", "archived"]).optional(),
+  draftSku: z.string().trim().min(1).max(100).optional(),
 
   featured: z.boolean().optional(),
 
   images: z.array(imageSchema).optional(),
+  attributeGalleries: z
+    .array(
+      z.strictObject({
+        name: z.string().trim().min(1).max(100),
+        value: z.string().trim().min(1).max(150),
+        images: z.array(imageSchema).min(1).max(4),
+      })
+    )
+    .max(100)
+    .refine(
+      (entries) =>
+        new Set(
+          entries.map(({ name, value }) =>
+            JSON.stringify([name.toLowerCase(), value.toLowerCase()])
+          )
+        ).size === entries.length,
+      "Each option can have one shared gallery"
+    )
+    .optional(),
 
   seo: z
     .object({
@@ -222,6 +239,25 @@ const baseProductSchema = z.object({
       })
     )
     .max(4)
+    .optional(),
+
+  variantDefaults: z
+    .object({
+      price: money.nullable().optional(),
+      salePrice: money.nullable().optional(),
+      costPrice: money.nullable().optional(),
+      openingStock: z.number().int().min(0).optional(),
+      lowStockThreshold: z.number().int().min(0).nullable().optional(),
+      minPurchaseQuantity: z.number().int().min(1).nullable().optional(),
+      maxPurchaseQuantity: z.number().int().min(1).nullable().optional(),
+    })
+    .refine(salePriceCheck, salePriceCheckOptions)
+    .refine(
+      (values) =>
+        values.maxPurchaseQuantity == null ||
+        values.maxPurchaseQuantity >= (values.minPurchaseQuantity ?? 1),
+      "Maximum purchase quantity must be at least the minimum"
+    )
     .optional(),
 
   variants: z.array(nestedCreateVariantSchema).min(1).max(100).optional(),
