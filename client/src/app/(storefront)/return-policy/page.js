@@ -13,7 +13,7 @@ export default function Page() {
         [
           Mail,
           "1. Request a full-order return",
-          "Email us with your order number and the reason for the return. If an item arrived damaged, defective or incorrect, describe the issue before sending it back. Our team reviews each request manually. We cannot accept individual items from a multi-item order.",
+          "Email us with your order number and the reason for the return. You can request a return for any reason. If an item arrived damaged, defective or incorrect, describe the issue before sending it back. Our team reviews each request manually. We cannot accept individual items from a multi-item order.",
         ],
         [
           Package,

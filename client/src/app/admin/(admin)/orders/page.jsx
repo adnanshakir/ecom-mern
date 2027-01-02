@@ -1,9 +1,10 @@
 "use client";
 
+import { AdminRowsSkeleton } from "@/components/admin/AdminSkeleton";
 import Link from "next/link";
 import Image from "next/image";
 import { statusLabel } from "@/components/orders/OrderSections";
-import { Eye, Loader2 } from "lucide-react";
+import { Eye } from "lucide-react";
 import { useOrders } from "@/hooks/admin/useOrders";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -85,7 +86,7 @@ export default function OrdersPage() {
             {loading ? (
               <TableRow>
                 <TableCell colSpan={8}>
-                  <Loader2 className="size-4 animate-spin" />
+                  <AdminRowsSkeleton label="Loading orders" />
                 </TableCell>
               </TableRow>
             ) : orders.length === 0 ? (

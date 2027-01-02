@@ -111,6 +111,89 @@ export const createMovement = async (req, res) => {
   res.status(replayed ? 200 : 201).json({ success: true, data: { variant, movement } });
 };
 
+export async function createBulkMovements(req, res) {
+  const { requestId, productId, reason } = req.body;
+  const adjustments = req.body.adjustments
+    .map((row) => ({ ...row, variantId: row.variantId.toLowerCase() }))
+    .sort((first, second) => first.variantId.localeCompare(second.variantId));
+  const requestDetails = JSON.stringify({
+    productId: productId.toLowerCase(),
+    reason,
+    adjustments,
+  });
+  const user = req.user.id;
+  const requestIds = adjustments.map((_, index) => (index ? requestId + ":" + index : requestId));
+  async function replay(session) {
+    const first = await InventoryMovement.findOne({ user, requestId }).session(session);
+    if (!first) return null;
+    if (first.requestDetails !== requestDetails)
+      throw new ApiError(
+        409,
+        "This adjustment reference was already used for different details",
+        "ADJUSTMENT_CONFLICT"
+      );
+    const movements = await InventoryMovement.find({
+      user,
+      requestId: { $in: requestIds },
+    }).session(session);
+    return { movements, replayed: true };
+  }
+  let result;
+  try {
+    result = await mongoose.connection.transaction(async (session) => {
+      const previous = await replay(session);
+      if (previous) return previous;
+      const ids = adjustments.map((row) => row.variantId);
+      if (
+        (await ProductVariant.countDocuments({ product: productId, _id: { $in: ids } }).session(
+          session
+        )) !== ids.length
+      )
+        throw new ApiError(400, "Every variant must belong to the specified product");
+      const hadStock = await ProductVariant.exists({
+        product: productId,
+        stock: { $gt: 0 },
+      }).session(session);
+      const movements = [];
+      for (const [index, adjustment] of adjustments.entries()) {
+        const { movement } = await adjustStock({
+          ...adjustment,
+          type: "correction",
+          reason,
+          userId: user,
+          requestId: requestIds[index],
+          ...(index === 0 && { requestDetails }),
+          session,
+        });
+        movements.push(movement);
+      }
+      return {
+        movements,
+        restocked: !hadStock && movements.some((movement) => movement.newStock > 0),
+      };
+    });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    result = await replay(null);
+    if (!result) throw error;
+  }
+  if (result.restocked) {
+    Product.findById(productId)
+      .then((product) => product && notifyRestock(product))
+      .catch((error) => logger.error("operation.failed", { error }));
+  }
+  res.status(result.replayed ? 200 : 201).json({
+    success: true,
+    data: result.movements.map(({ _id, variant, previousStock, newStock, reason }) => ({
+      _id,
+      variant,
+      previousStock,
+      newStock,
+      reason,
+    })),
+  });
+}
+
 export const getMovementsByVariant = async (req, res, next) => {
   try {
     const { page = 1, limit = 20 } = req.query;

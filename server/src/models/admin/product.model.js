@@ -54,10 +54,9 @@ const productSchema = new mongoose.Schema(
       default: false,
     },
     canonicalSlugLocked: Boolean,
+    draftSku: String,
     shippingDefaults: { weight: weightSchema, dimensionsCm: dimensionsSchema },
-    paymentPolicy: { type: String, enum: ["all", "prepaid_only", "cod_only"] },
     shippingPolicy: { type: String, enum: ["standard", "free"] },
-    returnPolicy: mongoose.Schema.Types.Mixed,
     images: [
       {
         url: { type: String, required: true },
@@ -67,12 +66,29 @@ const productSchema = new mongoose.Schema(
         position: { type: Number, default: 0 },
       },
     ],
+    attributeGalleries: [
+      {
+        _id: false,
+        name: String,
+        value: String,
+        images: [{ _id: false, url: String, fileId: String, altText: String }],
+      },
+    ],
     optionTypes: [
       {
         name: { type: String, required: true, trim: true },
         values: { type: [String], required: true },
       },
     ],
+    variantDefaults: {
+      price: Number,
+      salePrice: Number,
+      costPrice: Number,
+      openingStock: Number,
+      lowStockThreshold: Number,
+      minPurchaseQuantity: Number,
+      maxPurchaseQuantity: Number,
+    },
     seo: {
       metaTitle: { type: String, trim: true, default: "" },
       metaDescription: { type: String, trim: true, default: "" },

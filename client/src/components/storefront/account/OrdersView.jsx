@@ -91,9 +91,7 @@ export function OrdersView() {
                 <span className="font-semibold tabular-nums">{formatPrice(order.total)}</span>
                 {order.postDeliveryReturns && (
                   <Button variant="ghost" asChild>
-                    <Link href={"/account/orders/" + order._id + "#order-returns"}>
-                      Returns &amp; exchanges
-                    </Link>
+                    <Link href={"/account/orders/" + order._id + "#order-returns"}>Returns</Link>
                   </Button>
                 )}
                 <Button variant="outline" asChild>

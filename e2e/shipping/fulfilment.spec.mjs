@@ -13,7 +13,7 @@ import {
 } from "./workflows.mjs";
 
 test(
-  "admin books a COD order, copies the AWB and downloads the correct shipment documents",
+  "admin books a prepaid order, copies the AWB and downloads the correct shipment documents",
   {
     tag: "@smoke",
   },
@@ -110,7 +110,7 @@ test("carrier stages persist in admin and customer records and in the refreshed 
     ]) {
       expect(await payload(await call("GET", base + "/" + orderId), 200)).toMatchObject({
         orderStatus: expected,
-        payment: { status: "pending" },
+        payment: { status: "paid" },
       });
     }
     const url = customerPage(orderId);
@@ -163,7 +163,7 @@ test("two shoppers and staff cannot read or mutate another role's shipping resou
   expect(
     (await staff("POST", `${shipping}/${orderId}/rto/refund`, { confirmed: true })).status()
   ).toBe(403);
-  expect((await staff("GET", shipping + "/remittances/pending")).status()).toBe(403);
+  expect((await staff("GET", shipping + "/remittances")).status()).toBe(404);
   expect(
     (await staff("PATCH", `${shipping}/mock/${orderId}/status`, { status: "picked_up" })).status()
   ).toBe(403);

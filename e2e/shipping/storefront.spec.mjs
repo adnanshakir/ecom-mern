@@ -16,12 +16,8 @@ test("checkout keeps the latest address when a previous quote returns late", asy
     ).ok()
   ).toBe(true);
   await page.goto("/checkout");
-  const cod = page.getByRole("radio", { name: "Cash on Delivery" });
-  const prepaid = page.getByRole("radio", { name: "Pay online with Razorpay" });
-  const submit = page.getByRole("button", { name: "Place order", exact: true });
-  await expect(cod).toBeEnabled();
-  await cod.click();
-  await expect(cod).toBeChecked();
+  const submit = page.getByRole("button", { name: "Pay online with Razorpay" });
+  await expect(page.getByRole("radio", { name: "Cash on Delivery" })).toHaveCount(0);
   await expect(submit).toBeEnabled();
 
   const quote = "**/api/customers/payments/quote";
@@ -47,27 +43,20 @@ test("checkout keeps the latest address when a previous quote returns late", asy
 
   await page.getByRole("radio", { name: /888888/ }).check();
   try {
-    expect((await oldQuote.promise).data.eligibility).toEqual({ prepaid: true, cod: false });
+    expect((await oldQuote.promise).data.eligibility).toEqual({ prepaid: true });
     await expect(submit).toBeDisabled();
     await page.getByRole("radio", { name: /999999/ }).check();
-    await expect(page.getByText(/Delivery is unavailable for this pincode/)).toBeVisible();
+    await expect(page.getByText(/Delivery is unavailable at this pincode/)).toBeVisible();
   } finally {
     release.resolve();
   }
   const deliveryError = await sent.promise;
   if (deliveryError) throw deliveryError;
-  await expect(prepaid).toBeDisabled();
   await expect(submit).toBeDisabled();
-  await expect(page.getByText(/Delivery is unavailable for this pincode/)).toBeVisible();
+  await expect(page.getByText(/Delivery is unavailable at this pincode/)).toBeVisible();
 
   await page.getByRole("radio", { name: /400001/ }).check();
   await expect(submit).toBeEnabled();
-  await prepaid.check();
-  await expect(page.getByRole("button", { name: "Pay securely" })).toBeEnabled();
-  await expect(page.getByText("Cash on Delivery fee", { exact: true })).toHaveCount(0);
-  await cod.check();
-  await expect(submit).toBeEnabled();
-  await expect(page.getByText("Cash on Delivery fee", { exact: true })).toBeVisible();
   expect(await shop.Order.countDocuments()).toBe(0);
 });
 
@@ -126,6 +115,16 @@ test(
     ).toBe(400);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/product/" + shop.products[0].slug);
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", "/fibio.webp");
+    const brand = page.getByRole("banner").getByRole("link", { name: "Fibio Wholesale home" });
+    await expect(brand.locator("img")).toBeVisible();
+    expect((await brand.locator("img").boundingBox()).width).toBeGreaterThanOrEqual(44);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true);
+    await expect
+      .poll(() => brand.locator("img").evaluate((image) => image.naturalWidth))
+      .toBeGreaterThan(0);
     const pincode = page.getByLabel("Delivery options");
     const check = page.getByRole("button", { name: "Check", exact: true });
     await pincode.fill("01234");
@@ -137,8 +136,8 @@ test(
     await check.click();
     await expect(page.getByText("Unable to check delivery. Try again.")).toBeVisible();
     for (const [pin, result] of [
-      ["400001", /Delivery available.*COD available.*Prepaid available.*3-5 days/],
-      ["888888", /Delivery available.*COD unavailable.*Prepaid available/],
+      ["400001", /Delivery available.*3-5 days/],
+      ["888888", /Delivery available.*3-5 days/],
       ["999999", /^Delivery unavailable$/],
     ]) {
       await pincode.fill(pin);
@@ -154,7 +153,7 @@ test(
 );
 
 test(
-  "COD checkout quotes the cart and persists one order and address snapshot",
+  "Prepaid checkout quotes the cart and persists one order and address snapshot",
   {
     tag: "@smoke",
   },
@@ -171,28 +170,21 @@ test(
       expect(response.ok(), await response.text()).toBe(true);
     }
     const prepaid = await shop.quote(customer, "prepaid");
-    const cod = await shop.quote(customer);
-    expect(cod.pricing.totalPaise - prepaid.pricing.totalPaise).toBe(3000);
-    expect(cod.delivery.options[0]).toMatchObject({ courier: "Mock Surface", codFeePaise: 3000 });
+    await page.route("https://checkout.razorpay.com/v1/checkout.js", (route) =>
+      route.fulfill({
+        contentType: "application/javascript",
+        body: "window.Razorpay = class { on() {} open() {} };",
+      })
+    );
     await page.goto("/checkout");
-    const codMethod = page.getByRole("radio", { name: "Cash on Delivery" });
-    await expect(codMethod).toBeEnabled();
-    await codMethod.check();
-    await expect(codMethod).toBeChecked();
-    const submit = page.getByRole("button", { name: "Place order", exact: true });
-    await expect(submit).toBeEnabled();
-    await expect(page.getByText("Cash on Delivery fee", { exact: true })).toBeVisible();
-    expect(cod.pricing).toMatchObject({
+    await expect(page.getByRole("radio", { name: "Cash on Delivery" })).toHaveCount(0);
+    const submit = page.getByRole("button", { name: "Pay online with Razorpay" });
+    expect(prepaid.pricing).toMatchObject({
       listSubtotalPaise: 130_000,
       discountPaise: 10_000,
       shippingPaise: 12_500,
-      totalPaise: 135_500,
+      totalPaise: 132_500,
     });
-    await expect(page.getByText("₹1,355", { exact: true })).toBeVisible();
-    await page.reload();
-    await expect(codMethod).toBeEnabled();
-    await codMethod.check();
-    await expect(codMethod).toBeChecked();
     await expect(submit).toBeEnabled();
     const created = page.waitForResponse(
       (response) =>
@@ -200,10 +192,11 @@ test(
     );
     await submit.click();
     const result = await payload(await created, 201);
+    await shop.captureOrder(result.razorpayOrderId);
     const order = await shop.Order.findById(result.orderId).lean();
     expect(order).toMatchObject({
       orderStatus: "placed",
-      payment: { method: "cod", status: "pending" },
+      payment: { method: "razorpay", status: "paid" },
       shippingAddress: {
         fullName: "Shipping Customer A",
         postalCode: "400001",
@@ -212,7 +205,7 @@ test(
       stockDeducted: true,
       productDiscountPaise: 10_000,
     });
-    expect(result.total).toBe(cod.pricing.totalPaise / 100);
+    expect(result.amount).toBe(prepaid.pricing.totalPaise);
     expect(await shop.Order.countDocuments()).toBe(1);
     expect(await shop.stock()).toBe(10);
     expect(await shop.stock(shop.variants[2])).toBe(4);

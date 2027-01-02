@@ -2,14 +2,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { deliveryAddress, deliveryKey, watchDeliveryQuote } from "../src/lib/cartDelivery.mjs";
 
-test("uses the effective valid saved address and invalidates quotes on cart, method or address changes", () => {
+test("uses the effective valid saved address and invalidates quotes on cart or address changes", () => {
   const address = { _id: "a", country: "India", postalCode: "400001", isDefault: true };
   const state = {
     customerAuth: {
       status: "authenticated",
       user: { id: "owner", addresses: [address, { ...address, _id: "b", isDefault: false }] },
     },
-    cart: { items: [{}], revision: 1, paymentMethod: "prepaid" },
+    cart: { items: [{}], revision: 1 },
   };
   assert.equal(deliveryAddress(state)._id, "a");
   const keys = [deliveryKey(state)];
@@ -17,11 +17,9 @@ test("uses the effective valid saved address and invalidates quotes on cart, met
   keys.push(deliveryKey(state));
   state.customerAuth.user.addresses[1].line2 = "Flat 2";
   keys.push(deliveryKey(state));
-  state.cart.paymentMethod = "cod";
-  keys.push(deliveryKey(state));
   state.cart.revision++;
   keys.push(deliveryKey(state));
-  assert.equal(new Set(keys).size, 5);
+  assert.equal(new Set(keys).size, 4);
   state.customerAuth.status = "unauthenticated";
   assert.equal(deliveryKey(state), "");
   state.customerAuth.status = "authenticated";

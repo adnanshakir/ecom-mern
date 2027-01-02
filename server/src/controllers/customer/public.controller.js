@@ -1,7 +1,8 @@
 import mongoose from "mongoose";
 import Product from "../../models/admin/product.model.js";
 import { config } from "../../config/config.js";
-import { effectiveReturnPolicy } from "../../services/returnPolicies.js";
+import { returnPolicy } from "../../services/returnPolicies.js";
+import { productGallery, resolveVariantImages } from "../../services/catalogImages.js";
 import ProductVariant from "../../models/admin/productVariant.model.js";
 import Category from "../../models/admin/category.model.js";
 import { mergeBannersWithDefaults } from "../admin/banner.controller.js";
@@ -96,47 +97,42 @@ export const getPublicProducts = async (req, res, next) => {
         .sort(sortOption)
         .skip(skip)
         .limit(safeLimit)
-        .select("name slug description images brand category featured"),
+        .select("name slug description images attributeGalleries brand category featured"),
       Product.countDocuments(filter),
     ]);
 
-    // Fetch variants for the returned products (trimmed: price, salePrice, stock only)
-    const productIds = products.map((p) => p._id);
+    const productIds = products.map((product) => product._id);
     const allVariants = await ProductVariant.find(
       { product: { $in: productIds }, isActive: true },
-      "product price salePrice stock minPurchaseQuantity maxPurchaseQuantity"
-    );
-
-    // Group variants by product id
-    const variantMap = {};
-    for (const v of allVariants) {
-      const key = v.product.toString();
-      if (!variantMap[key]) variantMap[key] = [];
-      variantMap[key].push({
-        _id: v._id,
-        price: v.price,
-        salePrice: v.salePrice,
-        stock: v.stock,
-        minPurchaseQuantity: v.minPurchaseQuantity,
-        maxPurchaseQuantity: v.maxPurchaseQuantity,
-      });
-    }
+      "product price salePrice stock minPurchaseQuantity maxPurchaseQuantity images options"
+    ).lean();
+    const variantMap = Map.groupBy(allVariants, (variant) => String(variant.product));
 
     const data = products.map((p) => {
       const obj = p.toObject();
+      const variants = variantMap.get(String(obj._id)) ?? [];
       return {
         _id: obj._id,
         name: obj.name,
         slug: obj.slug,
         description: obj.description,
-        images: (obj.images || []).map(({ url, altText }) => ({
+        images: productGallery(obj, variants).map(({ url, altText }) => ({
           url,
           altText,
         })),
         brand: obj.brand ? { name: obj.brand.name } : null,
         category: obj.category ? { _id: obj.category._id, name: obj.category.name } : null,
         featured: obj.featured,
-        variants: variantMap[obj._id.toString()] || [],
+        variants: variants.map(
+          ({ _id, price, salePrice, stock, minPurchaseQuantity, maxPurchaseQuantity }) => ({
+            _id,
+            price,
+            salePrice,
+            stock,
+            minPurchaseQuantity,
+            maxPurchaseQuantity,
+          })
+        ),
       };
     });
 
@@ -183,7 +179,7 @@ export const getPublicProductBySlug = async (req, res, next) => {
         stock: vo.stock,
         minPurchaseQuantity: vo.minPurchaseQuantity,
         maxPurchaseQuantity: vo.maxPurchaseQuantity,
-        images: (vo.images || []).map((img) => ({ url: img.url })),
+        images: resolveVariantImages(product, vo).map(({ url, altText }) => ({ url, altText })),
         options: vo.options,
       };
     });
@@ -211,9 +207,8 @@ export const getPublicProductBySlug = async (req, res, next) => {
         metaDescription: obj.seo?.metaDescription,
       },
       featured: obj.featured,
-      paymentPolicy: obj.paymentPolicy ?? "all",
       shippingPolicy: obj.shippingPolicy ?? "standard",
-      returnPolicy: config.returns.enabled ? effectiveReturnPolicy(obj.returnPolicy) : undefined,
+      returnPolicy,
       optionTypes: obj.optionTypes,
       variants: trimmedVariants,
     };

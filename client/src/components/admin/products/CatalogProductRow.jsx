@@ -42,7 +42,7 @@ export function CatalogProductRow({
       href={href}
     >
       <ImageThumbnail
-        src={p.images?.[0]?.url || active[0]?.images?.[0]?.url}
+        src={p.thumbnail || p.images?.[0]?.url || active[0]?.images?.[0]?.url}
         name={p.name}
         className="size-11 rounded-md"
       />
@@ -55,6 +55,9 @@ export function CatalogProductRow({
             ? p.variants[0].sku || "SKU unavailable"
             : p.variants.length + " variants"}
         </small>
+        {p.activationIncomplete && (
+          <small className="block text-xs text-muted-foreground">Needs attention</small>
+        )}
       </span>
     </Link>
   );
@@ -168,20 +171,47 @@ export function CatalogProductRow({
   return grid ? (
     <article
       className={cn(
-        "surface surface-hover grid min-w-0 grid-rows-[2.25rem_2.75rem_auto] gap-2 rounded-xl p-3 ring-1 ring-transparent",
-        selected && "bg-primary/5 ring-primary/50"
+        "surface surface-hover grid min-w-0 grid-rows-[auto_1fr_auto] gap-2 overflow-hidden rounded-xl p-2 ring-1 ring-transparent",
+        selected && "ring-2 ring-primary"
       )}
     >
-      <div className="flex items-center justify-end">
-        {canWrite && <div className="mr-auto flex items-center">{check}</div>}
-        {quickActions}
-        {actions}
+      <div className="relative aspect-[5/3] min-h-28 overflow-hidden rounded-lg bg-muted">
+        <Link
+          href={href}
+          aria-label={"View " + p.name}
+          className="absolute inset-0 rounded-lg focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        >
+          <ImageThumbnail
+            src={p.thumbnail || p.images?.[0]?.url || active[0]?.images?.[0]?.url}
+            name={p.name}
+            className="absolute inset-0 h-full w-full rounded-none"
+            imageClassName="object-contain"
+          />
+        </Link>
+        {canWrite && (
+          <label className="absolute left-1 top-1 grid size-10 cursor-pointer place-items-center">
+            <span className="grid size-6 place-items-center rounded-md bg-background/90 shadow-sm">
+              {check}
+            </span>
+          </label>
+        )}
+        <StatusBadge status={p.status} className="absolute right-2 top-2 bg-background" />
       </div>
-      {name}
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums">
+      <div className="min-w-0 space-y-1 px-1">
+        <Link href={href} className="line-clamp-2 min-h-9 text-sm font-medium hover:underline">
+          {p.name}
+        </Link>
+        <p className="text-xs text-muted-foreground">
+          {p.variants.length} {p.variants.length === 1 ? "variant" : "variants"} · {stock} in stock
+        </p>
+        {p.activationIncomplete && <p className="text-xs text-muted-foreground">Needs attention</p>}
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-1 px-1 tabular-nums">
         <span className="text-sm font-semibold">{price}</span>
-        <span className="text-muted-foreground">{stock} in stock</span>
-        <StatusBadge status={p.status} className="ml-auto shrink-0" />
+        <div className="ml-auto flex items-center">
+          {quickActions}
+          {actions}
+        </div>
       </div>
     </article>
   ) : (

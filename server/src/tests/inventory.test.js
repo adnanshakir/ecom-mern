@@ -72,6 +72,51 @@ describe("Product creation sets stock via ledger", () => {
   });
 });
 
+it("adjusts selected stock atomically and replays a batch without extra movements", async () => {
+  const first = await ProductVariant.findById(variantId);
+  const second = await ProductVariant.create({
+    product: first.product,
+    sku: "SHIRT-002",
+    price: 10,
+    stock: 8,
+  });
+  const headers = { Authorization: `Bearer ${adminToken}` };
+  const adjust = (body) =>
+    request(app).post("/api/inventory/movements/bulk").set(headers).send(body);
+  const payload = {
+    requestId: randomUUID(),
+    productId: String(first.product),
+    reason: "Stock count",
+    adjustments: [
+      { variantId, expectedStock: 10, targetStock: 12 },
+      { variantId: second.id, expectedStock: 8, targetStock: 6 },
+    ],
+  };
+  const stale = {
+    ...payload,
+    adjustments: [payload.adjustments[0], { ...payload.adjustments[1], expectedStock: 9 }],
+  };
+  expect((await adjust(stale)).body.code).toBe("STOCK_CHANGED");
+  expect(await ProductVariant.findById(variantId)).toMatchObject({ stock: 10 });
+  const pair = await Promise.all([adjust(payload), adjust(payload)]);
+  expect(pair.map((response) => response.status).sort()).toEqual([200, 201]);
+  for (const response of pair)
+    expect(response.body.data).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          variant: variantId,
+          previousStock: 10,
+          newStock: 12,
+          reason: "Stock count",
+        }),
+        expect.objectContaining({ variant: second.id, previousStock: 8, newStock: 6 }),
+      ])
+    );
+  expect((await adjust({ ...payload, reason: "Different count" })).status).toBe(409);
+  const history = await request(app).get(`/api/inventory/movements/${variantId}`).set(headers);
+  expect(history.body.data.filter((movement) => movement.type === "correction")).toHaveLength(1);
+});
+
 it("serializes concurrent movements, deduplicates retries, and rejects stale absolute corrections", async () => {
   const headers = { Authorization: `Bearer ${adminToken}` };
   const adjust = (body) =>

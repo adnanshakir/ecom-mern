@@ -10,12 +10,6 @@ import {
   signInAdmin,
 } from "./workflows.mjs";
 
-const indiaDate = () =>
-  new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    dateStyle: "short",
-  }).format(new Date());
-
 async function sendWebhook(request, event) {
   const response = await request.post(storefront + "/api/webhooks/razorpay", {
     ...event,
@@ -24,128 +18,33 @@ async function sendWebhook(request, event) {
   expect(response.status()).toBe(204);
 }
 
-test("remittance synchronization serializes a date and reclaims an expired lease", async ({
+test("historical COD totals remain readable and COD operations are unavailable", async ({
+  page,
   shop,
 }) => {
-  const admin = await shop.operator();
-  const { mockProvider } = await import("../../server/src/providers/shipping/mock.js");
-  const { RemittanceDay } = await import("../../server/src/models/remittance.model.js");
-  const date = indiaDate();
-  const id = "mock:" + date;
-  const sync = () => admin("POST", shipping + "/remittances/sync", { date });
-  const original = mockProvider.getRemittances;
-  const entered = Promise.withResolvers();
-  const release = Promise.withResolvers();
-  mockProvider.getRemittances = async (requestedDate) => {
-    entered.resolve();
-    await release.promise;
-    return original(requestedDate);
-  };
-  const inFlight = sync();
-  try {
-    await Promise.race([
-      entered.promise,
-      inFlight.then((response) => {
-        throw new Error("Sync ended before the provider call: " + response.status());
-      }),
-    ]);
-    expect((await sync()).status()).toBe(409);
-    const lease = await RemittanceDay.findById(id).lean();
-    expect(lease.claimUntil.getTime()).toBeGreaterThan(Date.now());
-  } finally {
-    release.resolve();
-    mockProvider.getRemittances = original;
-  }
-  expect(await payload(await inFlight, 200)).toMatchObject({ summaries: 0, details: 0 });
-  await RemittanceDay.updateOne(
-    { _id: id },
-    { $set: { claim: "interrupted-fixture-worker", claimUntil: new Date(0) } }
-  );
-  expect(await payload(await sync(), 200)).toMatchObject({ summaries: 0, details: 0 });
-  const recovered = await RemittanceDay.findById(id).lean();
-  expect(recovered.claim).toBeUndefined();
-  expect(recovered.claimUntil).toBeUndefined();
-  expect(recovered.lastSyncedAt).toBeInstanceOf(Date);
-});
-
-test("COD delivery, collection and remittance reconcile independently and preserve review history", async ({
-  shop,
-}) => {
-  const customer = await shop.customer();
+  const customer = await shop.customer("A", page.request);
   const admin = await shop.operator();
   const { orderId } = await shop.createOrder(customer);
-  const { awb } = await book(admin, orderId);
-  await reachDelivery(admin, orderId);
-  await scan(admin, orderId, "delivered");
-  const date = indiaDate();
-  const remittance = shipping + "/remittances";
-  const sync = () => admin("POST", remittance + "/sync", { date });
-  const details = async (search = "") =>
-    (
-      await payload(
-        await admin("GET", remittance + "/details?" + new URLSearchParams({ date, search })),
-        200
-      )
-    ).records;
-  expect(await payload(await sync(), 200)).toMatchObject({ summaries: 0, details: 0 });
-  expect(await details()).toEqual([]);
-  expect(await shop.Shipment.findById(orderId).lean()).toMatchObject({
-    status: "delivered",
-  });
-  const uncollected = await payload(await admin("GET", remittance + "/pending"), 200);
-  expect(uncollected.records).toHaveLength(1);
-  expect(uncollected.records[0].awb).toBe(awb);
-  await payload(
-    await admin("POST", `${shipping}/${orderId}/cod/confirm-collection`, { confirmed: true }),
-    200
+  await shop.Order.updateOne(
+    { _id: orderId },
+    {
+      $set: {
+        "payment.method": "cod",
+        "payment.status": "pending",
+        codConfirmedAt: new Date(),
+        codFeePaise: 3000,
+      },
+    }
   );
-  await payload(await sync(), 200);
-  const [matched] = await details(awb);
-  expect(matched.reconciliation).toMatchObject({ status: "reconciled", issues: [] });
-  expect(await details("wrong-search")).toEqual([]);
-  const unchanged = await details(awb);
-  await payload(await sync(), 200);
-  expect((await details(awb))[0].evidenceVersion).toBe(unchanged[0].evidenceVersion);
-
-  for (const [scenario, expected] of [
-    ["mismatch", "reported_amount_differs_from_expected_cod"],
-    ["partial", "reported_amount_differs_from_expected_cod"],
-    ["unknown", "unknown_awb"],
-    ["duplicate", "duplicate_awb_entry"],
-    ["wrong_reference", "order_reference_mismatch"],
-    ["multiple", "multiple_summaries"],
-    ["deductions", null],
-  ]) {
-    await payload(await admin("PATCH", shipping + "/mock/remittances", { date, scenario }), 200);
-    await payload(await sync(), 200);
-    const rows = await details();
-    const issues = rows.flatMap((row) => row.reconciliation.issues);
-    if (expected) expect(issues).toContain(expected);
-    else expect(issues).toEqual([]);
-  }
-
-  await payload(
-    await admin("PATCH", shipping + "/mock/remittances", { date, scenario: "mismatch" }),
-    200
-  );
-  await payload(await sync(), 200);
-  const [current] = await details(awb);
-  const note = "Verified discrepancy with fixture carrier";
-  const review = (row) =>
-    admin("POST", remittance + "/review", {
-      id: row._id,
-      evidenceVersion: row.evidenceVersion,
-      note,
-    });
-  expect((await review(matched)).status()).toBe(409);
-  await payload(await review(current), 200);
-  await payload(await sync(), 200);
-  const [reviewed] = await details(awb);
-  expect(reviewed.reconciliation.review).toMatchObject({ note });
-  expect(await shop.Order.findById(orderId).lean()).toMatchObject({
-    orderStatus: "delivered",
-    payment: { method: "cod", status: "pending" },
+  await page.goto(customerPage(orderId));
+  await expect(page.getByText(/Cash on Delivery · Pending/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Cancel order", exact: true })).toHaveCount(0);
+  expect((await admin("GET", shipping + "/remittances")).status()).toBe(404);
+  const rejected = await customer.call("POST", "/customers/payments/orders", {
+    addressId: customer.addressId,
+    paymentMethod: "cod",
   });
+  expect(rejected.status()).toBe(400);
 });
 
 test("prepaid shipment cancellation preserves payment until a full order cancellation", async ({
@@ -155,7 +54,7 @@ test("prepaid shipment cancellation preserves payment until a full order cancell
   const customer = await shop.customer();
   const admin = await shop.operator();
   const { orderId, razorpayOrderId } = await shop.createOrder(customer, {
-    paymentMethod: "prepaid",
+    capture: false,
   });
   const payment = shop.gateway.capture(razorpayOrderId);
   await sendWebhook(request, shop.gateway.webhook("payment.captured", payment));
@@ -189,7 +88,7 @@ test("prepaid checkout requires capture for booking and refunds an inspected ret
 }) => {
   const customer = await shop.customer("A", page.request);
   const admin = await shop.operator();
-  const pending = await shop.createOrder(customer, { paymentMethod: "prepaid" });
+  const pending = await shop.createOrder(customer, { capture: false });
   const id = pending.orderId;
   expect((await admin("POST", shipping + "/create", { orderId: id })).status()).toBe(409);
   expect(await shop.stock()).toBe(12);

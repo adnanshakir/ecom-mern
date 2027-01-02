@@ -1,5 +1,7 @@
 "use client";
+import { AdminRowsSkeleton } from "@/components/admin/AdminSkeleton";
 import { CatalogProductRow } from "@/components/admin/products/CatalogProductRow";
+import { ProductActivationDialog } from "@/components/admin/products/ProductActivationDialog";
 import Link from "next/link";
 import { Suspense, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Columns3, LayoutGrid, Table2 } from "lucide-react";
@@ -15,7 +17,6 @@ import { useBrands } from "@/hooks/admin/useBrands";
 import { useCategories } from "@/hooks/admin/useCategories";
 import {
   getProducts,
-  getShippingReadiness,
   previewRemoval,
   bulkUpdateProducts,
   bulkDeleteProducts,
@@ -124,6 +125,7 @@ function Workspace() {
   const view = useSyncExternalStore(subscribePreferences, getView, defaultView);
   const grid = view === "grid";
   const [pending, setPending] = useState(false);
+  const [activation, setActivation] = useState(null);
   const columnList = useSyncExternalStore(subscribePreferences, getColumns, defaultColumnList);
   const columns = optionalColumns.filter((key) => columnList.split(",").includes(key));
   const all = products.length > 0 && products.every((p) => selectedIds.has(p._id));
@@ -143,6 +145,10 @@ function Workspace() {
     let frozen = [...target];
     let skipped = 0;
     previewRequest.current?.abort();
+    if (updates?.status === "active") {
+      setActivation({ scope, ids: frozen });
+      return;
+    }
     if (!updates || updates.status === "archived") {
       const controller = new AbortController();
       previewRequest.current = controller;
@@ -194,21 +200,6 @@ function Workspace() {
       setPending(false);
     }
   }
-  async function report() {
-    try {
-      const { data } = await getShippingReadiness();
-      const url = URL.createObjectURL(
-        new Blob([JSON.stringify(data.data, null, 2)], { type: "application/json" })
-      );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "fibio-shipping-readiness.json";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch {
-      toast.error("Could not download the readiness report.");
-    }
-  }
   const pageIds = products.map((p) => p._id);
   const checkbox = (
     <input
@@ -253,10 +244,6 @@ function Workspace() {
             >
               Export
             </Button>
-            <details>
-              <summary>More</summary>
-              <button onClick={report}>Download readiness report</button>
-            </details>
           </>
         )}
       </header>
@@ -386,7 +373,7 @@ function Workspace() {
             }}
           >
             <option value="">More actions</option>
-            {["category", "brand", "paymentPolicy", "shippingPolicy", "featured"].map((k) => (
+            {["category", "brand", "shippingPolicy", "featured"].map((k) => (
               <optgroup key={k} label={options[k][0]}>
                 {options[k][1].map(([v, n]) => (
                   <option key={v} value={k + ":" + v}>
@@ -402,8 +389,8 @@ function Workspace() {
           </Button>
         </div>
       )}
-      {loading ? (
-        <p role="status">Loading products…</p>
+      {loading && !products.length ? (
+        <AdminRowsSkeleton label="Loading products" cards={grid} count={6} />
       ) : error ? (
         <p role="alert">
           {error} <button onClick={fetchProducts}>Retry</button>
@@ -465,12 +452,19 @@ function Workspace() {
         }}
       />
       <ConfirmDialog {...confirmState} onConfirm={handleConfirm} onCancel={handleCancel} />
+      {activation?.scope === scope && (
+        <ProductActivationDialog
+          ids={activation.ids}
+          onClose={() => setActivation(null)}
+          onActivated={fetchProducts}
+        />
+      )}
     </section>
   );
 }
 export default function ProductsPage() {
   return (
-    <Suspense>
+    <Suspense fallback={<AdminRowsSkeleton label="Loading products" count={6} />}>
       <Workspace />
     </Suspense>
   );

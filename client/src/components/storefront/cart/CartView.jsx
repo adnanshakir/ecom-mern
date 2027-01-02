@@ -55,8 +55,6 @@ export function CartView() {
       (sum, i) => sum + Math.max(0, Math.round((i.listLineTotal - i.lineTotal) * 100) || 0),
       0
     ) / 100;
-  const method = useSelector((s) => s.cart.paymentMethod);
-  const restrictions = useSelector((s) => s.cart.eligibilityReasons);
   const eligibleAddresses = saved?.filter(isDomesticAddress);
   const isAuthenticated = authStatus === "authenticated";
 
@@ -250,14 +248,6 @@ export function CartView() {
             <h2 className="font-semibold">Order summary</h2>
             <Separator />
 
-            {Object.values(restrictions)
-              .filter(({ code }) => code === "PRODUCT_PAYMENT_RESTRICTED")
-              .map(({ message }) => (
-                <p key={message} role="status" className="text-sm text-muted-foreground">
-                  {message}
-                </p>
-              ))}
-
             <div className="grid gap-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-muted-foreground">
@@ -274,16 +264,12 @@ export function CartView() {
                 </div>
               )}
               <div className="flex justify-between gap-2">
-                <span className="text-muted-foreground">
-                  {method === "cod" && delivery?.chargePaise != null && delivery.codFeePaise == null
-                    ? "Shipping incl. COD"
-                    : "Shipping"}
-                </span>
+                <span className="text-muted-foreground">Delivery</span>
                 <span className="font-medium">
                   {delivery?.chargePaise === 0
                     ? "Free shipping"
                     : delivery?.chargePaise != null
-                      ? formatPrice((delivery.chargePaise - (delivery.codFeePaise ?? 0)) / 100)
+                      ? formatPrice(delivery.chargePaise / 100)
                       : !isAuthenticated
                         ? "Sign in to calculate shipping"
                         : !address
@@ -293,12 +279,6 @@ export function CartView() {
               </div>
             </div>
 
-            {delivery?.codFeePaise > 0 && (
-              <div className="flex justify-between gap-2 text-sm">
-                <span>Cash on Delivery fee</span>
-                <span>{formatPrice(delivery.codFeePaise / 100)}</span>
-              </div>
-            )}
             {isAuthenticated && (
               <div className="grid gap-2">
                 <div className="flex items-center justify-between gap-2 text-sm">

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { ConfirmOrderAction } from "@/components/orders/ConfirmOrderAction";
 import { DeliveryAddress, OrderSection } from "@/components/orders/OrderSections";
-import { returnReasons, returnStatus, returnTypes } from "@/lib/returnLabels";
+import { returnReasons, returnStatus } from "@/lib/returnLabels";
 
 const base = "/customers/returns";
 const selectStyle = "h-9 w-full rounded-md border bg-background px-2 text-sm";
@@ -22,172 +22,72 @@ const readImage = (file) =>
     reader.readAsDataURL(file);
   });
 
-function ReturnForm({ line, address, orderId, change, close, assisted, type }) {
-  const [step, setStep] = useState(1);
-  const [form, setForm] = useState({
-    type,
-    quantity: 1,
-    reason: "",
-    description: "",
-    replacementVariantId: "",
-  });
+function ReturnForm({ eligibility, orderId, change, close }) {
   const [files, setFiles] = useState([]);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const submission = useRef(null);
-  const reasons = assisted ? Object.keys(returnReasons) : line.reasons;
-  const update = ({ target }) =>
-    setForm((current) => ({ ...current, [target.name]: target.value }));
-  const option = line.exchangeOptions.find(({ id }) => id === form.replacementVariantId);
-  const max = assisted ? line.available : Math.min(line.available, option?.stock ?? line.available);
+  const [busy, setBusy] = useState(false);
+  const previous = useRef(null);
 
   async function submit(event) {
     event.preventDefault();
-    setError("");
-    if (step === 1) {
-      setStep(2);
-      return;
-    }
-    if (files.length > 3 || files.some((file) => file.size > 250000)) {
-      setError("Choose up to three images under 250 KB each.");
-      return;
-    }
+    const fields = Object.fromEntries(new FormData(event.currentTarget));
     setBusy(true);
+    setError("");
     try {
-      const body = {
-        ...form,
-        itemIndex: line.itemIndex,
-        quantity: Number(form.quantity),
-        assisted,
-        replacementVariantId:
-          form.type === "exchange" ? form.replacementVariantId || undefined : undefined,
-        evidence: await Promise.all(files.map(readImage)),
-      };
-      const payload = JSON.stringify(body);
-      if (submission.current?.payload !== payload)
-        submission.current = { payload, key: crypto.randomUUID() };
-      await api.post(base + "/orders/" + orderId, { ...body, key: submission.current.key });
+      if (files.length > 3 || files.some((file) => file.size > 250000))
+        throw new Error("Choose up to three photos of 250 KB each.");
+      const evidence = await Promise.all(files.map(readImage));
+      const payload = { ...fields, evidence };
+      const signature = JSON.stringify(payload);
+      if (previous.current?.signature !== signature)
+        previous.current = { signature, key: crypto.randomUUID() };
+      await api.post(base + "/orders/" + orderId, { ...payload, key: previous.current.key });
       change();
       close();
-    } catch (error) {
-      setError(error.response?.data?.message || error.message || "Could not submit request.");
+    } catch (failure) {
+      setError(failure.response?.data?.message || failure.message || "Could not request a return.");
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-3 rounded-lg bg-muted/50 p-3">
-      <h3 className="font-medium">
-        {assisted ? "Request support review" : returnTypes[type]} · {line.name}
-      </h3>
-      {step === 1 ? (
-        <>
-          {assisted && (
-            <label className="grid gap-1">
-              Requested resolution
-              <select className={selectStyle} name="type" value={form.type} onChange={update}>
-                {Object.entries(returnTypes).map(([value, label]) => (
-                  <option value={value} key={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <label className="grid gap-1">
-            Quantity
-            <Input
-              type="number"
-              name="quantity"
-              min={1}
-              max={max}
-              required
-              value={form.quantity}
-              onChange={update}
-            />
-          </label>
-          <label className="grid gap-1">
-            Reason
-            <select
-              className={selectStyle}
-              name="reason"
-              value={form.reason}
-              onChange={update}
-              required
-            >
-              <option value="">Choose a reason</option>
-              {reasons.map((reason) => (
-                <option value={reason} key={reason}>
-                  {returnReasons[reason]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="grid gap-1">
-            Comments (optional)
-            <Textarea
-              name="description"
-              value={form.description}
-              maxLength={2000}
-              onChange={update}
-            />
-          </label>
-          <label className="grid gap-1">
-            Evidence images (optional)
-            <Input
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              multiple
-              onChange={(event) => setFiles([...event.target.files])}
-            />
-          </label>
-          {files.length > 0 && (
-            <p className="text-xs text-muted-foreground">{files.length} image(s) selected</p>
-          )}
-          {form.type === "exchange" && !assisted && (
-            <label className="grid gap-1">
-              New variant
-              <select
-                className={selectStyle}
-                name="replacementVariantId"
-                value={form.replacementVariantId}
-                onChange={update}
-                required
-              >
-                <option value="">Choose a variant</option>
-                {line.exchangeOptions.map(({ id, name }) => (
-                  <option value={id} key={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-              <span className="text-xs text-muted-foreground">
-                For a price difference, request support review.
-              </span>
-            </label>
-          )}
-        </>
-      ) : (
-        <>
-          <div>
-            <strong>Pickup address</strong>
-            <DeliveryAddress address={address} />
-          </div>
-          <p>
-            {form.quantity} × {line.name} {line.variant && `· ${line.variant}`}
-          </p>
-          {option && <p>New variant · {option.name}</p>}
-          <p>Reason · {returnReasons[form.reason]}</p>
-          {form.type === "return" && (
-            <p>
-              {line.unitRefundPaise == null
-                ? "Support will review the refundable amount."
-                : `Estimated merchandise refund ${money.format((line.unitRefundPaise * form.quantity) / 100)}`}
-            </p>
-          )}
-        </>
-      )}
+    <form className="grid gap-3 rounded-lg bg-muted/50 p-3" onSubmit={submit}>
+      <h3 className="font-medium">Return the full order</h3>
+      <ul className="list-disc pl-5">
+        {eligibility.items.map((item) => (
+          <li key={item.index}>
+            {item.name} {item.variant} × {item.quantity}
+          </li>
+        ))}
+      </ul>
+      <DeliveryAddress address={eligibility.pickupAddress} />
+      <label className="grid gap-1">
+        Reason
+        <select className={selectStyle} name="reason" defaultValue="" required>
+          <option value="" disabled>
+            Select a reason
+          </option>
+          {eligibility.reasons.map((reason) => (
+            <option key={reason} value={reason}>
+              {returnReasons[reason]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="grid gap-1">
+        Additional details (optional)
+        <Textarea name="description" maxLength={2000} />
+      </label>
+      <label className="grid gap-1">
+        Photos (optional)
+        <Input
+          type="file"
+          multiple
+          accept="image/jpeg,image/png,image/webp"
+          onChange={(event) => setFiles([...event.target.files])}
+        />
+      </label>
       {error && (
         <p role="alert" className="text-destructive">
           {error}
@@ -195,15 +95,10 @@ function ReturnForm({ line, address, orderId, change, close, assisted, type }) {
       )}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy}>
-          {step === 1 ? "Review request" : "Submit request"}
+          Submit return request
         </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={busy}
-          onClick={step === 1 ? close : () => setStep(1)}
-        >
-          {step === 1 ? "Close" : "Back"}
+        <Button type="button" variant="outline" disabled={busy} onClick={close}>
+          Close
         </Button>
       </div>
     </form>
@@ -211,7 +106,7 @@ function ReturnForm({ line, address, orderId, change, close, assisted, type }) {
 }
 
 export function OrderReturns({ orderId, accountKey, delivered }) {
-  const [selection, setSelection] = useState(null);
+  const [requesting, setRequesting] = useState(false);
   const [message, setMessage] = useState("");
   const [page, setPage] = useState(1);
   const cancellations = useRef(new Map());
@@ -242,11 +137,11 @@ export function OrderReturns({ orderId, accountKey, delivered }) {
   }, [data, orderId]);
   if (error?.response?.status === 404 || (!delivered && !data?.requests.length)) return null;
   if (!data && !error) return null;
-  const line = data?.eligibility.items.find(({ itemIndex }) => itemIndex === selection?.index);
+  const eligibility = data?.eligibility;
   return (
     <OrderSection
       id="order-returns"
-      title="Returns & exchanges"
+      title="Returns"
       actions={
         <Button size="sm" variant="outline" onClick={reload}>
           Refresh requests
@@ -255,67 +150,50 @@ export function OrderReturns({ orderId, accountKey, delivered }) {
     >
       {error && <p role="alert">Could not load returns. Try refreshing.</p>}
       {message && <p role="status">{message}</p>}
-      {delivered &&
-        data?.eligibility.items.map((item) => (
-          <div key={item.itemIndex} className="grid gap-2 py-2">
-            <p className="font-medium">
-              {item.name} {item.variant && `· ${item.variant}`}
+      {delivered && eligibility && (
+        <div className="grid gap-2">
+          {eligibility.deadline && (
+            <p className="text-muted-foreground">Request by {date(eligibility.deadline)}</p>
+          )}
+          {eligibility.issues.map((issue) => (
+            <p key={issue} className="text-muted-foreground">
+              {issue}
             </p>
-            {item.deadline && (
-              <p className="text-muted-foreground">Request by {date(item.deadline)}</p>
-            )}
-            {item.issues.map((issue) => (
-              <p className="text-muted-foreground" key={issue}>
-                {issue}
-              </p>
-            ))}
-            <div className="flex flex-wrap gap-2">
-              {item.types.map((type) => (
-                <Button
-                  key={type}
-                  size="sm"
-                  variant="outline"
-                  disabled={type === "exchange" && !item.exchangeOptions.length}
-                  onClick={() => setSelection({ index: item.itemIndex, type })}
-                >
-                  {returnTypes[type]}
-                </Button>
-              ))}
-              {item.canRequestAssistance && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() =>
-                    setSelection({ index: item.itemIndex, type: "return", assisted: true })
-                  }
-                >
-                  Request support review
-                </Button>
-              )}
-            </div>
-            {item.types.includes("exchange") && !item.exchangeOptions.length && (
-              <p className="text-muted-foreground">No in-stock variants at the original price.</p>
-            )}
-          </div>
-        ))}
-      {line && (
-        <ReturnForm
-          key={`${selection.index}:${selection.type}:${selection.assisted}`}
-          line={line}
-          type={selection.type}
-          assisted={Boolean(selection.assisted)}
-          address={data.eligibility.pickupAddress}
-          orderId={orderId}
-          close={() => setSelection(null)}
-          change={() => (page === 1 ? reload() : setPage(1))}
-        />
+          ))}
+          {eligibility.canRequest && !requesting && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="w-fit"
+              onClick={() => setRequesting(true)}
+            >
+              Request full-order return
+            </Button>
+          )}
+          {eligibility.canRequest && requesting && (
+            <ReturnForm
+              eligibility={eligibility}
+              orderId={orderId}
+              close={() => setRequesting(false)}
+              change={() => {
+                setMessage("Return request submitted.");
+                if (page === 1) reload();
+                else setPage(1);
+              }}
+            />
+          )}
+        </div>
       )}
       {data?.requests.map((request) => (
         <article key={request._id} className="grid gap-2 border-t py-3">
           <p className="font-medium break-all">{request.number}</p>
-          <p>
-            {request.item.name} · {request.quantity} · {returnTypes[request.type]}
-          </p>
+          <ul className="list-disc pl-5">
+            {request.items.map((item, index) => (
+              <li key={index}>
+                {item.name} {item.variant} × {item.quantity}
+              </li>
+            ))}
+          </ul>
           <p className="capitalize">{returnStatus(request.status)}</p>
           {request.reverse?.awb && (
             <p className="break-all">

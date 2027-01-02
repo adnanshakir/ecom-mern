@@ -546,6 +546,39 @@ describe("Guest Wishlist Merge Flow & Loophole Probing", () => {
     expect(res.body.data.products[0]._id.toString()).toBe(activeProductId);
   });
 
+  it("remembers the selected variant gallery and falls back when that variant is deactivated", async () => {
+    const productImage = "https://ik.imagekit.io/test/headphones.jpg";
+    const greyImage = "https://ik.imagekit.io/test/headphones-grey.jpg";
+    await Product.findByIdAndUpdate(activeProductId, {
+      images: [{ url: productImage }],
+      attributeGalleries: [{ name: "Colour", value: "Grey", images: [{ url: greyImage }] }],
+    });
+    await ProductVariant.findByIdAndUpdate(lowStockVariantId, {
+      options: [{ name: "Colour", value: "Grey" }],
+    });
+    const result = await request(app)
+      .post("/api/customers/wishlist/merge")
+      .set("Cookie", customerCookies)
+      .send({
+        productIds: [activeProductId],
+        preferences: [{ productId: activeProductId, variantId: lowStockVariantId }],
+      });
+    expect(result.status).toBe(200);
+    expect(result.body.data.products[0]).toMatchObject({
+      selectedVariantId: lowStockVariantId,
+      images: [{ url: greyImage }],
+    });
+
+    await ProductVariant.findByIdAndUpdate(lowStockVariantId, { isActive: false });
+    const wishlist = await request(app)
+      .get("/api/customers/wishlist")
+      .set("Cookie", customerCookies);
+    expect(wishlist.status).toBe(200);
+    expect(wishlist.body.data.products[0].selectedVariantId).toBeUndefined();
+    expect(wishlist.body.data.products[0].selectedVariantUnavailable).toBe(true);
+    expect(wishlist.body.data.products[0].images).toEqual([{ url: productImage }]);
+  });
+
   it("LOOPHOLE: ensures deduplication so products already in user wishlist are not duplicated", async () => {
     // 1. Add activeProductId to wishlist directly
     await request(app)

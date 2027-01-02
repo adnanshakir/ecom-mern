@@ -207,18 +207,15 @@ export async function resumeOrderCancellation(orderId) {
 
 export function canRequestOrderCancellation(order, shipment) {
   const { payment } = order;
-  if (order.orderStatus === "cancelled")
-    return payment.method === "razorpay" && payment.status === "refund_pending";
+  if (payment.method !== "razorpay") return false;
+  if (order.orderStatus === "cancelled") return payment.status === "refund_pending";
   return (
     ["placed", "packed"].includes(order.orderStatus) &&
     (!shipment ||
       beforePickup(shipment.status) ||
       ["failed", "cancelled"].includes(shipment.status)) &&
-    (payment.method === "cod"
-      ? Boolean(order.codConfirmedAt)
-      : payment.method === "razorpay" &&
-        Boolean(payment.paidAt) &&
-        ["paid", "refund_pending", "refunded"].includes(payment.status))
+    Boolean(payment.paidAt) &&
+    ["paid", "refund_pending", "refunded"].includes(payment.status)
   );
 }
 
@@ -226,6 +223,7 @@ export async function cancelOrder(orderId, userId, customer) {
   if (!mongoose.isObjectIdOrHexString(orderId)) throw new ApiError(400, "Invalid order id");
   const current = await Order.findOne({ _id: orderId, ...(customer && { customer }) });
   if (!current) throw new ApiError(404, "Order not found");
+  if (current.payment.method !== "razorpay") throw new ApiError(409, "This is a historical order.");
   if (current.orderStatus === "cancelled") {
     if (current.payment.status !== "refund_pending") return current;
     const recovered = await recoverRefundForOrder(current);

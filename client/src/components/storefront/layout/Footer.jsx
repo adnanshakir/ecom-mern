@@ -1,6 +1,7 @@
 import { Clock, MapPin, Phone, MessageCircle, Mail } from "lucide-react";
 import { company, office, hours, channels } from "@/lib/business";
 import Link from "next/link";
+import { BrandLogo } from "@/components/layout/BrandLogo";
 
 const icons = [Phone, MessageCircle, Mail];
 const FOOTER_SECTIONS = [
@@ -42,8 +43,17 @@ export function Footer() {
     <footer className="border-t bg-muted/30">
       <div className="mx-auto grid max-w-400 gap-8 px-4 py-10 sm:grid-cols-2 sm:px-6 lg:grid-cols-[1.6fr_1fr_1fr_1.2fr_1fr] lg:px-8">
         <div>
-          <span className="text-lg font-bold">Fibio</span>
-          <span className="ml-1.5 text-xs text-muted-foreground">Wholesale</span>
+          <Link
+            href="/"
+            aria-label="Fibio Wholesale home"
+            className="inline-flex items-center gap-2"
+          >
+            <BrandLogo className="size-14" />
+            <span>
+              <span className="text-lg font-bold">Fibio</span>
+              <span className="ml-1.5 text-xs text-muted-foreground">Wholesale</span>
+            </span>
+          </Link>
           <p className="mt-2 text-sm text-muted-foreground">Quality products, wholesale prices.</p>
           <div className="mt-4 grid gap-2 text-sm">
             {channels.map(([label, value, href], i) => {

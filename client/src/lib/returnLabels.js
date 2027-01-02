@@ -1,9 +1,3 @@
-export const returnTypes = {
-  return: "Return item",
-  replacement: "Replace item",
-  exchange: "Exchange item",
-};
-
 export const returnReasons = {
   damaged: "Damaged",
   defective: "Defective",

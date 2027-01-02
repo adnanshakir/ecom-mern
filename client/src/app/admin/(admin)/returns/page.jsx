@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminRowsSkeleton } from "@/components/admin/AdminSkeleton";
 import { Suspense, useCallback, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
@@ -21,7 +22,7 @@ import {
 import { useOrderResource } from "@/hooks/shared/useOrderResource";
 import { getAdminOrder } from "@/services/admin/orders";
 import api from "@/services/admin/axios";
-import { returnReasons, returnStatus, returnTypes } from "@/lib/returnLabels";
+import { returnReasons, returnStatus } from "@/lib/returnLabels";
 
 const selectStyle = "h-9 rounded-md border bg-background px-2 text-sm";
 const roles = ["admin", "super_admin"];
@@ -35,12 +36,10 @@ const actions = {
   cancel_pickup: "Cancel pickup",
   receive: "Record receipt",
   inspect: "Record inspection",
-  initiate_refund: "Approve refund",
-  settle_cod: "Confirm COD settlement",
-  reselect: "Change exchange variant",
-  dispatch: "Dispatch replacement",
+  approve_refund: "Approve refund",
+  reject_refund: "Reject refund",
+  initiate_refund: "Start refund",
   complete: "Complete request",
-  resolve: "Resolve exception",
   note: "Add internal note",
 };
 const statuses = Object.entries({
@@ -54,17 +53,14 @@ const statuses = Object.entries({
   in_transit: "In transit",
   received_at_warehouse: "Awaiting receipt",
   inspection_pending: "Inspection pending",
-  inspection_passed: "Inspection passed",
-  inspection_failed: "Inspection failed",
+  inspection_complete: "Inspection complete",
+  refund_approved: "Refund approved",
+  refund_rejected: "Refund rejected",
   refund_pending: "Refund pending",
   refund_failed: "Refund failed",
   refunded: "Refunded",
-  replacement_pending: "Replacement pending",
-  replacement_shipped: "Replacement shipped",
-  replacement_delivered: "Replacement delivered",
   completed: "Completed",
   cancelled: "Cancelled",
-  manual_resolution: "Manual resolution",
 });
 const conditions = Object.entries({
   sellable: "Sellable",
@@ -89,7 +85,7 @@ function AssistedRequest({ orderId, onCreated }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const submission = useRef(null);
-  if (order?.orderStatus !== "delivered") return null;
+  if (!order?.postDeliveryReturnsEnabled || order.orderStatus !== "delivered") return null;
   async function submit(event) {
     event.preventDefault();
     const fields = Object.fromEntries(new FormData(event.currentTarget));
@@ -101,10 +97,7 @@ function AssistedRequest({ orderId, onCreated }) {
         submission.current = { payload, key: crypto.randomUUID() };
       const { data } = await api.post("/returns/orders/" + orderId, {
         ...fields,
-        assisted: true,
         key: submission.current.key,
-        itemIndex: Number(fields.itemIndex),
-        quantity: Number(fields.quantity),
       });
       submission.current = null;
       onCreated(data.data._id);
@@ -118,31 +111,14 @@ function AssistedRequest({ orderId, onCreated }) {
   if (!open) return <Button onClick={() => setOpen(true)}>Open assisted request</Button>;
   return (
     <form className="surface grid gap-3 p-4" onSubmit={submit}>
-      <h2 className="font-medium">Assisted request</h2>
-      <label className="grid gap-1">
-        Original item
-        <select name="itemIndex" className={selectStyle}>
-          {order.items.map((item, index) => (
-            <option value={index} key={index}>
-              {item.name} · {item.sku}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="grid gap-1">
-        Quantity
-        <Input name="quantity" type="number" min={1} required />
-      </label>
-      <label className="grid gap-1">
-        Resolution
-        <select name="type" className={selectStyle}>
-          {Object.entries(returnTypes).map(([value, label]) => (
-            <option value={value} key={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <h2 className="font-medium">Full-order return request</h2>
+      <ul className="list-disc pl-5">
+        {order.items.map((item, index) => (
+          <li key={index}>
+            {item.name} × {item.quantity}
+          </li>
+        ))}
+      </ul>
       <label className="grid gap-1">
         Reason
         <select name="reason" className={selectStyle}>
@@ -182,16 +158,18 @@ function ReturnActions({ record, reload }) {
   const previous = useRef(null);
   const options = [
     ...record.actions,
-    "note",
-    ...(record.reverseEvents.length || record.replacementEvents.length ? ["carrier_event"] : []),
-    ...(record.refund?.method === "razorpay" && record.refund.status === "pending"
+    ...(record.mockActions ? ["note"] : []),
+    ...(record.reverseEvents.length ? ["carrier_event"] : []),
+    ...(record.mockActions &&
+    record.refund?.method === "razorpay" &&
+    record.refund.status === "pending"
       ? ["refund_event"]
       : []),
   ];
   const selected = options.includes(action) ? action : "";
   const pickup = ["schedule_pickup", "retry_pickup"].includes(selected);
   const simulation = ["carrier_event", "refund_event"].includes(selected);
-  const comments = ["reject", "inspect", "resolve", "reselect", "note"].includes(selected);
+  const comments = ["reject", "reject_refund", "inspect", "note"].includes(selected);
   const confirmation = !["review", "complete", "note"].includes(selected) && !simulation;
 
   async function submit() {
@@ -201,15 +179,11 @@ function ReturnActions({ record, reload }) {
       action: selected,
       ...fields,
       ...(fields.quantity !== undefined && { quantity: Number(fields.quantity) }),
-      ...(fields.deliveryAt !== undefined && {
-        deliveryAt: fields.deliveryAt ? new Date(fields.deliveryAt).toISOString() : undefined,
-      }),
+      ...(fields.itemIndex !== undefined && { itemIndex: Number(fields.itemIndex) }),
       ...(confirmation && { confirmed: true }),
     };
     if (selected === "carrier_event") {
-      const reverse = record.reverseEvents.length > 0;
-      input.leg = reverse ? "reverse" : "replacement";
-      input.reference = (reverse ? record.reverse : record.replacement).awb;
+      input.reference = record.reverse.awb;
     } else if (selected === "refund_event") {
       input.reference = record.refund.id;
       input.paymentId = record.refund.paymentId;
@@ -240,6 +214,7 @@ function ReturnActions({ record, reload }) {
     }
   }
 
+  if (!options.length) return null;
   return (
     <form
       ref={form}
@@ -275,16 +250,28 @@ function ReturnActions({ record, reload }) {
         </label>
       )}
       {["receive", "inspect"].includes(selected) && (
-        <label className="grid gap-1">
-          Quantity
-          <Input
-            name="quantity"
-            type="number"
-            min={selected === "receive" ? 0 : 1}
-            max={record.quantity}
-            required
-          />
-        </label>
+        <>
+          <label className="grid gap-1">
+            Order item
+            <select name="itemIndex" className={selectStyle}>
+              {record.items.map((item) => (
+                <option key={item.index} value={item.index}>
+                  {item.sku} · {item.name} · {item.received} received of {item.quantity}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="grid gap-1">
+            Quantity
+            <Input
+              name="quantity"
+              type="number"
+              min={selected === "receive" ? 0 : 1}
+              max={record.quantity}
+              required
+            />
+          </label>
+        </>
       )}
       {selected === "inspect" && (
         <label className="grid gap-1">
@@ -298,41 +285,17 @@ function ReturnActions({ record, reload }) {
           </select>
         </label>
       )}
-      {selected === "resolve" && !record.deliveryAt && (
-        <label className="grid gap-1">
-          Verified delivery time
-          <Input name="deliveryAt" type="datetime-local" required />
-        </label>
-      )}
-      {(selected === "reselect" ||
-        (selected === "resolve" &&
-          record.type === "exchange" &&
-          !record.replacement?.variantId)) && (
-        <label className="grid gap-1">
-          Verified replacement variant ID
-          <Input name="replacementVariantId" required pattern="[a-fA-F0-9]{24}" />
-        </label>
-      )}
-      {selected === "settle_cod" && (
-        <label className="grid gap-1">
-          Payment settlement reference
-          <Input name="reference" required maxLength={150} />
-        </label>
-      )}
       {simulation && (
         <label className="grid gap-1">
           Event
           <select className={selectStyle} name="outcome">
-            {(selected === "refund_event"
-              ? ["processed", "failed"]
-              : record.reverseEvents.length
-                ? record.reverseEvents
-                : record.replacementEvents
-            ).map((value) => (
-              <option key={value} value={value}>
-                {returnStatus(value)}
-              </option>
-            ))}
+            {(selected === "refund_event" ? ["processed", "failed"] : record.reverseEvents).map(
+              (value) => (
+                <option key={value} value={value}>
+                  {returnStatus(value)}
+                </option>
+              )
+            )}
           </select>
         </label>
       )}
@@ -379,7 +342,9 @@ function ReturnDetail({ id, close, refreshList }) {
       <SheetContent className="w-full overflow-y-auto sm:max-w-xl">
         <SheetHeader>
           <SheetTitle className="break-all">{data?.number ?? "Return request"}</SheetTitle>
-          <SheetDescription>{data?.item.name ?? "Request details"}</SheetDescription>
+          <SheetDescription>
+            {data?.scope === "order" ? "Full-order return" : "Request details"}
+          </SheetDescription>
         </SheetHeader>
         {error && (
           <p role="alert" className="px-4">
@@ -396,9 +361,13 @@ function ReturnDetail({ id, close, refreshList }) {
                 {data.orderNumber}
               </Link>
               <p>{data.customerSearch.join(" · ")}</p>
-              <p>
-                {data.item.sku} · {data.item.variant} · {data.quantity} · {returnTypes[data.type]}
-              </p>
+              <ul className="list-disc pl-5">
+                {data.items.map((item, index) => (
+                  <li key={index}>
+                    {item.sku} · {item.name} · {item.quantity}
+                  </li>
+                ))}
+              </ul>
               <p>
                 {returnReasons[data.reason]} {data.description && `· ${data.description}`}
               </p>
@@ -505,7 +474,7 @@ function ReturnsWorkspace() {
   const { data, error, reload } = useOrderResource(JSON.stringify([orderId, page, params]), load);
   return (
     <section className="mx-auto grid w-full max-w-6xl gap-4">
-      <h1 className="text-xl font-semibold">Returns &amp; exchanges</h1>
+      <h1 className="text-xl font-semibold">Returns</h1>
       {orderId && (
         <Link href="/admin/returns" className="text-sm text-primary hover:underline">
           View all orders’ returns
@@ -551,17 +520,6 @@ function ReturnsWorkspace() {
               <Input name="search" placeholder="Request, order, SKU or customer" maxLength={100} />
             </label>
             <label className="grid gap-1">
-              Type
-              <select name="type" className={selectStyle}>
-                <option value="">All types</option>
-                {Object.entries(returnTypes).map(([value, label]) => (
-                  <option value={value} key={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="grid gap-1">
               Status
               <select name="status" className={selectStyle}>
                 <option value="">All statuses</option>
@@ -588,7 +546,6 @@ function ReturnsWorkspace() {
               pickup: "Pending pickups",
               inspection: "Warehouse inspection",
               refund: "Refund pending",
-              replacement: "Replacement pending",
             }).map(([queue, label]) => (
               <Button
                 key={queue}
@@ -604,7 +561,7 @@ function ReturnsWorkspace() {
             ))}
           </nav>
           {error && <p role="alert">{errorMessage(error)}</p>}
-          {!data && !error && <p role="status">Loading requests…</p>}
+          {!data && !error && <AdminRowsSkeleton label="Loading returns" />}
           {data?.total === 0 && <p>No requests match these filters.</p>}
           {data?.records.length > 0 && (
             <div className="surface overflow-x-auto">
@@ -632,7 +589,7 @@ function ReturnsWorkspace() {
                       </td>
                       <td className="p-3">{row.orderNumber}</td>
                       <td className="p-3">
-                        {row.item.sku} · {row.quantity}
+                        {row.scope === "order" ? "Full order" : row.items[0]?.sku} · {row.quantity}
                       </td>
                       <td className="p-3">
                         <StatusBadge status={row.status} />
@@ -660,7 +617,7 @@ function ReturnsWorkspace() {
 export default function ReturnsPage() {
   return (
     <RoleGate allow={roles}>
-      <Suspense fallback={<p>Loading requests…</p>}>
+      <Suspense fallback={<AdminRowsSkeleton label="Loading returns" />}>
         <ReturnsWorkspace />
       </Suspense>
     </RoleGate>

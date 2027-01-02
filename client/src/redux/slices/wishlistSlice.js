@@ -42,7 +42,12 @@ async function syncCustomerWishlist(getState) {
   for (let i = 0; i < uniqueProductIds.length; i += MAX_WISHLIST_MERGE_ITEMS) {
     const batchIds = uniqueProductIds.slice(i, i + MAX_WISHLIST_MERGE_ITEMS);
     verifyOwner();
-    const { data } = await mergeWishlistRequest(batchIds);
+    const preferences = guestItems.flatMap((item) =>
+      batchIds.includes(String(item?._id)) && item.selectedVariantId
+        ? [{ productId: String(item._id), variantId: item.selectedVariantId }]
+        : []
+    );
+    const { data } = await mergeWishlistRequest(batchIds, preferences);
     verifyOwner();
     latestProducts = data.data.products;
     reconcileGuestWishlistAfterMerge(batchIds);
@@ -79,9 +84,9 @@ export const fetchWishlist = createAsyncThunk(
 
 export const addToWishlist = createAsyncThunk(
   "wishlist/add",
-  async (productId, { rejectWithValue }) => {
+  async ({ productId, variantId }, { rejectWithValue }) => {
     try {
-      const { data } = await addToWishlistRequest(productId);
+      const { data } = await addToWishlistRequest(productId, variantId);
       return data.data.products;
     } catch (err) {
       return rejectWithValue(err.response?.data?.message || "Failed to add to wishlist");
@@ -207,18 +212,22 @@ const wishlistSlice = createSlice({
     builder
       .addCase(addToWishlist.pending, (state, action) => {
         state.requests[action.meta.requestId] = true;
-        state.pendingProducts.push(action.meta.arg);
+        state.pendingProducts.push(action.meta.arg.productId);
       })
       .addCase(addToWishlist.fulfilled, (state, action) => {
         if (!complete(state, action)) return;
         state.products = action.payload;
         state.productIds = extractIds(action.payload);
-        state.pendingProducts = state.pendingProducts.filter((id) => id !== action.meta.arg);
+        state.pendingProducts = state.pendingProducts.filter(
+          (id) => id !== action.meta.arg.productId
+        );
       })
       .addCase(addToWishlist.rejected, (state, action) => {
         if (!complete(state, action)) return;
         state.error = action.payload;
-        state.pendingProducts = state.pendingProducts.filter((id) => id !== action.meta.arg);
+        state.pendingProducts = state.pendingProducts.filter(
+          (id) => id !== action.meta.arg.productId
+        );
       });
 
     // removeFromWishlist

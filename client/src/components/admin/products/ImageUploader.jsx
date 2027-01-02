@@ -55,10 +55,19 @@ export function ImageUploader({
 
   const emitChange = (newImages) => {
     if (!onChange) return;
+    const unique = [];
+    for (const image of newImages) {
+      if (
+        !unique.some(
+          (other) => other.url === image.url || (image.fileId && other.fileId === image.fileId)
+        )
+      )
+        unique.push(image);
+    }
     if (singleImage) {
-      onChange(newImages[0] || { url: "", fileId: "" });
+      onChange(unique[0] || { url: "", fileId: "" });
     } else {
-      onChange(newImages);
+      onChange(unique);
     }
   };
 

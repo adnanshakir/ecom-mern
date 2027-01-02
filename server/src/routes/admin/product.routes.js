@@ -1,10 +1,10 @@
 import express from "express";
 import {
   previewRemoval,
+  previewActivation,
   duplicateProduct,
   createProduct,
   getProducts,
-  getCatalogReadiness,
   getProductById,
   updateProduct,
   deleteProduct,
@@ -50,12 +50,6 @@ const router = express.Router();
  */
 router.get("/", authenticate, getProducts);
 router.get(
-  "/shipping-readiness",
-  authenticate,
-  authorize("super_admin", "admin"),
-  getCatalogReadiness
-);
-router.get(
   "/import/template",
   authenticate,
   authorize("super_admin", "admin"),
@@ -75,6 +69,12 @@ router.post(
   authenticate,
   authorize("super_admin", "admin"),
   previewRemoval
+);
+router.post(
+  "/bulk/preview-activation",
+  authenticate,
+  authorize("super_admin", "admin"),
+  previewActivation
 );
 router.patch("/bulk", authenticate, authorize("super_admin", "admin"), bulkUpdateProducts);
 

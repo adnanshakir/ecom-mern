@@ -704,7 +704,14 @@ it("exports the current template and validates explicit prices and shipping fiel
   expect(preview.status).toBe(200);
   expect(preview.body.data).toMatchObject({ validCount: 1, invalidCount: 1 });
   expect(preview.body.data.products[0].variants[0].warnings).toEqual([]);
+  expect(preview.body.data.products[0].warnings).toContain("Add a description.");
   expect(preview.body.data.products[1].variants[0].errors.join(" ")).toMatch(/sale price/i);
+  expect(preview.body.data.products[1].variants[0].warnings).toEqual([
+    "Enter the packed weight.",
+    "Enter the packed length, width and height.",
+    "Add the applicable HSN code.",
+    "Enter the applicable GST rate.",
+  ]);
   const confirmed = await request(app)
     .post("/api/products/import/confirm")
     .set(headers)
@@ -717,12 +724,11 @@ it("exports the current template and validates explicit prices and shipping fiel
   });
   expect(await Product.findOne({ name: "Catalog pouch" }).lean()).toMatchObject({
     status: "draft",
-    paymentPolicy: "prepaid_only",
     shippingPolicy: "free",
   });
   const exported = await request(app).get("/api/products/export").set(headers);
   expect(exported.text).toContain('"CSV-NEW"');
-  expect(exported.text).toContain('"prepaid_only","free"');
+  expect(exported.text).not.toContain('"Payment policy"');
 });
 
 describe("POST /api/products/import/:id/rollback", () => {

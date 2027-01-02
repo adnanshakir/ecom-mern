@@ -1,7 +1,6 @@
 import ApiError from "../../utils/apiError.js";
 import { normalizeShippingAddress } from "../../utils/shippingAddress.js";
 import { carrierTimestamp } from "../../utils/shippingDates.js";
-import { remittanceSummary, remittanceDetail } from "./remittance.js";
 
 function addressFields(address) {
   const { fullName, line1, line2, postalCode, city, state, country, phone } =
@@ -108,14 +107,6 @@ const rows = (data) => {
   if (!data || typeof data !== "object") throw invalid();
   return Object.values(data);
 };
-function remittanceRows(data, normalizeRow) {
-  if (
-    !Array.isArray(data) ||
-    data.some((row) => !row || typeof row !== "object" || Array.isArray(row))
-  )
-    throw invalid();
-  return data.map(normalizeRow);
-}
 const statusMap = new Map(
   Object.entries({
     manifested: "created",
@@ -145,14 +136,14 @@ export function ithinkProvider(settings) {
   let pickup,
     pickupExpiresAt = 0,
     pickupRequest;
-  async function post(path, fields, endpoint) {
+  async function post(path, fields) {
     const base =
       path === "order/track" && settings.mode === "production"
         ? "https://api.ithinklogistics.com/api_v3"
         : settings.base;
     const signal = AbortSignal.timeout(settings.timeoutMs);
     try {
-      const response = await fetch(endpoint || base + "/" + path + ".json", {
+      const response = await fetch(base + "/" + path + ".json", {
         method: "POST",
         redirect: "error",
         signal,
@@ -212,9 +203,8 @@ export function ithinkProvider(settings) {
       const { data } = await post("pincode/check", { pincode });
       rows(data);
       const services = rows(data[pincode] ?? {});
-      const prepaid = services.some((s) => s?.prepaid === "Y"),
-        cod = services.some((s) => s?.cod === "Y");
-      return { pincode, serviceable: prepaid || cod, prepaid, cod, estimatedDelivery: null };
+      const prepaid = services.some((service) => service?.prepaid === "Y");
+      return { pincode, serviceable: prepaid, prepaid, estimatedDelivery: null };
     },
     async getWarehouses() {
       const { data } = await post("warehouse/get", {});
@@ -251,7 +241,7 @@ export function ithinkProvider(settings) {
         });
       return pickupRequest;
     },
-    async getShippingRates({ parcel, pincode, method, mrp }) {
+    async getShippingRates({ parcel, pincode, mrp }) {
       const warehouse = await this.getPickupLocation();
       if (!/^[1-9]\d{5}$/.test(warehouse?.pincode))
         throw new ApiError(503, "Configured pickup warehouse is unavailable");
@@ -263,11 +253,11 @@ export function ithinkProvider(settings) {
         shipping_height_cms: parcel.heightCm,
         shipping_weight_kg: parcel.weightKg,
         order_type: "forward",
-        payment_method: method === "cod" ? "COD" : "Prepaid",
+        payment_method: "Prepaid",
         product_mrp: mrp,
       });
       return rows(body.data)
-        .filter((r) => r[method] === "Y" && r.pickup === "Y")
+        .filter((r) => r.prepaid === "Y" && r.pickup === "Y")
         .map((r) => {
           const chargePaise = Math.round(Number(r.rate) * 100);
           if (
@@ -285,7 +275,6 @@ export function ithinkProvider(settings) {
         });
     },
     async createShipment({ order, parcel, option, bookingReference = order.orderNumber }) {
-      const cod = order.payment.method === "cod";
       const shipment = {
         order: bookingReference,
         order_date: order.createdAt.toISOString().slice(0, 10).split("-").reverse().join("-"),
@@ -306,8 +295,8 @@ export function ithinkProvider(settings) {
         weight: parcel.weightKg,
         shipping_charges: order.shipping,
         total_discount: order.discount,
-        payment_mode: cod ? "COD" : "Prepaid",
-        cod_amount: cod ? order.total : 0,
+        payment_mode: "Prepaid",
+        cod_amount: 0,
         return_address_id: settings.returnId,
       };
       const { data } = await post("order/add", {
@@ -387,20 +376,6 @@ export function ithinkProvider(settings) {
     },
     requestRto({ awb }, input) {
       return ndrAction(awb, { ndr_action: "2", rto_remark: input.reason });
-    },
-    async getRemittances(date) {
-      const { data } = await post("remittance/get", { remittance_date: date });
-      return remittanceRows(data, remittanceSummary);
-    },
-    async getRemittanceDetails(date) {
-      if (settings.mode === "staging" && !settings.remittanceDetailsUrl)
-        throw new ApiError(503, "Staging remittance details endpoint is unconfigured");
-      const { data } = await post(
-        "remittance/get_details",
-        { remittance_date: date },
-        settings.remittanceDetailsUrl
-      );
-      return remittanceRows(data, remittanceDetail);
     },
     async cancelShipment({ awb, providerReference }) {
       const { data } = await post("order/cancel", { awb_numbers: awb });

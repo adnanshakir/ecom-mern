@@ -10,9 +10,9 @@ const FAQ_ITEMS = [
     answer: "We deliver across India in an estimated 5–7 days.",
   },
   {
-    id: "cod",
-    question: "Is Cash on Delivery available everywhere?",
-    answer: "No. We accept online payments only for all orders.",
+    id: "payment",
+    question: "How do I pay for my order?",
+    answer: "Pay online with Razorpay at checkout.",
   },
   {
     id: "delivery-fee",
@@ -27,7 +27,7 @@ const FAQ_ITEMS = [
   },
   {
     id: "returns",
-    question: "What is your return or replacement policy?",
+    question: "How do returns work?",
     answer:
       "Request a full-order return within 2 days of delivery for any reason. Refunds require inspection and approval. We do not offer exchanges or replacements.",
   },
@@ -55,8 +55,8 @@ export function FaqSection() {
               questions.
             </h2>
             <p className="text-sm text-muted-foreground font-medium max-w-sm pt-2">
-              Transparent answers about factory-direct pricing, pan-India delivery, COD options, and
-              returns.
+              Transparent answers about factory-direct pricing, pan-India delivery, online payments,
+              and returns.
             </p>
           </div>
 

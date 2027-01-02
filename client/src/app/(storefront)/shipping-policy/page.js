@@ -10,11 +10,7 @@ export default function Page() {
       icon={Truck}
       headline="Free delivery on orders above ₹500"
       sections={[
-        [
-          CreditCard,
-          "How can I pay?",
-          "Pay online when placing your order. All products are prepaid only. Cash on delivery is unavailable at every order value.",
-        ],
+        [CreditCard, "How can I pay?", "Pay online through Razorpay when placing your order."],
         [
           Package,
           "What will delivery cost?",

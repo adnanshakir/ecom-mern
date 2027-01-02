@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminRowsSkeleton } from "@/components/admin/AdminSkeleton";
 import { useCallback, useState } from "react";
 import { useSelector } from "react-redux";
 import Link from "next/link";
@@ -65,7 +66,7 @@ export default function DeliveryExceptionsPage() {
             </Button>
           </p>
         ) : !data ? (
-          <p role="status">Loading delivery exceptions…</p>
+          <AdminRowsSkeleton label="Loading delivery exceptions" />
         ) : !data.records.length ? (
           <p className="text-muted-foreground">No matching shipments.</p>
         ) : (

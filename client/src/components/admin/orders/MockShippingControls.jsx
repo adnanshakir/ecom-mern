@@ -50,12 +50,7 @@ export function MockShippingControls({ order, reload }) {
     "in_transit",
     "out_for_delivery",
   ].includes(status);
-  const showCollection = status === "delivered" && order.payment.method === "cod";
-  if (
-    ["cancelled", "return_received", "rto_delivered"].includes(status) ||
-    (status === "delivered" && !showCollection)
-  )
-    return null;
+  if (["cancelled", "return_received", "rto_delivered", "delivered"].includes(status)) return null;
   return (
     <OrderSection title="Mock shipment controls">
       <div className="flex flex-wrap gap-2">
@@ -68,10 +63,6 @@ export function MockShippingControls({ order, reload }) {
           action("Simulate return transit", { status: "rto_in_transit" })}
         {status === "rto_in_transit" &&
           action("Simulate return delivered", { status: "rto_delivered" })}
-        {showCollection && action("Simulate collection", { collection: "collected" })}
-        {showCollection &&
-          shipment.codCollection?.status !== "collected" &&
-          action("Simulate pending collection", { collection: "pending" })}
         {cancellationPending && action("Simulate cancellation confirmed", { status: "cancelled" })}
         {cancellationPending &&
           status === "pickup_scheduled" &&

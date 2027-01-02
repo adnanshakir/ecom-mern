@@ -7,8 +7,7 @@ import { deliveryAddress, deliveryKey, watchDeliveryQuote } from "@/lib/cartDeli
 export function DeliveryQuote() {
   const dispatch = useDispatch(),
     key = useSelector(deliveryKey),
-    addressId = useSelector((state) => deliveryAddress(state)?._id),
-    method = useSelector((s) => s.cart.paymentMethod);
+    addressId = useSelector((state) => deliveryAddress(state)?._id);
   const expiresAt = useSelector((state) =>
     state.cart.delivery?.key === key ? state.cart.delivery?.expiresAt : undefined
   );
@@ -18,13 +17,12 @@ export function DeliveryQuote() {
       return;
     }
     return watchDeliveryQuote({
-      request: (signal) =>
-        api.post("/shipping/rates", { addressId, paymentMethod: method }, { signal }),
+      request: (signal) => api.post("/shipping/rates", { addressId }, { signal }),
       cachedExpiresAt: expiresAt,
       receive: (result) =>
         dispatch(receiveDelivery({ key, ...result, expiresAt: Date.now() + 300000 })),
       refresh: () => dispatch(refreshDelivery()),
     });
-  }, [addressId, method, key, expiresAt, dispatch]);
+  }, [addressId, key, expiresAt, dispatch]);
   return null;
 }

@@ -20,6 +20,10 @@ function Detail({ label, children, expanded }) {
 }
 
 export function ProductDetails({ product, expandDescription = false, preview = false }) {
+  const highlights = (product.keyFeatures ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^[-•]\s+/, ""))
+    .filter(Boolean);
   const safeDescription = sanitizeDescription(product.description || "");
   const description = (
     preview ? safeDescription.replace(/<\/?a\b[^>]*>/gi, "") : safeDescription
@@ -37,7 +41,15 @@ export function ProductDetails({ product, expandDescription = false, preview = f
           />
         </Detail>
       )}
-      {product.keyFeatures && <Detail label="Key Features">{product.keyFeatures}</Detail>}
+      {highlights.length > 0 && (
+        <Detail label="Key features">
+          <ul className="list-disc pl-5">
+            {highlights.map((line, index) => (
+              <li key={index}>{line}</li>
+            ))}
+          </ul>
+        </Detail>
+      )}
       {product.productDimensions && (
         <Detail label="Product Dimensions">{product.productDimensions}</Detail>
       )}

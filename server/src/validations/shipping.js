@@ -33,7 +33,7 @@ export const rates = z
   .strictObject({
     orderId: objectId.optional(),
     addressId: objectId.optional(),
-    paymentMethod: z.enum(["cod", "prepaid"]).optional(),
+    paymentMethod: z.literal("prepaid", "Online prepaid payment is required").optional(),
   })
   .refine((b) => Boolean(b.orderId) !== Boolean(b.addressId), "Supply an order ID or address ID");
 export const control = z
@@ -42,7 +42,6 @@ export const control = z
     fault: fault.nullable().optional(),
     ndrFault: fault.nullable().optional(),
     cancelOutcome: z.enum(["immediate", "pending"]).optional(),
-    collection: z.enum(["pending", "collected"]).optional(),
     reason: z
       .enum([
         "Customer unavailable",

@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminRowsSkeleton } from "@/components/admin/AdminSkeleton";
 import { Suspense, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -216,11 +217,7 @@ function InventoryOverview() {
           {notice}
         </p>
       )}
-      {!result && !error && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Loading inventory...
-        </p>
-      )}
+      {!result && !error && <AdminRowsSkeleton label="Loading inventory" />}
       {result && (
         <Table>
           <TableHeader>
@@ -354,7 +351,7 @@ function InventoryOverview() {
 
 export default function InventoryPage() {
   return (
-    <Suspense fallback={<p role="status">Loading inventory...</p>}>
+    <Suspense fallback={<AdminRowsSkeleton label="Loading inventory" />}>
       <InventoryOverview />
     </Suspense>
   );

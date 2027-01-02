@@ -3,7 +3,6 @@ import mongoose from "mongoose";
 import Ndr from "../models/ndr.model.js";
 import Shipment from "../models/shipment.model.js";
 import Order from "../models/customer/order.model.js";
-import Remittance from "../models/remittance.model.js";
 import { config } from "../config/config.js";
 import ApiError from "../utils/apiError.js";
 import { adjustStock } from "../utils/inventory.js";
@@ -34,19 +33,12 @@ const needsReview = () => ({
 });
 
 export async function shippingAlerts() {
-  const [open, receipt, review, remittances] = await Promise.all([
+  const [open, receipt, review] = await Promise.all([
     Ndr.countDocuments({ ...scope, status: "open" }),
     Shipment.countDocuments({ ...scope, status: "rto_delivered" }),
     Shipment.countDocuments({ ...scope, ...needsReview() }),
-    Remittance.countDocuments({
-      ...scope,
-      type: "detail",
-      superseded: { $ne: true },
-      "reconciliation.status": { $in: ["disputed", "partially_reconciled"] },
-      "reconciliation.review": null,
-    }),
   ]);
-  return { deliveryExceptions: open + receipt + review, remittances };
+  return { deliveryExceptions: open + receipt + review };
 }
 
 export async function ndrHistory(order) {
@@ -307,12 +299,6 @@ export async function receiveReturn(orderId, { items, notes }, admin) {
       at: at.toISOString(),
     });
     shipment.returnReceipt = { items: inspected, notes, admin, at };
-    if (order.payment.method === "cod") {
-      const status = ["collected", "disputed"].includes(shipment.codCollection?.status)
-        ? "disputed"
-        : "not_applicable";
-      shipment.codCollection = { ...shipment.codCollection, status };
-    }
     await shipment.save({ session });
     return { shipment, order, received: true };
   });

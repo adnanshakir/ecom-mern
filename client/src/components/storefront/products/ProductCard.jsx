@@ -24,7 +24,9 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
   const thumbnail = product.images?.[0]?.url;
 
   // ----- Wishlist -----
-  const isCustomerAuthed = useSelector((state) => state.customerAuth.status === "authenticated");
+  const sessionPending = useSelector(
+    ({ customerAuth }) => !["authenticated", "unauthenticated"].includes(customerAuth.status)
+  );
   const { isWishlisted, isPending: isWishlistPending, toggle } = useWishlist(product._id);
 
   // ----- Cart -----
@@ -133,7 +135,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
               type="button"
               onClick={handleAddToCart}
               aria-busy={isAddingToCart}
-              disabled={isAddingToCart}
+              disabled={sessionPending || isAddingToCart}
               className={cn(
                 "absolute bottom-0 left-0 right-0 z-20 flex items-center justify-center gap-1.5 py-2.5 text-xs font-bold uppercase tracking-wide transition-all duration-200",
                 "sm:translate-y-full sm:opacity-0 sm:group-hover:translate-y-0 sm:group-hover:opacity-100 sm:group-focus-within:translate-y-0 sm:group-focus-within:opacity-100",
@@ -198,7 +200,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
             type="button"
             onClick={handleAddToCart}
             aria-busy={isAddingToCart}
-            disabled={isAddingToCart}
+            disabled={sessionPending || isAddingToCart}
             className={cn(
               "relative z-20 flex h-10 w-full items-center justify-center gap-1 rounded-lg px-1 text-xs font-bold uppercase tracking-wide transition-colors duration-200",
               isAlreadyInCart
@@ -226,7 +228,7 @@ export function ProductCard({ product, showCartOnHover = false, heading: Heading
       {/* Wishlist button */}
       <button
         title={isWishlisted ? "Remove from wishlist" : "Add to wishlist"}
-        disabled={isWishlistPending}
+        disabled={sessionPending || isWishlistPending}
         className={cn(
           "absolute right-2 top-2 z-20 flex size-7 items-center justify-center rounded-full bg-background/90 shadow-sm transition-opacity",
           isWishlisted

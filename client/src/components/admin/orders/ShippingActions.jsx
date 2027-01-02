@@ -65,12 +65,11 @@ export function ShippingActions({ order, allowed, reload }) {
     (order.shippingMode
       ? order.shippingMode === order.shipmentSetup?.mode
       : order.shipmentSetup?.mode !== "production") &&
-    (payment.method === "cod"
-      ? order.codConfirmedAt && payment.status === "pending"
-      : payment.status === "paid" &&
-        payment.paidAt &&
-        payment.razorpayPaymentId &&
-        (order.shipmentSetup?.mode !== "production" || payment.gatewayMode === "live"));
+    payment.method === "razorpay" &&
+    payment.status === "paid" &&
+    payment.paidAt &&
+    payment.razorpayPaymentId &&
+    (order.shipmentSetup?.mode !== "production" || payment.gatewayMode === "live");
   const canCancelOrder = allowed && order.cancellationEligible;
   const canCancelShipment = allowed && beforePickup && !shipment.cancellationPending;
   const canRecoverAwb = allowed && shipment?.status === "processing" && !shipment.awb;
@@ -279,11 +278,7 @@ export function ShippingActions({ order, allowed, reload }) {
                   payment.status === "refund_pending" ? "Reconcile cancellation" : "Cancel order"
                 }
                 disabled={busy}
-                description={
-                  payment.method === "cod"
-                    ? "Cancel the order and restore its stock once any booked shipment is confirmed cancelled."
-                    : "Cancel any booked shipment, refund the captured payment and restore stock after confirmation."
-                }
+                description="Cancel any booked shipment, refund the captured payment and restore stock after confirmation."
                 onConfirm={() => run("cancelOrder")}
               />
             )}

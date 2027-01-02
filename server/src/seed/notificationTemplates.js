@@ -147,7 +147,6 @@ const TEMPLATES = [
     ["rejected", "Returns request reviewed"],
     ["pickup_scheduled", "Return pickup scheduled"],
     ["refunded", "Returns refund confirmed"],
-    ["replacement_shipped", "Replacement shipped"],
   ].map(([status, title]) => ({
     key: "post_delivery_" + status,
     name: title,

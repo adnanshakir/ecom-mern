@@ -1,5 +1,6 @@
 "use client";
 
+import { BrandLogo } from "@/components/layout/BrandLogo";
 import Image from "next/image";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
@@ -53,9 +54,7 @@ export function NotificationPreviewCard({
               )
             )}
             <div className="flex items-start gap-2.5">
-              <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
-                F
-              </div>
+              <BrandLogo className="size-9" />
               <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-semibold text-foreground">Fibio</span>
