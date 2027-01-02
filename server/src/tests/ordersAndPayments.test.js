@@ -1722,11 +1722,13 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     const order = await seedPaidOrder();
     await Order.updateOne(
       { _id: order.id },
-      { $set: {
-        orderStatus: "cancelled",
-        "payment.status": "refund_pending",
-        "payment.refundStatus": "not_initiated",
-      } }
+      {
+        $set: {
+          orderStatus: "cancelled",
+          "payment.status": "refund_pending",
+          "payment.refundStatus": "not_initiated",
+        },
+      }
     );
     global.fetch = jest.fn(async () => new Response(null, { status: 503 }));
     expect((await adminAction(order, "refund/status")).status).toBe(503);

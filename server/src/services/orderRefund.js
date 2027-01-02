@@ -380,7 +380,9 @@ export async function updateCancellationRefund(orderId, operation, { reportError
         "payment.refundStatus": "unknown",
         "payment.refundAttempt": attempt,
         "payment.refundClaimedAt": new Date(),
-        "payment.refundSubmittedAt": failed ? new Date() : (order.payment.refundSubmittedAt ?? new Date()),
+        "payment.refundSubmittedAt": failed
+          ? new Date()
+          : (order.payment.refundSubmittedAt ?? new Date()),
         "payment.refundError": "",
         "payment.refundErrorCode": null,
       },

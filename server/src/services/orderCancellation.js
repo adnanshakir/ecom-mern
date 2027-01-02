@@ -68,7 +68,10 @@ async function finalizeCancellation(orderId, userId) {
   return order;
 }
 
-export async function resumeOrderCancellation(orderId, { checkOnly = false, retryCarrier = false } = {}) {
+export async function resumeOrderCancellation(
+  orderId,
+  { checkOnly = false, retryCarrier = false } = {}
+) {
   const order = await Order.findOne({ _id: orderId, shippingCancellationRequested: true });
   if (!order || order.shippingBookingActive || !["placed", "packed"].includes(order.orderStatus))
     return null;

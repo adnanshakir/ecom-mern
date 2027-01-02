@@ -158,9 +158,7 @@ test("customers can check a delayed refund and only an admin can retry it", asyn
   await page.getByRole("button", { name: "Cancel order", exact: true }).click();
   await page.getByRole("button", { name: "Confirm cancel order" }).click();
   await expect(
-    page.getByText(
-      "Your refund is delayed. No further action is needed from you."
-    )
+    page.getByText("Your refund is delayed. No further action is needed from you.")
   ).toBeVisible();
   await page.getByRole("button", { name: "Check refund status" }).click();
   await expect(page.getByRole("button", { name: "Check refund status" })).toBeEnabled();
