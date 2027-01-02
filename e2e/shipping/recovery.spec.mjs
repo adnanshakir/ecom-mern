@@ -110,7 +110,20 @@ test("an owned full cancellation restores prepaid inventory once under concurren
     admin("POST", "/orders/" + orderId + "/cancel"),
   ]);
   expect(attempts.some((response) => response.status() === 200)).toBe(true);
-  expect(attempts.every((response) => [200, 409].includes(response.status()))).toBe(true);
+  for (const response of attempts) {
+    expect([200, 202, 409]).toContain(response.status());
+    if (response.status() === 202) {
+      expect((await response.json()).success).toBe(true);
+    }
+  }
+  await expect
+    .poll(async () => (await shop.Order.findById(orderId).lean()).payment.status)
+    .toBe("refunded");
+  expect(await shop.Order.findById(orderId).lean()).toMatchObject({
+    orderStatus: "cancelled",
+    stockRestored: true,
+  });
+  expect(shop.gateway.refundRequests).toBe(1);
   expect(await shop.stock()).toBe(12);
   expect(await shop.Movement.countDocuments({ order: orderId, type: "return" })).toBe(1);
 });

@@ -343,9 +343,7 @@ export function DeliveryOperations({ order, reload }) {
         {shipment.status === "rto_delivered" && dialog("receive", "/rto/receive")}
         {canRefund && (
           <ConfirmOrderAction
-            title={
-              order.returnRefundApprovedAt ? "Reconcile return refund" : "Approve return refund"
-            }
+            title={order.returnRefundApprovedAt ? "Retry return refund" : "Approve return refund"}
             disabled={busy}
             description="Review the warehouse receipt before authorizing a full refund to the original payment. The gateway verifies the refundable balance."
             onConfirm={() => run("/rto/refund", { confirmed: true })}

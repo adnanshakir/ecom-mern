@@ -381,6 +381,7 @@ describe("Controlled Razorpay checkout", () => {
         return Response.json({ id: gatewayOrderId, amount: 100, currency: "INR" });
       }
       if (url === paymentUrl) return Response.json(captured);
+      if (url === `${paymentUrl}/refunds`) return Response.json({ items: [] });
       if (url === `${paymentUrl}/refund`) {
         expect(JSON.parse(options.body)).toMatchObject({ amount: 100, speed: "normal" });
         expect(options.headers["X-Refund-Idempotency"]).toBeTruthy();
@@ -416,7 +417,11 @@ describe("Controlled Razorpay checkout", () => {
     expect(delivered.status).toBe(204);
     expect((await ProductVariant.findById(variantA.id)).stock).toBe(9);
 
-    expect((await payments(`orders/${orderId}/cancel`).send()).status).toBe(409);
+    expect((await payments(`orders/${orderId}/cancel`).send()).body.data).toMatchObject({
+      orderStatus: "cancelled",
+      refundStatus: "processing",
+    });
+    expect(await InventoryMovement.countDocuments({ order: orderId, type: "return" })).toBe(1);
     expect((await Order.findById(orderId)).payment.status).toBe("refund_pending");
     const processed = { ...refund, status: "processed" };
     for (const response of await Promise.all([
@@ -1051,7 +1056,7 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
     expect(customerOrdersBefore.body.data).toHaveLength(1);
     expect(customerOrdersBefore.body.data[0].payment.status).toBe("refund_pending");
 
-    // Reconciliation retries automatic refund once gateway recovers
+    // Checkout can check for an existing refund. Only an admin can retry it.
     refundShouldFail = false;
     const reconcile = () =>
       request(app)
@@ -1061,7 +1066,13 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
     const pending = await reconcile();
     expect(pending.status).toBe(200);
     expect(pending.body.data.status).toBe("refund_pending");
-    expect((await Order.findById(pendingRecoveryOrder._id)).payment.refundStatus).toBe("pending");
+    expect((await Order.findById(pendingRecoveryOrder._id)).payment.refundStatus).toBe("unknown");
+    expect(refundKeys).toHaveLength(1);
+    const refundAction = (action) =>
+      request(app)
+        .post(`/api/orders/${pendingRecoveryOrder.id}/refund/${action}`)
+        .set("Authorization", `Bearer ${adminToken}`);
+    expect((await refundAction("retry")).status).toBe(202);
 
     await CustomerProfile.updateOne({ _id: customerProfile._id }, { $set: { isActive: false } });
     const newCheckout = await request(app)
@@ -1071,27 +1082,24 @@ describe("Checkout Idempotency, Receipt Uniqueness & Capture Guarantees", () => 
     expect(newCheckout.status).toBe(403);
 
     lookupShouldFail = true;
-    expect((await reconcile()).body.data.status).toBe("refund_pending");
+    expect((await refundAction("status")).status).toBe(503);
     let storedPayment = (await Order.findById(pendingRecoveryOrder._id)).payment;
-    expect(storedPayment).toMatchObject({ refundId: refund.id, refundStatus: "pending" });
+    expect(storedPayment).toMatchObject({ refundId: refund.id, refundStatus: "processing" });
     expect(refundKeys).toHaveLength(2);
 
     lookupShouldFail = false;
     gatewayRefunds = [{ ...refund, status: "failed" }];
     refundShouldFail = true;
     nextRefundId = replacement.id;
-    expect((await reconcile()).body.data.status).toBe("refund_pending");
+    expect((await refundAction("retry")).status).toBe(503);
     storedPayment = (await Order.findById(pendingRecoveryOrder._id)).payment;
     expect(storedPayment.refundAttempt).toBe(1);
     expect(storedPayment.refundId).toBeUndefined();
 
     refundShouldFail = false;
-    expect((await reconcile()).body.data.status).toBe("refund_pending");
+    expect((await refundAction("retry")).status).toBe(202);
     gatewayRefunds.push({ ...replacement, status: "processed" });
-    const reconRes = await request(app)
-      .patch(`/api/orders/${pendingRecoveryOrder.id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "cancelled" });
+    const reconRes = await refundAction("status");
     expect(reconRes.status).toBe(200);
     expect(reconRes.body.data.payment.status).toBe("refunded");
     const originalKey = `order-refund-${pendingRecoveryOrder.id}`;
@@ -1297,7 +1305,7 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
       request(app)
         .post("/api/orders/" + order.id + "/cancel")
         .set("Authorization", "Bearer " + adminToken);
-    expect((await cancel()).status).toBe(409);
+    expect((await cancel()).status).toBe(202);
     const paymentId = order.payment.razorpayPaymentId;
     const base = "https://api.razorpay.com/v1/payments/" + paymentId;
     const refund = {
@@ -1309,7 +1317,7 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     let submits = 0;
     global.fetch = jest.fn(async (url) => {
       if (url === base) return capturedPayment(order);
-      if (url === base + "/refunds") return Response.json({ items: [refund] });
+      if (url === base + "/refunds") return Response.json({ items: submits ? [refund] : [] });
       if (url === base + "/refund") {
         submits++;
         return Response.json(refund);
@@ -1324,10 +1332,13 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
       ).status
     ).toBe(200);
     expect((await Order.findById(order.id)).payment.status).toBe("refund_pending");
-    expect((await ProductVariant.findById(variantA.id)).stock).toBe(8);
+    expect((await ProductVariant.findById(variantA.id)).stock).toBe(10);
     refund.status = "processed";
     await Promise.all([syncDueCancellations(), syncDueCancellations()]);
-    expect((await Order.findById(order.id)).orderStatus).toBe("cancelled");
+    expect(await Order.findById(order.id)).toMatchObject({
+      orderStatus: "cancelled",
+      payment: { refundStatus: "processed" },
+    });
     expect(
       await InventoryMovement.countDocuments({
         order: order.id,
@@ -1365,13 +1376,12 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
         { _id: order._id },
         {
           $set: {
+            shippingCancellationRequested: true,
             "payment.refundStatus": "pending",
             "payment.status": "refund_pending",
           },
         }
       );
-      expect((await post()).status).toBe(503);
-      await Order.updateOne({ _id: order._id }, { $set: { "payment.refundId": entity.id } });
       for (let i = 0; i < 2; i++) expect((await post()).status).toBe(204);
       const cancelled = await request(app)
         .post("/api/customers/payments/orders/" + order._id + "/cancel")
@@ -1594,330 +1604,280 @@ describe("Admin Orders RBAC, Stats paidAt, Visibility, Lookup & Cancel Refund/Re
     expect(detailRes.body.data.customer.phone).toBe("+919900011222");
   });
 
-  it("blocks paid-order cancellation if refund fails or stock restoration fails, and completes both cleanly on success without double refunding", async () => {
-    const order = await seedPaidOrder({ orderNumber: "ORD-CANCEL-1" });
-    const payId = order.payment.razorpayPaymentId;
-
-    // 1. Refund gateway fails -> cancellation MUST fail; status and stock stay unchanged
-    global.fetch = jest.fn(async (url) => {
-      if (url === `https://api.razorpay.com/v1/payments/${payId}`) return capturedPayment(order);
-      if (url === `https://api.razorpay.com/v1/payments/${payId}/refund`) {
-        return { ok: false, status: 502 };
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-
-    const failRefundRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "cancelled" });
-
-    expect(failRefundRes.status).toBe(502);
-    let current = await Order.findById(order._id);
-    expect(current.orderStatus).toBe("placed");
-    expect(current.payment.status).toBe("refund_pending");
-    expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
-
-    // 2. Refund succeeds, but variantB was deleted causing stock restoration to fail ->
-    //    transaction aborts (variantA NOT partially restored!), orderStatus STILL NOT cancelled, refundId preserved!
-    await ProductVariant.deleteOne({ _id: variantB._id });
-    let refundCalls = 0;
-    global.fetch = jest.fn(async (url) => {
-      if (url === `https://api.razorpay.com/v1/payments/${payId}`) return capturedPayment(order);
-      if (url === `https://api.razorpay.com/v1/payments/${payId}/refunds`) {
-        return { ok: true, json: async () => ({ items: [] }) };
-      }
-      if (url === `https://api.razorpay.com/v1/payments/${payId}`) return capturedPayment(order);
-      if (url === `https://api.razorpay.com/v1/payments/${payId}/refund`) {
-        refundCalls += 1;
-        return {
-          ok: true,
-          json: async () => ({
-            id: "rfnd_cancel_1",
-            status: "processed",
-            payment_id: payId,
-            amount: order.total * 100,
-          }),
-        };
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-
-    const failRestockRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "cancelled" });
-
-    expect(failRestockRes.status).toBe(404);
-    expect(refundCalls).toBe(1);
-    current = await Order.findById(order._id);
-    expect(current.orderStatus).toBe("placed");
-    expect(current.payment.status).toBe("refunded");
-    expect(current.payment.refundId).toBe("rfnd_cancel_1");
-    expect(current.payment.refundStatus).toBe("processed");
-    // variantA must NOT have been partially restored due to transaction abort
-    expect((await ProductVariant.findById(variantA._id)).stock).toBe(8);
-
-    // Successfully refunded order MUST be blocked from advancing to fulfillment
-    const packAfterRefundRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "packed" });
-    expect(packAfterRefundRes.status).toBe(409);
-
-    // 3. Recreate missing variant with original pre-restock _id and retry cancellation ->
-    //    does NOT call Razorpay refund a second time; restores stock via adjustStock & marks cancelled + refunded!
-    await ProductVariant.create({
-      _id: variantB._id,
-      product: variantB.product,
-      sku: "HOODIE-NVY-M",
-      price: 800,
-      stock: 0,
-      isActive: true,
-    });
-
-    const retryCancelRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "cancelled" });
-
-    expect(retryCancelRes.status).toBe(200);
-    expect(refundCalls).toBe(1); // No duplicate refund!
-    expect(retryCancelRes.body.data.orderStatus).toBe("cancelled");
-    expect(retryCancelRes.body.data.payment.status).toBe("refunded");
-    expect(retryCancelRes.body.data.stockRestored).toBe(true);
-
-    expect((await ProductVariant.findById(variantA._id)).stock).toBe(10);
-    expect((await ProductVariant.findById(variantB._id)).stock).toBe(2);
-
-    const movements = await InventoryMovement.find({
-      reason: `Order cancelled: ${order.orderNumber}`,
-    });
-    expect(movements).toHaveLength(2);
-    expect(movements.every((m) => m.type === "return")).toBe(true);
+  const adminAction = (order, action) =>
+    request(app)
+      .post(`/api/orders/${order.id}/${action}`)
+      .set("Authorization", `Bearer ${adminToken}`);
+  const customerAction = (order, action) =>
+    request(app)
+      .post(`/api/customers/payments/orders/${order.id}/${action}`)
+      .set("Cookie", customerCookies);
+  const refundFixture = (order, id = "rfnd_fixture", status = "processed") => ({
+    id,
+    payment_id: order.payment.razorpayPaymentId,
+    amount: Math.round(order.total * 100),
+    currency: "INR",
+    status,
   });
 
-  it("keeps a known refund pending through lookup errors and supports operator reconciliation after a failed replacement", async () => {
-    const order = await seedPaidOrder({ orderNumber: "ORD-LOOKUP-FAIL" });
-    const paymentId = order.payment.razorpayPaymentId;
-    const baseUrl = `https://api.razorpay.com/v1/payments/${paymentId}`;
-    const original = { id: "rfnd_original", payment_id: paymentId, amount: order.total * 100 };
-    const replacement = { ...original, id: "rfnd_replacement" };
-    let refunds = null;
-    const refundKeys = [];
+  it("records concurrent customer and admin cancellations once, then retries after funding", async () => {
+    const order = await seedPaidOrder();
+    const attempts = [];
+    let funded = false;
     global.fetch = jest.fn(async (url, options) => {
-      if (url === baseUrl) return capturedPayment(order);
-      if (url === `${baseUrl}/refund`) {
-        refundKeys.push(options.headers["X-Refund-Idempotency"]);
-        return refundKeys.length === 1
-          ? { ok: true, json: async () => ({ ...original, status: "pending" }) }
-          : { ok: true, json: async () => ({ ...replacement, status: "failed" }) };
+      if (url.endsWith("/refunds")) return Response.json({ items: [] });
+      if (url.endsWith("/refund")) {
+        attempts.push({ key: options.headers["X-Refund-Idempotency"], body: options.body });
+        return funded
+          ? Response.json(refundFixture(order))
+          : Response.json(
+              {
+                error: {
+                  code: "BAD_REQUEST_ERROR",
+                  reason: "insufficient_balance",
+                  description:
+                    "Insufficient balance. Sensitive merchant detail belongs in Razorpay.",
+                },
+              },
+              { status: 400 }
+            );
       }
-      if (url === `${baseUrl}/refunds` && refunds) {
-        return { ok: true, json: async () => ({ items: refunds }) };
-      }
-      return { ok: false, status: 502 };
+      return capturedPayment(order);
     });
 
-    const updateStatus = (orderStatus) =>
-      request(app)
-        .patch(`/api/orders/${order.id}/status`)
-        .set("Authorization", `Bearer ${adminToken}`)
-        .send({ orderStatus });
+    const responses = await Promise.all([
+      customerAction(order, "cancel"),
+      adminAction(order, "cancel"),
+      customerAction(order, "cancel"),
+    ]);
+    expect(responses.map(({ status }) => status)).toEqual([202, 202, 202]);
+    expect(responses[0].body.data.cancellationRequested).toBe(true);
+    expect(attempts).toHaveLength(1);
+    expect(await Order.findById(order.id)).toMatchObject({
+      orderStatus: "cancelled",
+      stockRestored: true,
+      payment: {
+        status: "refund_pending",
+        refundStatus: "failed",
+        refundErrorCode: "REFUND_INSUFFICIENT_BALANCE",
+      },
+    });
+    expect(await InventoryMovement.countDocuments({ order: order.id, type: "return" })).toBe(2);
 
-    expect((await updateStatus("cancelled")).status).toBe(409);
-    expect((await updateStatus("cancelled")).status).toBe(502);
-    const pending = await Order.findById(order.id);
-    expect(pending.payment).toMatchObject({
-      status: "refund_pending",
-      refundStatus: "pending",
+    const status = await customerAction(order, "refund/status");
+    expect(status.body.data).toEqual({
+      orderStatus: "cancelled",
+      cancellationRequested: true,
+      refundStatus: "failed",
+    });
+    expect((await customerAction(order, "refund/retry")).status).toBe(404);
+    const publicDetail = await request(app)
+      .get(`/api/customers/payments/orders/${order.id}`)
+      .set("Cookie", customerCookies);
+    expect(publicDetail.body.data.cancellationRefundStatus).toBe("failed");
+    expect(JSON.stringify(publicDetail.body)).not.toMatch(
+      /merchant detail|INSUFFICIENT_BALANCE|razorpayPaymentId|refundId/
+    );
+    expect(attempts).toHaveLength(1);
+
+    const rejected = await adminAction(order, "refund/retry");
+    expect(rejected.status).toBe(409);
+    expect(rejected.body).toEqual({
+      success: false,
+      message: "Refund failed — insufficient Razorpay balance",
+      code: "REFUND_INSUFFICIENT_BALANCE",
+    });
+    funded = true;
+    expect((await adminAction(order, "refund/retry")).status).toBe(200);
+    expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
+    expect(await InventoryMovement.countDocuments({ order: order.id, type: "return" })).toBe(2);
+    expect((await Order.findById(order.id)).payment.status).toBe("refunded");
+  });
+
+  it("keeps fulfillment on hold and rolls back all stock movements when restoration fails", async () => {
+    const order = await seedPaidOrder();
+    await ProductVariant.deleteOne({ _id: variantB._id });
+    global.fetch = jest.fn(async (url) => {
+      if (url.endsWith("/refunds")) return Response.json({ items: [] });
+      if (url.endsWith("/refund")) return Response.json(refundFixture(order));
+      return capturedPayment(order);
+    });
+    expect((await adminAction(order, "cancel")).status).toBe(404);
+    expect(global.fetch).not.toHaveBeenCalled();
+    expect((await ProductVariant.findById(variantA.id)).stock).toBe(8);
+    expect(await InventoryMovement.countDocuments({ order: order.id, type: "return" })).toBe(0);
+    const packed = await request(app)
+      .patch(`/api/orders/${order.id}/status`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ orderStatus: "packed" });
+    expect(packed.status).toBe(409);
+
+    await ProductVariant.create({ ...variantB.toObject(), _id: variantB._id, stock: 0 });
+    expect((await adminAction(order, "cancel")).status).toBe(200);
+    expect(await InventoryMovement.countDocuments({ order: order.id, type: "return" })).toBe(2);
+    expect(global.fetch.mock.calls.filter(([url]) => url.endsWith("/refund"))).toHaveLength(1);
+  });
+
+  it("keeps an unstarted refund eligible after a failed status lookup", async () => {
+    const order = await seedPaidOrder();
+    await Order.updateOne(
+      { _id: order.id },
+      {
+        $set: {
+          orderStatus: "cancelled",
+          "payment.status": "refund_pending",
+          "payment.refundStatus": "not_initiated",
+        },
+      }
+    );
+    global.fetch = jest.fn(async () => new Response(null, { status: 503 }));
+    expect((await adminAction(order, "refund/status")).status).toBe(503);
+    expect((await Order.findById(order.id)).payment.refundStatus).toBe("not_initiated");
+  });
+
+  it("matches only the current failed replacement after losing its response", async () => {
+    const order = await seedPaidOrder();
+    const submitted = new Date();
+    await Order.updateOne(
+      { _id: order.id },
+      {
+        $set: {
+          orderStatus: "cancelled",
+          "payment.status": "refund_pending",
+          "payment.refundStatus": "unknown",
+          "payment.refundSubmittedAt": submitted,
+          "payment.refundAttempt": 1,
+        },
+      }
+    );
+    const failed = {
+      ...refundFixture(order, "rfnd_new", "failed"),
+      created_at: Math.floor(submitted.getTime() / 1000),
+      notes: { orderId: order.id, refundAttempt: "1" },
+    };
+    const old = { ...failed, id: "rfnd_old", notes: { orderId: order.id } };
+    global.fetch = jest.fn(async () => Response.json({ items: [old, failed] }));
+    expect((await adminAction(order, "refund/status")).status).toBe(202);
+    expect((await Order.findById(order.id)).payment).toMatchObject({
+      refundStatus: "failed",
+      refundId: failed.id,
+    });
+  });
+
+  it("preserves a known refund on lookup failure and discovers a manual refund after failed attempts", async () => {
+    const order = await seedPaidOrder();
+    const original = refundFixture(order, "rfnd_original", "pending");
+    const failed = refundFixture(order, "rfnd_replacement", "failed");
+    const manual = refundFixture(order, "rfnd_dashboard");
+    let refunds = [];
+    const keys = [];
+    global.fetch = jest.fn(async (url, options) => {
+      if (url.endsWith("/refunds"))
+        return refunds ? Response.json({ items: refunds }) : new Response(null, { status: 503 });
+      if (url.endsWith("/refund")) {
+        keys.push(options.headers["X-Refund-Idempotency"]);
+        return Response.json(keys.length === 1 ? original : failed);
+      }
+      return capturedPayment(order);
+    });
+
+    expect((await adminAction(order, "cancel")).status).toBe(202);
+    refunds = null;
+    expect((await adminAction(order, "refund/status")).status).toBe(503);
+    expect((await Order.findById(order.id)).payment).toMatchObject({
+      refundStatus: "processing",
       refundId: original.id,
       refundClaimedAt: null,
     });
-    expect(pending.payment.refundError).toBeTruthy();
-    expect((await updateStatus("packed")).status).toBe(409);
-    expect((await ProductVariant.findById(variantA.id)).stock).toBe(8);
-
     refunds = [{ ...original, status: "failed" }];
-    expect((await updateStatus("cancelled")).status).toBe(409);
-    refunds.push({ ...replacement, status: "failed" });
-    expect((await updateStatus("cancelled")).status).toBe(409);
+    expect((await adminAction(order, "refund/status")).status).toBe(202);
+    expect(keys).toHaveLength(1);
+    const replacement = await adminAction(order, "refund/retry");
+    expect(replacement.status).toBe(409);
+    expect(replacement.body.code).toBe("REFUND_PROCESSING_FAILED");
+    expect(keys).toEqual([`order-refund-${order.id}`, `order-refund-${order.id}-1`]);
+    refunds.push(failed, manual);
+    expect((await adminAction(order, "refund/retry")).status).toBe(200);
+    expect(keys).toHaveLength(2);
     expect((await Order.findById(order.id)).payment).toMatchObject({
-      status: "refund_pending",
-      refundStatus: "failed",
-      refundId: replacement.id,
-      refundAttempt: 1,
+      status: "refunded",
+      refundId: manual.id,
+      refundStatus: "processed",
     });
-    const originalKey = `order-refund-${order.id}`;
-    expect(refundKeys).toEqual([originalKey, `${originalKey}-1`]);
-
-    const manualRefund = { ...original, id: "rfnd_operator", status: "processed" };
-    refunds.push(manualRefund);
-    expect((await updateStatus("cancelled")).status).toBe(200);
-    const cancelled = await Order.findById(order.id);
-    expect(cancelled.orderStatus).toBe("cancelled");
-    expect(cancelled.payment).toMatchObject({ status: "refunded", refundId: manualRefund.id });
-    expect((await ProductVariant.findById(variantA.id)).stock).toBe(10);
-    expect(refundKeys).toHaveLength(2);
   });
 
-  it("reclaims stale pending refund claims only after lease expires and reconciles existing Razorpay refunds without duplicating them", async () => {
-    const order = await seedPaidOrder({ orderNumber: "ORD-LEASE-1" });
-    const payId = order.payment.razorpayPaymentId;
-
-    // Fresh pending claim must reject concurrent cancel with 409
-    await Order.updateOne(
-      { _id: order._id },
-      {
-        $set: {
-          "payment.refundStatus": "pending",
-          "payment.refundClaimedAt": new Date(),
-        },
-      }
-    );
-    const freshRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "cancelled" });
-    expect(freshRes.status).toBe(409);
-
-    // Also block fulfillment while refund is in progress
-    const freshPackRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "packed" });
-    expect(freshPackRes.status).toBe(409);
-
-    // Expire lease and mock Razorpay returning an existing processed refund
-    await Order.updateOne(
-      { _id: order._id },
-      {
-        $set: {
-          "payment.refundClaimedAt": new Date(Date.now() - 10 * 60 * 1000),
-        },
-      }
-    );
-
-    let refundCreateCalls = 0;
-    global.fetch = jest.fn(async (url) => {
-      if (url === `https://api.razorpay.com/v1/payments/${payId}/refunds`) {
-        return {
-          ok: true,
-          json: async () => ({
-            items: [
-              {
-                id: "rfnd_existing_lease",
-                status: "processed",
-                payment_id: payId,
-                amount: order.total * 100,
-              },
-            ],
-          }),
-        };
-      }
-      if (url === `https://api.razorpay.com/v1/payments/${payId}/refund`) {
-        refundCreateCalls += 1;
-        return { ok: true, json: async () => ({ id: "rfnd_dup" }) };
-      }
-      throw new Error(`Unexpected fetch: ${url}`);
-    });
-
-    const reclaimedRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "cancelled" });
-
-    expect(reclaimedRes.status).toBe(200);
-    expect(refundCreateCalls).toBe(0);
-    expect(reclaimedRes.body.data.payment.refundId).toBe("rfnd_existing_lease");
-    expect(reclaimedRes.body.data.payment.status).toBe("refunded");
-    expect(reclaimedRes.body.data.orderStatus).toBe("cancelled");
-  });
-
-  it("refunds a booked prepaid order only after carrier cancellation and preserves ambiguous refund identity", async () => {
-    const order = await seedPaidOrder({ orderNumber: "ORD-BOOKED-REFUND" });
-    const booking = await request(app)
+  it("recovers a timed-out refund after a worker restart without issuing a second refund", async () => {
+    const order = await seedPaidOrder();
+    const shipping = await request(app)
       .post("/api/shipping/create")
-      .set("Authorization", "Bearer " + adminToken)
+      .set("Authorization", `Bearer ${adminToken}`)
       .send({ orderId: order.id });
-    expect(booking.status).toBe(201);
-    const cancel = () =>
-      request(app)
-        .post(`/api/orders/${order.id}/cancel`)
-        .set("Authorization", "Bearer " + adminToken);
-    const paymentId = order.payment.razorpayPaymentId;
-    const baseUrl = "https://api.razorpay.com/v1/payments/" + paymentId;
-    const refund = {
-      id: "refund_ambiguous",
-      payment_id: paymentId,
-      amount: 370000,
-      status: "pending",
-      created_at: 1800000000,
-    };
-    const attempts = [];
-    global.fetch = jest.fn(async (url, options) => {
-      if (url === baseUrl) return capturedPayment(order);
-      if (url === baseUrl + "/refunds") return Response.json({ items: [refund] });
-      if (url === baseUrl + "/refund") {
+    expect(shipping.status).toBe(201);
+    let gatewayRefund;
+    global.fetch = jest.fn(async (url) => {
+      if (url.endsWith("/refunds"))
+        return Response.json({ items: gatewayRefund ? [gatewayRefund] : [] });
+      if (url.endsWith("/refund")) {
         expect((await Shipment.findById(order.id)).status).toBe("cancelled");
-        attempts.push(options.headers["X-Refund-Idempotency"]);
-        throw Object.assign(new Error("Gateway response timed out"), { name: "AbortError" });
+        gatewayRefund = refundFixture(order, "rfnd_accepted", "pending");
+        throw Object.assign(new Error("Response lost"), { name: "AbortError" });
       }
-      throw new Error("Unexpected gateway request");
+      return capturedPayment(order);
     });
-    expect((await cancel()).status).toBe(504);
-    expect((await cancel()).status).toBe(409);
+    expect((await adminAction(order, "cancel")).status).toBe(202);
     expect((await Order.findById(order.id)).payment).toMatchObject({
-      refundId: refund.id,
-      refundPaymentId: paymentId,
-      refundAmountPaise: 370000,
-      refundStatus: "pending",
+      refundStatus: "unknown",
+      refundErrorCode: "REFUND_TIMEOUT",
     });
-    expect((await ProductVariant.findById(variantA.id)).stock).toBe(8);
-    refund.status = "processed";
-    expect((await cancel()).status).toBe(200);
-    expect((await cancel()).status).toBe(200);
-    expect(attempts).toHaveLength(1);
+
+    // Model a worker that stopped before releasing its persisted lease.
+    await Order.updateOne(
+      { _id: order.id },
+      {
+        $set: {
+          "payment.refundClaimedAt": new Date(),
+          "payment.refundClaimToken": "stopped-worker",
+        },
+      }
+    );
+    gatewayRefund.status = "processed";
+    const before = global.fetch.mock.calls.length;
+    expect((await adminAction(order, "refund/retry")).status).toBe(202);
+    expect(global.fetch).toHaveBeenCalledTimes(before);
+    await Order.updateOne(
+      { _id: order.id },
+      {
+        $set: {
+          "payment.refundClaimedAt": new Date(Date.now() - 3_600_000),
+        },
+      }
+    );
+    expect((await customerAction(order, "refund/status")).status).toBe(200);
+    expect((await Order.findById(order.id)).payment.refundStatus).toBe("processed");
+    expect(global.fetch.mock.calls.filter(([url]) => url.endsWith("/refund"))).toHaveLength(1);
     expect(await InventoryMovement.countDocuments({ order: order.id, type: "return" })).toBe(2);
   });
 
-  it("refuses a refund exceeding the remaining captured balance", async () => {
+  it("checks an already-refunded payment and waits for processed refund evidence", async () => {
     const order = await seedPaidOrder();
-    global.fetch = jest.fn(async () => capturedPayment(order, 10000));
-    const result = await request(app)
-      .post(`/api/orders/${order.id}/cancel`)
-      .set("Authorization", "Bearer " + adminToken);
-    expect(result.status).toBe(409);
-    expect(global.fetch).toHaveBeenCalledTimes(1);
-    expect(await InventoryMovement.countDocuments({ order: order.id, type: "return" })).toBe(0);
-  });
-
-  it("returns 504 on Razorpay timeouts and holds fulfillment until the gateway can be reconciled", async () => {
-    const order = await seedPaidOrder({ orderNumber: "ORD-TIMEOUT-1" });
-    global.fetch = jest.fn(async () => {
-      const abortErr = new Error("The operation was aborted");
-      abortErr.name = "AbortError";
-      throw abortErr;
+    const refund = refundFixture(order, "rfnd_dashboard");
+    let refunds = [];
+    global.fetch = jest.fn(async (url) => {
+      if (url.endsWith("/refunds")) return Response.json({ items: refunds });
+      if (url.endsWith("/refund")) throw new Error("Unexpected POST");
+      return capturedPayment(order, order.total * 100);
     });
-
-    const timeoutRes = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "cancelled" });
-
-    expect(timeoutRes.status).toBe(504);
-    const updated = await Order.findById(order._id);
-    expect(updated.payment).toMatchObject({
-      status: "refund_pending",
-      refundStatus: "pending",
-      refundClaimedAt: null,
-    });
-    expect(updated.orderStatus).toBe("placed");
-    const fulfillment = await request(app)
-      .patch(`/api/orders/${order._id}/status`)
-      .set("Authorization", `Bearer ${adminToken}`)
-      .send({ orderStatus: "packed" });
-    expect(fulfillment.status).toBe(409);
+    expect((await adminAction(order, "cancel")).status).toBe(202);
+    const retry = await adminAction(order, "refund/retry");
+    expect(retry.status).toBe(409);
+    expect(retry.body.code).toBe("REFUND_ALREADY_REFUNDED");
+    expect((await Order.findById(order.id)).payment.status).toBe("refund_pending");
+    refunds = [{ ...refund, id: "rfnd_part_1", amount: 10000 }];
+    expect((await adminAction(order, "refund/status")).status).toBe(409);
+    refunds.push({ ...refund, amount: refund.amount - 10000 });
+    expect((await adminAction(order, "refund/status")).status).toBe(200);
+    expect((await Order.findById(order.id)).payment.refundAmountPaise).toBe(refund.amount);
+    expect(global.fetch.mock.calls.filter(([url]) => url.endsWith("/refund"))).toHaveLength(0);
   });
 });
 
@@ -2261,7 +2221,7 @@ describe("Prepaid shipping and checkout", () => {
       request(app)
         .post("/api/orders/" + id + "/cancel")
         .set("Authorization", "Bearer " + adminToken);
-    expect((await cancel()).status).toBe(409);
+    expect((await cancel()).status).toBe(202);
     expect((await mockStatus(id, "picked_up")).status).toBe(200);
     expect((await mockStatus(id, "cancelled")).status).toBe(409);
     expect(await Shipment.findById(id)).toMatchObject({
@@ -2726,8 +2686,8 @@ describe("Prepaid shipping and checkout", () => {
     const providerCancel = jest
       .spyOn(mockProvider, "cancelShipment")
       .mockResolvedValue({ confirmed: false });
-    expect((await cancel()).status).toBe(409);
-    expect((await cancel()).status).toBe(409);
+    expect((await cancel()).status).toBe(202);
+    expect((await cancel()).status).toBe(202);
     expect(providerCancel).toHaveBeenCalledTimes(1);
     const pending = await Shipment.findById(id);
     expect(pending.cancellationPending).toBe(true);

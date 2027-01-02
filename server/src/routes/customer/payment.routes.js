@@ -1,4 +1,9 @@
-import { cancelOrder } from "../../services/orderCancellation.js";
+import {
+  cancellationResponseStatus,
+  cancelOrder,
+  checkOrderRefund,
+} from "../../services/orderCancellation.js";
+import { cancellationRefundStatus } from "../../services/orderRefund.js";
 import {
   customerOrderDetail,
   retryPayment,
@@ -64,9 +69,25 @@ router.post(
   validate(z.strictObject({}).default({})),
   async (req, res) => {
     const order = await cancelOrder(req.params.id, undefined, req.customerProfile._id);
-    res.json({ success: true, data: { orderStatus: order.orderStatus } });
+    sendCancellation(res, order);
   }
 );
+function sendCancellation(res, order) {
+  res.status(cancellationResponseStatus(order)).json({
+    success: true,
+    data: {
+      orderStatus: order.orderStatus,
+      cancellationRequested: Boolean(
+        order.shippingCancellationRequested || order.orderStatus === "cancelled"
+      ),
+      refundStatus: cancellationRefundStatus(order),
+    },
+  });
+}
+router.post("/orders/:id/refund/status", gatewayLimiter, authenticateCustomer, async (req, res) => {
+  const order = await checkOrderRefund(req.params.id, { customer: req.customerProfile._id });
+  sendCancellation(res, order);
+});
 router.get("/orders", authenticateCustomer, getCustomerOrders);
 router.post("/verify", gatewayLimiter, authenticateCustomerSession, verifyPayment);
 router.post("/reconcile", gatewayLimiter, authenticateCustomerSession, reconcilePayment);

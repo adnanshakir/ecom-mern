@@ -7,7 +7,13 @@ import { config } from "../../config/config.js";
 import { selectedPickup, shipmentView } from "../../services/shipping.js";
 import { withShipment } from "../../services/shipmentLifecycle.js";
 import { withOrderImages } from "../../services/orderImages.js";
-import { canRequestOrderCancellation, cancelOrder } from "../../services/orderCancellation.js";
+import {
+  cancellationResponseStatus,
+  canRequestOrderCancellation,
+  cancelOrder,
+  checkOrderRefund,
+} from "../../services/orderCancellation.js";
+import { cancellationRefundStatus } from "../../services/orderRefund.js";
 
 import { customerView } from "../../services/customerIdentity.js";
 
@@ -231,6 +237,7 @@ export const getAdminOrder = async (req, res, next) => {
         ...withShipment(enriched, shipment),
         postDeliveryReturnsEnabled: config.returns.enabled,
         cancellationEligible: canRequestOrderCancellation(order, shipment),
+        cancellationRefundStatus: cancellationRefundStatus(order),
         legacyFulfillmentTargets: legacyFulfillmentTargets(order, existingShipment),
         shipment: shipment
           ? {
@@ -268,7 +275,7 @@ export const updateAdminOrderStatus = async (req, res, next) => {
     if (!STATUSES.includes(req.body.orderStatus)) throw new ApiError(400, "Invalid order status");
 
     if (req.body.orderStatus === "cancelled")
-      return res.json({ success: true, data: await cancelOrder(req.params.id, req.user.id) });
+      return sendCancellation(res, await cancelOrder(req.params.id, req.user.id));
     const targetStatus = req.body.orderStatus;
     if (["shipped", "delivered"].includes(targetStatus)) {
       const order = await updateLegacyFulfillment(req.params.id, targetStatus);
@@ -297,13 +304,18 @@ export const updateAdminOrderStatus = async (req, res, next) => {
   }
 };
 
-export const cancelAdminOrder = async (req, res, next) => {
-  try {
-    res.json({ success: true, data: await cancelOrder(req.params.id, req.user.id) });
-  } catch (error) {
-    next(error);
-  }
-};
+function sendCancellation(res, order) {
+  return res.status(cancellationResponseStatus(order)).json({ success: true, data: order });
+}
+
+export const cancelAdminOrder = async (req, res) =>
+  sendCancellation(res, await cancelOrder(req.params.id, req.user.id));
+
+export const checkAdminRefund = async (req, res) =>
+  sendCancellation(res, await checkOrderRefund(req.params.id));
+
+export const retryAdminRefund = async (req, res) =>
+  sendCancellation(res, await checkOrderRefund(req.params.id, { retry: true }));
 
 export const markAdminOrderSeen = async (req, res, next) => {
   try {

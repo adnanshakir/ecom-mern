@@ -4,6 +4,7 @@ import Order from "../models/customer/order.model.js";
 import { config } from "../config/config.js";
 import { trackShipment } from "./shipping.js";
 import { resumeOrderCancellation } from "./orderCancellation.js";
+import { updateCancellationRefund } from "./orderRefund.js";
 
 export async function syncDueShipments({ cancellationOnly = false } = {}) {
   const interval = config.shipping.syncMinutes * 60000;
@@ -33,10 +34,20 @@ export async function syncDueCancellations() {
     const now = new Date();
     const order = await Order.findOneAndUpdate(
       {
-        shippingCancellationRequested: true,
         shippingBookingActive: { $ne: true },
-        orderStatus: { $in: ["placed", "packed"] },
         $and: [
+          {
+            $or: [
+              { shippingCancellationRequested: true, orderStatus: { $in: ["placed", "packed"] } },
+              {
+                orderStatus: "cancelled",
+                "payment.status": "refund_pending",
+                "payment.refundStatus": {
+                  $in: ["not_initiated", "pending", "processing", "unknown"],
+                },
+              },
+            ],
+          },
           {
             $or: [
               { shippingCancellationMode: config.shipping.mode },
@@ -55,9 +66,16 @@ export async function syncDueCancellations() {
       { sort: { shippingCancellationNextAt: 1, _id: 1 } }
     );
     if (!order) break;
-    await resumeOrderCancellation(order._id).catch(() =>
-      logger.warn("Order cancellation requires reconciliation")
-    );
+    try {
+      if (order.orderStatus === "cancelled") {
+        const operation = order.payment.refundStatus === "not_initiated" ? "initial" : "check";
+        await updateCancellationRefund(order._id, operation);
+      } else {
+        await resumeOrderCancellation(order._id, { retryCarrier: true });
+      }
+    } catch {
+      logger.warn("shipping.cancellation_completion_failed", { orderId: String(order._id) });
+    }
   }
 }
 
