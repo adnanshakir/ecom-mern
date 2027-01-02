@@ -10,7 +10,7 @@ async function attachVariants(products, preferences) {
   const productIds = products.map((p) => p._id);
   const variants = await ProductVariant.find(
     { product: { $in: productIds }, isActive: true },
-    "_id product price salePrice stock images options"
+    "_id product price salePrice stock minPurchaseQuantity maxPurchaseQuantity images options"
   );
   const variantMap = {};
   for (const v of variants) {
@@ -29,13 +29,18 @@ async function attachVariants(products, preferences) {
     return {
       ...product,
       selectedVariantId: preferred?._id,
+      selectedVariantUnavailable: Boolean(preferences?.[id] && !preferred),
       images: images?.map(({ url }) => ({ url })),
-      variants: entries.map(({ _id, price, salePrice, stock }) => ({
-        _id,
-        price,
-        salePrice,
-        stock,
-      })),
+      variants: entries.map(
+        ({ _id, price, salePrice, stock, minPurchaseQuantity, maxPurchaseQuantity }) => ({
+          _id,
+          price,
+          salePrice,
+          stock,
+          minPurchaseQuantity,
+          maxPurchaseQuantity,
+        })
+      ),
     };
   });
 }

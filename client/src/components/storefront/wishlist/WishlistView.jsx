@@ -11,7 +11,12 @@ import {
   removeGuestWishlist,
   selectWishlistPending,
 } from "@/redux/slices/wishlistSlice";
-import { getDisplayPrice, isInStock } from "@/lib/productPrice";
+import {
+  isPurchasable,
+  purchaseLimits,
+  wishlistChoice,
+  variantPrice,
+} from "@/lib/productVariants.mjs";
 import { formatPrice } from "@/lib/formatCurrency";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -39,24 +44,9 @@ export function WishlistView() {
     );
   }
 
-  const handleAddToCart = async (product) => {
-    const variants = product.variants || [];
-    const candidate = variants.find((v) => v.stock > 0) || variants[0];
-    if (!candidate?._id) {
-      toast.error("No in-stock variant available.");
-      return;
-    }
-    const result = await addItem(candidate._id, 1, {
-      variant: {
-        ...candidate,
-        product: {
-          _id: product._id,
-          name: product.name,
-          slug: product.slug,
-          images: product.images,
-        },
-      },
-    });
+  const handleAddToCart = async (product, candidate) => {
+    if (!candidate?._id || !isPurchasable(candidate)) return;
+    const result = await addItem(candidate._id, purchaseLimits(candidate).minimum);
     if (result?.payload?.message) {
       toast.warning(result.payload.message);
     } else if (!result?.error && !result.payload?.cancelled) {
@@ -97,20 +87,20 @@ export function WishlistView() {
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
           {products.map((saved) => {
-            const preferred = saved.variants?.find(
-              (variant) => variant._id === saved.selectedVariantId
-            );
-            const product = preferred ? { ...saved, variants: [preferred] } : saved;
+            const product = saved;
+            const inStockVariant = saved.selectedVariantUnavailable
+              ? undefined
+              : wishlistChoice(saved.variants, saved.selectedVariantId);
             const href =
-              "/product/" + product.slug + (preferred ? "?variant=" + preferred._id : "");
+              "/product/" +
+              product.slug +
+              (inStockVariant?._id ? "?variant=" + inStockVariant._id : "");
             const thumbnail = product.images?.[0]?.url;
-            const price = getDisplayPrice(product.variants);
-            const inStock = isInStock(product.variants);
-            const discountedVariant = product.variants?.find(
-              (v) => v.salePrice && v.salePrice < v.price
-            );
+            const { price, mrp } = variantPrice(inStockVariant);
+            const inStock = isPurchasable(inStockVariant);
+            const discountedVariant = mrp != null ? inStockVariant : null;
             const isRemovePending = pendingWishlist.includes(product._id?.toString());
-            const inStockVariant = product.variants?.find((v) => v.stock > 0);
+
             const isCartPending =
               inStockVariant && isCartPendingCheck(inStockVariant._id?.toString());
 
@@ -158,7 +148,9 @@ export function WishlistView() {
                         </span>
                       </>
                     ) : (
-                      <span className="text-sm font-bold">{formatPrice(price)}</span>
+                      <span className="text-sm font-bold">
+                        {price == null ? "Unavailable" : formatPrice(price)}
+                      </span>
                     )}
                   </div>
 
@@ -167,7 +159,7 @@ export function WishlistView() {
                       size="sm"
                       className="flex-1 text-xs bg-[#033936] text-white hover:bg-[#022826]"
                       disabled={!inStock || isCartPending}
-                      onClick={() => handleAddToCart(product)}
+                      onClick={() => handleAddToCart(product, inStockVariant)}
                     >
                       {isCartPending ? <Loader2 className="size-3 animate-spin" /> : "Add to cart"}
                     </Button>

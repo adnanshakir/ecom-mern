@@ -98,3 +98,12 @@ export function getVariantIndex(rows = [], optionTypes = []) {
     find: (options) => byCombination.get(signature(options)),
   };
 }
+
+export function wishlistChoice(variants = [], selectedVariantId) {
+  if (selectedVariantId) return variants.find((v) => v._id === selectedVariantId);
+  return (
+    variants
+      .filter(isPurchasable)
+      .sort((a, b) => variantPrice(a).price - variantPrice(b).price)[0] ?? variants[0]
+  );
+}

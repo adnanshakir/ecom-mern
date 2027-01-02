@@ -575,6 +575,7 @@ describe("Guest Wishlist Merge Flow & Loophole Probing", () => {
       .set("Cookie", customerCookies);
     expect(wishlist.status).toBe(200);
     expect(wishlist.body.data.products[0].selectedVariantId).toBeUndefined();
+    expect(wishlist.body.data.products[0].selectedVariantUnavailable).toBe(true);
     expect(wishlist.body.data.products[0].images).toEqual([{ url: productImage }]);
   });
 
